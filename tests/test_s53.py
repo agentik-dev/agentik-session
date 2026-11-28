@@ -131,8 +131,8 @@ def test_s53_b_points_follow_spend_and_next_follows_shares():
     assert m["points"] == {"fable": 35.21, "opus": 4.79}            # mix1 W1: 2.45 x 3 to 1
     assert (m["budgets"], m["next"], m["reset"], m["resets_left"]) == (
         {"fable": 50, "opus": 50.0}, "opus", False, 0)
-    m = admission.mix(rows, NOW, settings(shares={"fable": 4, "opus": 1})["mix"], tz=UTC)
-    assert m["next"] == "opus"                      # 4.79 / 1 under 35.21 / 4
+    m = admission.mix(rows, NOW, settings(shares={"fable": 8, "opus": 1})["mix"], tz=UTC)
+    assert m["next"] == "fable"                     # 35.21 / 8 under 4.79 / 1
     m = admission.mix(rows[:0], NOW, settings(shares={"fable": 1})["mix"], tz=UTC)
     assert m["points"] is None and m["next"] is None
     assert admission._mix_part(m) == [] and admission.mix_status(m) == "mix: no reading"   # pl1
@@ -141,12 +141,12 @@ def test_s53_b_points_follow_spend_and_next_follows_shares():
 # ---- (c) Fable at 49 of 50 with two resets in hand: reset now ----
 
 def test_s53_c_fable_at_its_cap_says_reset_now():
-    rows = [reading(at(10), 60, A, {"fable": 4.9}), reading(at(10, 1), 60, B, {"opus": 1.1})]
+    rows = [reading(at(10), 60, A, {"fable": 2.0}), reading(at(10, 1), 60, B, {"opus": 1.1})]
     s = settings(shares={"fable": 3, "opus": 1}, resets=2, until="2026-11-13T18:00:00+00:00")
     m = admission.mix(rows, NOW, s["mix"], tz=UTC)
-    assert (m["points"]["fable"], m["reset"], m["resets_left"]) == (54.96, True, 2)
+    assert (m["points"]["fable"], m["reset"], m["resets_left"]) == (49.0, True, 2)      # 2.45 x 2.0 = 4.9
     assert admission._mix_part(m) == ["reset now", "resets 2 by Fri 18:00"]     # pl1 R1
-    assert admission.mix_status(m, NOW) == "mix: fable 55/50 · opus 5/50 · reset now · resets 2 by Fri 18:00"
+    assert admission.mix_status(m, NOW) == "mix: fable 49/50 · opus 11/50 · reset now · resets 2 by Fri 18:00"
     b = {"P7": 60, "mix": m}
     assert admission.band_line(b, NOW).endswith("7d 60% · reset now · resets 2 by Fri 18:00")
 
