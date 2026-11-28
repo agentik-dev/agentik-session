@@ -186,9 +186,6 @@ def _deny_cases(run, tmp_path):
     (run / "sub").mkdir()
     (run / "trust.md").symlink_to(outside / "trust.md")
     return {
-        "no variable": ("Write", run / "secrets.md", _env()),
-        "relative": ("Write", run / "secrets.md", _env("state/security/run-a")),
-        "missing folder": ("Write", run.parent / "run-b" / "secrets.md", _env(run.parent / "run-b")),
         "outside": ("Write", outside / "secrets.md", _env(run)),
         "dotdot": ("Write", run / ".." / "secrets.md", _env(run)),
         "symlink": ("Write", run / "trust.md", _env(run)),
@@ -216,6 +213,31 @@ def test_r4_deny(run, tmp_path):
             if tool == "Write":
                 assert reason.startswith(OPENS) and out["systemMessage"] == NOTE, name
                 assert len(reason) > len(OPENS) + 10, name      # it names the why
+
+
+def _why(out):
+    reason = out["hookSpecificOutput"]["permissionDecisionReason"]
+    assert denied(out) and reason.startswith(OPENS) and out["systemMessage"] == NOTE, out
+    return reason.rsplit(": ", 1)[-1]
+
+
+def test_r4_run_variable(run, tmp_path, monkeypatch):
+    """Review 1 F1: each value of the variable is denied by its own check, so deleting any one
+    check turns a case red; the relative value names an existing folder from the cwd."""
+    monkeypatch.chdir(tmp_path)
+    assert Path("state/security/run-a").is_dir()
+    (tmp_path / "a-file").write_text("x")
+    cases = {
+        "unset": (_env(), "AGENTIK_SECURITY_RUN is not set."),
+        "empty": (_env(""), "AGENTIK_SECURITY_RUN is not set."),
+        "relative, existing": (_env("state/security/run-a"),
+                               "AGENTIK_SECURITY_RUN is not an absolute path."),
+        "a file": (_env(tmp_path / "a-file"), "AGENTIK_SECURITY_RUN names no folder."),
+        "missing folder": (_env(run.parent / "run-b"), "AGENTIK_SECURITY_RUN names no folder."),
+    }
+    for name, (env, why) in cases.items():
+        for kind in ("session:security-reviewer", "security-reviewer"):
+            assert _why(call("Write", run / "secrets.md", kind=kind, env=env)) == why, name
 
 
 def test_r4_others(run, tmp_path):
