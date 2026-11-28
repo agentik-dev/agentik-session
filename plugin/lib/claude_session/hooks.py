@@ -2587,12 +2587,14 @@ def stop(payload: dict, env=None) -> dict:
     coordinator's occupancy is read once, one `back` line a stamp is appended to the admission
     ledger and each stamp read is removed. A helper's payload (agent_id) writes nothing and
     reads no stamp. Packet bs4a L5: then it holds the turn once a burst to say ALL IN
-    (`_burst_stop`), the one answer dispatch prints; else `{}`. It never raises."""
+    (`_burst_stop`, given the turn's start: the `turn-ended.json` before this one's), the one
+    answer dispatch prints; else `{}`. It never raises."""
     if not payload.get("agent_id"):
         env = os.environ if env is None else env
+        start = _turn_start(payload, env)
         _stamp(payload, env, TURN_ENDED, {"at": time.time()})
         _backs(payload, env)
-        return _burst_stop(payload, env)
+        return _burst_stop(payload, env, start)
     return {}
 
 
@@ -2616,9 +2618,40 @@ def _jobs_clause(sdir: Path) -> str:
     return f"; {n} background {'job' if n == 1 else 'jobs'} not known to have ended (started {times})"
 
 
-def _all_in(sdir: Path) -> str:
-    """bs4a L4: `burst.json` stamped, then the ALL IN line with L3's clause."""
-    store._write_private(sdir / BURST, json.dumps({"at": time.time()}))
+def _turn_start(payload: dict, env) -> float | None:
+    """bs4a fix 1 F5: the `at` of the session's `turn-ended.json` before this Stop stamps it,
+    as `_stamp_at` reads it; else, and on any fault, None."""
+    try:
+        sdir = _session_dir(payload.get("session_id"), env, fallback=False)
+        return _stamp_at(_state_json(sdir / TURN_ENDED).get("at")) if sdir is not None else None
+    except Exception:                                   # noqa: BLE001
+        return None
+
+
+def _ended_ats(sdir: Path) -> dict:
+    """bs4a fix 1 F2: {agent id: at} of the `ended/` records whose `at` `_stamp_at` reads as a
+    finite number; a record with any other `at` is not counted. It may raise."""
+    d = sdir / ENDED
+    if not d.is_dir():
+        return {}
+    got = {}
+    for n in sorted(os.listdir(d)):
+        if n.startswith(".") or not n.endswith(".json"):
+            continue
+        at = _stamp_at(_state_json(d / n).get("at"))
+        if at is not None:
+            got[n[:-len(".json")]] = at
+    return got
+
+
+def _all_in(sdir: Path, ats=()) -> str:
+    """bs4a L4: `burst.json` stamped, then the ALL IN line with L3's clause. Fix 1 F2: the stamp
+    is now or the newest `ended/` `at` given, whichever is later, so no record there outruns
+    it; it raises where the stamp is not written as meant."""
+    at = max([time.time(), *ats])
+    store._write_private(sdir / BURST, json.dumps({"at": at}))
+    if _state_json(sdir / BURST).get("at") != at:
+        raise OSError("burst.json not stamped")
     return "ALL IN: none out" + _jobs_clause(sdir)
 
 
@@ -2638,7 +2671,7 @@ def _burst_line(payload: dict, env) -> str | None:
         if out is None or sdir is None:
             return None
         if not out:
-            return _all_in(sdir)
+            return _all_in(sdir, _ended_ats(sdir).values())
         names = ", ".join(out[:JOBS_NAMED])
         if len(out) > JOBS_NAMED:
             names += f" and {len(out) - JOBS_NAMED} more"
@@ -2647,27 +2680,33 @@ def _burst_line(payload: dict, env) -> str | None:
         return None
 
 
-def _burst_stop(payload: dict, env) -> dict:
+def _burst_stop(payload: dict, env, start=None) -> dict:
     """bs4a L5: the main thread's Stop with `stop_hook_active` false, posture not `off`, none
-    out by `room.burst_out` and an `ended/` record whose `at` is after `burst.json`'s (or with
-    no `burst.json`): the stamp, then the block that says ALL IN. Else, and on any fault, {}.
-    The stamp bounds it: one burst holds one turn end."""
+    out by `room.burst_out` and an `ended/` record whose `at` is after `burst.json`'s (or, with
+    no `burst.json`, after the turn's `start`, fix 1 F5): the stamp, then the block that says
+    ALL IN. Else, and on any fault, {}. Fix 1: only a record of a helper this session spawned
+    counts (`_spawned`, F1); an `at` not finite is not counted and one later than now is read
+    as now, while the stamp is at least the newest `at` (F2); the cheap tests come before the
+    ledger's (F6). So no state of the session's folder holds two Stops in a row with no
+    helper's end between them, and a stamp not written holds nothing."""
     from . import room
     try:
         if payload.get("stop_hook_active") is not False:
             return {}
         sid = payload.get("session_id")
+        sdir = _session_dir(sid, env, fallback=False)
+        ended = _ended_ats(sdir) if sdir is not None else {}
+        if not ended:
+            return {}
+        last = _stamp_at(_state_json(sdir / BURST).get("at"))
+        floor = last if last is not None else _stamp_at(start)
+        now = time.time()
+        new = [aid for aid, at in ended.items() if floor is None or min(at, now) > floor]
+        if not any(_spawned(sid, aid, env) for aid in new):
+            return {}
         if state(sid, env)[0].posture == "off" or room.burst_out(sid, env) != []:
             return {}
-        sdir = _session_dir(sid, env, fallback=False)
-        d = sdir / ENDED if sdir is not None else None
-        ats = [_state_json(d / n).get("at") for n in sorted(os.listdir(d))
-               if not n.startswith(".")] if d is not None and d.is_dir() else []
-        ats = [a for a in ats if _num(a)]
-        last = _state_json(sdir / BURST).get("at") if ats else None
-        if not ats or (_num(last) and max(ats) <= last):
-            return {}
-        return {"decision": "block", "reason": _all_in(sdir)}
+        return {"decision": "block", "reason": _all_in(sdir, ended.values())}
     except Exception:                                   # noqa: BLE001
         return {}
 

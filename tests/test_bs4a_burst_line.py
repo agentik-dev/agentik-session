@@ -323,3 +323,153 @@ STATUS_PIN = "launch: room 24.0 to the line, 2 out: a builder about {}, a review
 WAITS_PIN = ('respawn marked; the restart waits on 2 helpers out: "build 1 of row-a", '
              '"review 1 of row-b"; the launcher restarts this sitting once they are quiet and '
              'this turn has ended')
+
+
+# ---- fix of review 1: one burst, one hold, whatever the session's folder holds ----------------
+
+HOUR = 3600.0
+
+
+def _raw(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def _holds(n=3, between=None):
+    """n main-thread Stops in a row, no helper's end between them: the answers."""
+    got = []
+    for i in range(n):
+        got.append(hooks.stop(_stop_p(), os.environ))
+        if between:
+            between(i)
+    return got
+
+
+def _later_ended(text):
+    _all_in_state()
+    _raw(_sdir() / hooks.ENDED / "agent-a.json", '{"at": %s}' % text)
+
+
+def _later_burst(text):
+    _all_in_state()
+    _raw(_sdir() / BURST, text)
+
+
+def _install(turn_mins, ended_mins):
+    _session()
+    _ledger([_spawn(NOW - (ended_mins + 30) * M, "agent-a", "build 1 of row-a"),
+             _done(NOW - ended_mins * M, "agent-a", 30)])
+    _ended("agent-a", NOW - ended_mins * M)
+    store._write_private(_sdir() / hooks.TURN_ENDED,
+                         json.dumps({"at": (NOW - turn_mins * M).timestamp()}))
+
+
+BOUND = {   # case: (the folder's state, the holds three Stops in a row owe)
+    "F1 an engine's agent alone, no spawn": (
+        lambda: (_session(), _ledger([]), _ended("agent-engine9", NOW - 1 * M)), 0),
+    "F1 an engine's agent beside the helper": (
+        lambda: (_all_in_state(), _ended("agent-engine9", NOW - 1 * M)), 1),
+    "F2 ended Infinity": (lambda: _later_ended("Infinity"), 0),
+    "F2 ended -Infinity": (lambda: _later_ended("-Infinity"), 0),
+    "F2 ended NaN": (lambda: _later_ended("NaN"), 0),
+    "F2 ended negative": (lambda: _later_ended("-5"), 0),
+    "F2 ended a string": (lambda: _later_ended('"x"'), 0),
+    "F2 ended a bool": (lambda: _later_ended("true"), 0),
+    "F2 ended past a float": (lambda: _later_ended("1" + "0" * 400), 0),
+    "F2 ended an hour ahead": (lambda: _later_ended(repr(time.time() + HOUR)), 1),
+    "F2 burst Infinity": (lambda: _later_burst('{"at": Infinity}'), 1),
+    "F2 burst NaN": (lambda: _later_burst('{"at": NaN}'), 1),
+    "F2 burst a string": (lambda: _later_burst('{"at": "x"}'), 1),
+    "F2 burst a bool": (lambda: _later_burst('{"at": true}'), 1),
+    "F2 burst a list": (lambda: _later_burst("[1]"), 1),
+    "F2 burst not JSON": (lambda: _later_burst("nope"), 1),
+    "F2 burst empty": (lambda: _later_burst(""), 1),
+    "F2 burst an hour ahead": (lambda: _later_burst('{"at": %r}' % (time.time() + HOUR)), 0),
+    "F2 burst unreadable": (lambda: (_all_in_state(), os.chmod(_sdir() / BURST, 0)), 1),
+    "F2 burst a folder": (lambda: (_all_in_state(), (_sdir() / BURST).unlink(),
+                                   (_sdir() / BURST).mkdir()), 0),
+    "F5 installed, the end before the turn": (lambda: _install(1, 20 * 60), 0),
+    "F5 installed, the end inside the turn": (lambda: _install(10, 2), 1),
+}
+
+
+@pytest.mark.parametrize("case", sorted(BOUND))
+def test_fix1_no_folder_holds_two_stops_in_a_row(case):
+    BOUND[case][0]()
+    got = _holds()
+    assert sum(1 for g in got if g) == BOUND[case][1], got
+    assert all(g in ({}, {"decision": "block", "reason": "ALL IN: none out"}) for g in got)
+    assert got[1:] == [{}, {}]
+
+
+def test_fix1_f2_the_stamp_is_the_newest_end_s_at():
+    ahead = float(int(time.time() + HOUR))
+    _later_ended(repr(ahead))
+    assert _holds() == [{"decision": "block", "reason": "ALL IN: none out"}, {}, {}]
+    assert json.loads((_sdir() / BURST).read_text()) == {"at": ahead}
+
+
+def test_fix1_f2_an_unwritable_folder_holds_nothing():
+    _all_in_state()
+    os.chmod(_sdir(), 0o500)
+    try:
+        assert _holds() == [{}, {}, {}]
+    finally:
+        os.chmod(_sdir(), 0o700)
+
+
+def test_fix1_f3_a_frozen_clock_at_the_end_s_at_holds_once(monkeypatch):
+    _all_in_state()
+    (_sdir() / BURST).unlink()
+    _ended("agent-engine9", NOW - 2 * M)                # two records of one `at` (probe P07)
+    monkeypatch.setattr(time, "time", lambda: (NOW - 2 * M).timestamp())
+    assert _holds() == [{"decision": "block", "reason": "ALL IN: none out"}, {}, {}]
+
+
+def test_fix1_f2_a_clock_stepping_back_after_the_hold_holds_nothing(monkeypatch):
+    _all_in_state()
+    real = time.time
+    back = lambda i: monkeypatch.setattr(time, "time", lambda: real() - HOUR * (i + 1))
+    assert _holds(between=back) == [{"decision": "block", "reason": "ALL IN: none out"}, {}, {}]
+
+
+def test_fix1_f1_an_engine_s_agent_ending_after_the_hold_holds_nothing():
+    _all_in_state()
+    assert hooks.stop(_stop_p(), os.environ)["decision"] == "block"
+    assert hooks.subagent_stop({"session_id": SID, "agent_id": "agent-engine9",
+                                "hook_event_name": "SubagentStop"}, os.environ) == {}
+    assert (_sdir() / hooks.ENDED / "agent-engine9.json").exists()
+    assert _holds() == [{}, {}, {}]
+
+
+def test_fix1_f2_the_prompt_s_all_in_stamps_past_a_future_end():
+    _later_ended(repr(time.time() + HOUR))
+    assert "ALL IN: none out" in _ctx(_prompt())
+    assert _holds() == [{}, {}, {}]
+
+
+def test_fix1_f1_an_engine_s_end_moves_no_prompt_line():
+    _two_out()
+    line = lambda: [ln for ln in _ctx(_prompt()).splitlines() if ln.startswith("burst:")]
+    before = line()
+    _ended("agent-engine9", NOW - 1 * M)
+    assert line() == before == [
+        "burst: 2 out (build 1 of row-a, review 1 of row-b); not the last"]
+
+
+def test_fix1_f4_an_end_at_its_run_s_start_counts_in():
+    _session()
+    _ledger([_spawn(NOW - 30 * M, "agent-a", "build 1 of row-a")])
+    _ended("agent-a", NOW - 30 * M)
+    assert room.burst_out(SID, os.environ) == []
+    _ended("agent-a", NOW - 30 * M - timedelta(seconds=1))
+    assert room.burst_out(SID, os.environ) == ["build 1 of row-a"]
+
+
+def test_fix1_f6_a_stop_with_no_new_end_reads_no_ledger(monkeypatch):
+    _all_in_state()
+    calls = []
+    real = room.burst_out
+    monkeypatch.setattr(room, "burst_out", lambda *a: calls.append(a) or real(*a))
+    assert _holds() == [{"decision": "block", "reason": "ALL IN: none out"}, {}, {}]
+    assert len(calls) == 1
