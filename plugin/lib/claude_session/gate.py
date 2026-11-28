@@ -48,7 +48,8 @@ One check proves a landing (packet nw5-check-proof, design/31 items 21 to 24). `
 the eight names `land.main` drops and `gate.check_drop`'s, writing `<state>/gate/<id>/check.json`
 (0600, written then renamed) at its start with a null `exit` and again at its end. Nothing else
 writes that file; `_prune` removes it with its folder. Its kind is `make check`; `gate publish`
-reads no such job as a proof, since its command is no `make check` of today's form.
+takes no such job's result as a proof, but takes its record where it is the newest of main's
+head tree and holds `publish.record_proves`'s tests (packet sq4-tree-proof).
 """
 
 from __future__ import annotations
@@ -92,6 +93,7 @@ CUT_CALLER, CALLER_EXIT = "caller cut", 130     # a cancel mark's cut (fw5 R4)
 MORE = "{n} more: agentik session gate status"
 MORE_REPO = "{n} more: agentik session gate status --repo {path} --json"
 LAND_JOB = ("gate", "land", "--in-job")     # a landing's job, then repo, branch, sha, merge
+TRAIN_JOB = ("gate", "train", "--in-job")   # a train's job, then repo and the triples (sq2a)
 CHECK_JOB = ("gate", "run", "--check", "--in-job")    # a kept check's job, then its worktree
 ENTRY_KEYS = ("id", "repo", "command", "env", "locks", "wall", "label", "caller", "queued",
               "key", "key_name", "chain")
@@ -514,6 +516,22 @@ def land_branch(command) -> str | None:
     return None
 
 
+def train_branches(command) -> list[str] | None:
+    """The branches of a train's job, in order: the command a runner's argv, then `gate train
+    --in-job` at once, as `check_worktree` reads its own, then a repo and two or more triples
+    of branch, sha and merge file, each a non-empty string (packet sq2a-train, R1; build 2,
+    T3); else None, so a command that only holds the words is no train."""
+    n = len(self_argv())
+    if not isinstance(command, list) or not _runner_argv(command[:n]) \
+            or tuple(command[n:n + len(TRAIN_JOB)]) != TRAIN_JOB:
+        return None
+    words = command[n + len(TRAIN_JOB):]
+    if len(words) < 7 or (len(words) - 1) % 3 \
+            or not all(isinstance(w, str) and w for w in words):
+        return None
+    return words[1::3]
+
+
 def _runner_argv(words) -> bool:
     """Whether `words` are a runner's argv as `self_argv` writes it: an interpreter's absolute
     path, `-I -X pycache_prefix=...`, and a path ending in this plugin's launcher. The paths
@@ -893,9 +911,11 @@ def _command_forms(command) -> set:
 
 
 def _check_like(command) -> bool:
-    """Fix 1, A3: a check job's or a landing's command, each a `make check` of its repo."""
+    """Fix 1, A3: a check job's, a landing's or a train's command, each a `make check` of its
+    repo (sq2a R11)."""
     return isinstance(command, list) and (check_worktree(command) is not None
-                                          or land_branch(command) is not None)
+                                          or land_branch(command) is not None
+                                          or train_branches(command) is not None)
 
 
 def class_match(classes, real: str, command) -> dict | None:
@@ -1124,14 +1144,15 @@ def _holds(es: list[dict], running: list[dict]):
     hw5 F2: a light entry is held only by an open entry of its key in its own worktree, and
     holds only that worktree of its key against the entries after it. Build 2, S3: a worktree
     is `worktree(e)`, its folder's top, whatever folder the entry named. S4: a light entry is
-    held while a landing of its key is queued or running, since a landing reads and removes a
-    worktree of its repo."""
+    held while a landing or a train of its key is queued or running, since each reads and
+    removes a worktree of its repo (sq2a R11)."""
     keys, trees, lands = {}, {}, {}
     for x in running:
         keys.setdefault(entry_key(x), key_name(x))
         trees.setdefault((entry_key(x), worktree(x)), key_name(x))
     for x in [*running, *es]:
-        if land_branch(x.get("command")) is not None:
+        if land_branch(x.get("command")) is not None \
+                or train_branches(x.get("command")) is not None:
             lands.setdefault(entry_key(x), key_name(x))
     named = _named(running)
     for e in es:
@@ -2238,7 +2259,8 @@ def _simple_commands(argv: list[str]) -> list[list[str]] | None:
 
 
 def command_kind(command) -> str:
-    """design/31 item 1: an estimate's command. A landing's job is `gate land`. A command
+    """design/31 item 1: an estimate's command. A landing's job is `gate land`, and so is a
+    train's (sq2a R11). A command
     word `make` (the argv's first, or a shell `-c` string's, after `;`, `&&`, `|` and the
     like) gives `make <target>`, make's own target, with no option's value taken for it
     (brief 2, R3), or `make` with none: a `/bin/sh -c 'make check > log'`, `make -C repo
@@ -2246,7 +2268,8 @@ def command_kind(command) -> str:
     if not isinstance(command, list):
         return ""
     argv = [str(c) for c in command]
-    if any(tuple(argv[i:i + 3]) == LAND_JOB for i in range(len(argv) - 2)):
+    if any(tuple(argv[i:i + 3]) == LAND_JOB for i in range(len(argv) - 2)) \
+            or train_branches(command) is not None:
         return "gate land"
     if any(tuple(argv[i:i + 4]) == CHECK_JOB for i in range(len(argv) - 3)):
         return "make check"         # nw5 R3: it is that run, and shares its estimate
