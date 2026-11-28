@@ -11,16 +11,20 @@
 tool=${CLAUDE_PLUGIN_ROOT}/bin/agentik-session; o=$HOME/.local/bin/agentik-session; f=$HOME/.config/agentik/hooks-follow-launcher
 if [ -e "$f" ] && [ -f "$o" ] && [ -x "$o" ] && [ -n "$(/usr/bin/find "$f" -type f -mmin -1440 ! -newermt now 2>/dev/null)" ]; then tool=$o; fi
 [ -f "$tool" ] && [ -x "$tool" ] || exit 0
-# Stop never blocks: exit 2 there holds every turn end, and a CLI older than the plugin
-# refuses `hook Stop`. (Claude Code caps the hold: after 8 consecutive Stop blocks with no
-# tool call between them it overrides the next and ends the turn, a cap set by
-# CLAUDE_CODE_STOP_HOOK_BLOCK_CAP; "Automate actions with hooks", as of 2026-10-14. Eight
-# held turn ends are still eight wasted turns, so the shim still never blocks.) PostToolUseFailure and PostToolBatch are treated as Stop: an older
-# CLI refuses them too, PostToolBatch's exit 2 stops the agentic loop, and neither has
-# anything to say. StopFailure (a turn an API error ended) is fire-and-forget, as Stop;
-# InstructionsLoaded (packet g1) only logs, and Claude Code discards its output anyway.
-# SubagentStop (packet h4) is as Stop for a helper: its stdout is read as a decision and its
-# exit 2 holds the helper's stop, and an older CLI refuses it with exit 2.
+# Stop never blocks by its exit: exit 2 there holds every turn end, and a CLI older than the
+# plugin refuses `hook Stop` with exit 2, so the shim drops Stop's exit. Its stdout passes
+# (packet bs4a L5): the tool prints one block a burst, the JSON `decision` with exit 0, to say
+# ALL IN once the last helper is in, bounded by `stop_hook_active`, none out and an `ended/`
+# record newer than the `burst.json` the block itself stamps; so one burst holds one turn end,
+# well inside Claude Code's cap of 8 consecutive Stop blocks (CLAUDE_CODE_STOP_HOOK_BLOCK_CAP;
+# "Automate actions with hooks", as of 2026-10-14). An older CLI's refusal prints nothing on
+# stdout and holds nothing. SubagentStop (packets h4, bs4a L7) is as Stop for a helper: its
+# exit 2 would hold the helper's stop and an older CLI refuses it with exit 2, so its exit is
+# dropped; its stdout passes, so hw4b's one block at a park reaches the engine.
+# PostToolUseFailure and PostToolBatch keep no output: an older CLI refuses them too,
+# PostToolBatch's exit 2 stops the agentic loop, and neither has anything to say. StopFailure
+# (a turn an API error ended) is fire-and-forget; InstructionsLoaded (packet g1) only logs,
+# and Claude Code discards its output anyway.
 # PreCompact keeps the tool's stdout (its block) but never its exit: an
 # older CLI refuses `hook PreCompact` with exit 2, which would block every compaction, the
 # owner's typed /compact too. SubagentStart (packet hw2) is as PreCompact: its stdout is the
@@ -29,7 +33,7 @@ if [ -e "$f" ] && [ -f "$o" ] && [ -x "$o" ] && [ -n "$(/usr/bin/find "$f" -type
 # Measure (packet S49, Amendment 1): the start, empty if `date` fails. The CLI ends the row.
 export AGENTIK_SESSION_HOOK_T0="$(date +%s%N 2>/dev/null)"
 case "$1" in
-  Stop|StopFailure|SubagentStop|InstructionsLoaded|PostToolUseFailure|PostToolBatch|PostModelSwitch) "$tool" hook "$1" >/dev/null 2>&1; exit 0 ;;
-  PreCompact|SubagentStart) "$tool" hook "$1"; exit 0 ;;
+  StopFailure|InstructionsLoaded|PostToolUseFailure|PostToolBatch|PostModelSwitch) "$tool" hook "$1" >/dev/null 2>&1; exit 0 ;;
+  Stop|SubagentStop|PreCompact|SubagentStart) "$tool" hook "$1"; exit 0 ;;
 esac
 exec "$tool" hook "$1"

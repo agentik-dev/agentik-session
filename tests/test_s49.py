@@ -37,8 +37,9 @@ def box(tmp_path):
     return tmp_path
 
 
-# The events the shim sends to /dev/null, whatever the tool says.
-SILENT_IN_SHIM = ("Stop", "StopFailure", "PostToolUseFailure", "PostToolBatch")
+# The events the shim sends to /dev/null, whatever the tool says. Stop left it in packet
+# bs4a L5: its stdout carries the one ALL IN block a burst, its exit still dropped.
+SILENT_IN_SHIM = ("StopFailure", "PostToolUseFailure", "PostToolBatch")
 
 
 @pytest.fixture
@@ -76,9 +77,10 @@ def _rows(box, app=config.APP):
 
 # ---- the shim: main's flow and one variable (Amendment 1)
 
+# bs4a L5, L7: Stop and SubagentStop moved to PreCompact's case, stdout kept, exit dropped.
 MAIN_FLOW = '''case "$1" in
-  Stop|StopFailure|SubagentStop|InstructionsLoaded|PostToolUseFailure|PostToolBatch|PostModelSwitch) "$tool" hook "$1" >/dev/null 2>&1; exit 0 ;;
-  PreCompact|SubagentStart) "$tool" hook "$1"; exit 0 ;;
+  StopFailure|InstructionsLoaded|PostToolUseFailure|PostToolBatch|PostModelSwitch) "$tool" hook "$1" >/dev/null 2>&1; exit 0 ;;
+  Stop|SubagentStop|PreCompact|SubagentStart) "$tool" hook "$1"; exit 0 ;;
 esac
 exec "$tool" hook "$1"
 '''
@@ -139,7 +141,8 @@ def test_s49_f3_a_tool_killed_by_a_signal_moves_neither_status_nor_stderr(box):
 @pytest.mark.parametrize("event,code,out", [
     ("PreToolUse", 2, "{}\n"), ("PostToolUse", 2, "{}\n"), ("SessionStart", 2, "{}\n"),
     ("UserPromptSubmit", 2, "{}\n"), ("SessionEnd", 2, "{}\n"),
-    ("Stop", 0, ""), ("StopFailure", 0, ""), ("PostToolUseFailure", 0, ""), ("PostToolBatch", 0, ""),
+    ("Stop", 0, "{}\n"),                               # bs4a L5: Stop's stdout passes
+    ("StopFailure", 0, ""), ("PostToolUseFailure", 0, ""), ("PostToolBatch", 0, ""),
     ("PreCompact", 0, "{}\n")])
 def test_s49_the_hooks_exit_and_stdout_do_not_move(box, event, code, out):
     r = _shim(box, event)
