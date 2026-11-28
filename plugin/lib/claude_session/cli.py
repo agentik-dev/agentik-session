@@ -353,6 +353,10 @@ def cmd_status(args) -> int:
     each helper out with its expected end (nw4 R10). `--all` (packet su4, R3): every open
     sitting, one line each, or `agentik.session.sittings/1`."""
     env = os.environ
+
+    def warned(sdir) -> dict:              # pf1 F3: the resolved file's warning, where set
+        w = hooks._regular_json(sdir / "resolved.json").get("profile_warning")   # in READERS
+        return {"profile_warning": w} if isinstance(w, str) and w else {}
     if getattr(args, "all", False):        # packet su4, R3: every open sitting, a read
         rows = hooks.sittings(env, time.time())
         print(plug.dumps(plug.envelope("sittings", {"sittings": rows})) if args.json
@@ -366,7 +370,7 @@ def cmd_status(args) -> int:
         m = meter.parse(args.transcript, {}, limits)
         if m is None:
             _die(f"transcript unreadable: {args.transcript}", 2)
-        d = {**m.as_dict(), "launched": _launched(sdir, env)}
+        d = {**m.as_dict(), "launched": _launched(sdir, env), **warned(sdir)}
     else:
         sid = sessionconfig.session_id() or resolver.newest_session(state)
         sdir = resolver.session_dir(state, sid) if sid else None
@@ -375,7 +379,7 @@ def cmd_status(args) -> int:
             print("no meter for this session: PostToolUse has not run (see "
                   "`agentik session doctor`)", file=sys.stderr)
             return 2
-        d = {**d, "launched": _launched(sdir, env)}         # ss3 R2: its one new key
+        d = {**d, "launched": _launched(sdir, env), **warned(sdir)}   # ss3 R2; pf1 F3
         band = admission.session_band(admission.read_band(env), sid)   # S44: the band, from band.json
         if args.json and admission.draws_week(band):   # pl1 review 1 F1: S51's week line too
             dem = band.get("demand")           # under `band`: the meter's own `window` is its context
@@ -389,6 +393,8 @@ def cmd_status(args) -> int:
         if args.json and hb:                    # nw6 R2: the helpers' hold, as fields
             d = {**d, "respawn_held": {**hb, "line": chain.held_words(hb, now=now)}}
         if not args.json:
+            if d.get("profile_warning"):        # pf1 F3: first on the plain road
+                print(d["profile_warning"])
             print(_role_line(d))
             print(f"measure: {measure.line(sdir)}")   # the engine's figure beside it (mod-r1 S2)
             print(f"model: {mod.model_line(d, measure.load(sdir))}")   # S41: the band's facts
@@ -413,6 +419,8 @@ def cmd_status(args) -> int:
             if told:
                 print(told)
             return 0
+    if d.get("profile_warning") and not args.json:     # pf1 F3: the transcript's road too
+        print(d["profile_warning"])
     print(json.dumps(plug.envelope("meter", d), indent=2) if args.json else _role_line(d))
     return 0
 
@@ -885,13 +893,33 @@ def _show_resolved() -> int:
 FALLBACK_MARK = " (the default)"
 
 
+def _runs_here(profiles) -> tuple:
+    """Under a user `defaults.profile` that names no profile: the name a session resolved at
+    the cwd runs, and the warning only where `resolve` gives one (a launch, local or repo name
+    never reaches the user's, pf1 review 1 F1); where the cwd resolves nothing, the fallback and
+    its warning, as where it cannot be read (review 2 F1: a file, a folder, no access, no cwd)."""
+    try:
+        r = resolver.resolve(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd(), "profile",
+                             os.environ, profile=hooks.launch_profile(os.environ), overlay={})
+        return r.sections["session"]["profile"], r.warning
+    except (resolver.ResolveError, OSError):
+        ran = resolver.fallback_profile(os.environ)
+        return ran, resolver.profile_warning(os.environ, ran, resolver.known(profiles, os.environ))
+
+
 def cmd_profile(args) -> int:
     try:
         defaults, profiles = resolver.load_profiles(os.environ)
     except resolver.ResolveError as e:
         _die(str(e), 2)
     if not args.name:
-        fallback = resolver.user_profile(os.environ) or resolver.DEFAULT_PROFILE
+        up = defaults.get("profile")       # the user's: the shipped defaults name none
+        if up is not None and not (isinstance(up, str) and up in profiles):
+            fallback, said = _runs_here(profiles)   # pf1 F3, review 1 F1: what runs here
+            if said:
+                print(said, file=sys.stderr)
+        else:
+            fallback = up or resolver.DEFAULT_PROFILE
         for name, body in profiles.items():
             eff = {**defaults, **(body or {})}
             build = tiers.merge(defaults.get("tiers") or {}, (body or {}).get("tiers"))
