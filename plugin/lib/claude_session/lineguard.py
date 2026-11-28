@@ -569,15 +569,91 @@ def _veiled(w: str) -> bool:
     return bool(_EXPANDS.search(w) or _BRACE_LIST.search(w)) or any(ch.isspace() for ch in w)
 
 
+def _bare_veil(text: str) -> bool:
+    """sq2b review 2 F1: whether the line holds an expansion the shell may split into words: a
+    `$`, a backtick or a brace list outside quotes. A quote left open reads as one."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch in "'\"":
+            j = text.find("'", i + 1) if ch == "'" else _dq_end(text, i + 1)
+            if j < 0:
+                return True
+            out.append(" ")
+            i = j + 1
+            continue
+        out.append(ch)
+        i += 1
+    bare = "".join(out)
+    return bool(_EXPANDS.search(bare) or _BRACE_LIST.search(bare))
+
+
+def _line_splits(ctx) -> bool:
+    """`_bare_veil` of the call's line, read once a call."""
+    if getattr(ctx, "splits", None) is None:
+        ctx.splits = _bare_veil(ctx.command or "")
+    return ctx.splits
+
+
+def _dq_end(text: str, i: int) -> int:
+    """The index of the `"` that closes a double quote opened before `i`, past its backticks and
+    its `$(`...`)`, or -1."""
+    while i < len(text):
+        ch = text[i]
+        if ch == "\\":
+            i += 2
+        elif ch == '"':
+            return i
+        elif ch == "`":
+            j = text.find("`", i + 1)
+            if j < 0:
+                return -1
+            i = j + 1
+        elif text.startswith("$(", i):
+            j = _paren_end(text, i + 2)
+            if j < 0:
+                return -1
+            i = j + 1
+        else:
+            i += 1
+    return -1
+
+
+def _paren_end(text: str, i: int) -> int:
+    """The index of the `)` that closes a `$(` opened before `i`, past its quotes, or -1."""
+    depth = 1
+    while i < len(text):
+        ch = text[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch in "'\"":
+            j = text.find("'", i + 1) if ch == "'" else _dq_end(text, i + 1)
+            if j < 0:
+                return -1
+            i = j + 1
+            continue
+        depth += (ch == "(") - (ch == ")")
+        if depth == 0:
+            return i
+        i += 1
+    return -1
+
+
 def _takes(w: str) -> bool:
     return len(w) > 2 and "=" not in w and any(o.startswith(w) for o in _LAND_TAKES)
 
 
-def _pushing_verb(words: list, veil: bool = True):
+def _pushing_verb(words: list, veil: bool = True, split=None):
     """R3: the repo operands of `gate publish`, or of `gate land` or `gate train` (sq2b) with
     `--push` (or an abbreviation argparse takes) before a `--`, each at the verb's position as
     the tool's parser places it; None for any other verb. Without `veil` (review 2 F2), a word
-    the shell expands is never the verb's or the flag's."""
+    the shell expands is never the verb's or the flag's. Where `split()` holds (sq2b review 2 F1:
+    the line has an expansion outside quotes; no `split`, it holds), a train's veiled operand
+    may be several words."""
     i = 0
     for want in ("gate", None):
         while i < len(words) and words[i].startswith("-"):
@@ -611,8 +687,8 @@ def _pushing_verb(words: list, veil: bool = True):
         j += 1
     if verb == "publish":
         return ops
-    if hid and (len(ops) < 4 or (len(ops) - 1) % 3):
-        push = True                 # not one repo and whole triples: a word too many may hide it
+    if hid and (len(ops) < 4 or (len(ops) - 1) % 3 or split is None or split()):
+        push = True                 # split, or not one repo and whole triples: it may hide one
     return ops[:1] if push else None
 
 
@@ -799,7 +875,7 @@ def _pushes(c, k, ctx, cell, veil: bool = True, extra=()):
             return _pushed(c, k, ctx, cell, g[0], extra)
         return None
     words = _tool_words(c, veil)
-    ops = _pushing_verb(words, veil) if words is not None else None
+    ops = _pushing_verb(words, veil, lambda: _line_splits(ctx)) if words is not None else None
     if ops is None:
         return None
     starts = [s if s is not None else ctx.here for s in _starts_at(c, k, ctx)] + [ctx.here] + \

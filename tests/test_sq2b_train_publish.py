@@ -158,7 +158,7 @@ def test_r3_guard_train_push_is_refused_as_land_push(box):  # noqa: F811
     assert not lineguard._loose_push("agentik session gate train%s" % t)
 
 
-VEILS = ('"$V"', "$(git -C <A> rev-parse b2)")
+VEILS = ('"$V"', '"$(git -C <A> rev-parse b2)"')    # review 2 F1: in double quotes, one word
 
 
 def veiled_trains(n):
@@ -172,7 +172,7 @@ def test_r3_guard_a_veiled_operand_without_push_is_no_push(box):  # noqa: F811
     with `-`, or one operand too many or too few for one repo and whole triples, may hide it."""
     g = "agentik session gate train "
     lines = [['<A>', 'b1', 's1', 'm1', 'b2', '"$S2"', 'm2'],
-             ['<A>', 'b1', 's1', 'm1', 'b2', '$(git -C <A> rev-parse b2)', 'm2'],
+             ['<A>', 'b1', 's1', 'm1', 'b2', '"$(git -C <A> rev-parse b2)"', 'm2'],
              ['<A>', 'b1', 's1', 'm1', 'b2', 's2', '"$M2"'], *veiled_trains(2), *veiled_trains(3)]
     for ops in lines:
         _passed(box, g + " ".join(ops), box.a, **HELPER)
@@ -185,6 +185,21 @@ def test_r3_guard_a_veiled_operand_without_push_is_no_push(box):  # noqa: F811
     for rest in ("<A> b1 s1 m1 b2 -$F m2", "<A> b1 s1 m1 b2 s2 m2 -$F", "<A> -$F b1 s1 m1"):
         _refused(box, g + rest, box.a, **HELPER)
 
+
+
+def test_r3_guard_a_bare_veiled_operand_may_split_into_a_push(box):  # noqa: F811
+    """Review 2 F1: a veiled operand outside double quotes may become several words, `--push`
+    among them, so at any place of a train it reads as a push; in double quotes it is one."""
+    g = "agentik session gate train <A> b1 s1 m1 b2 "
+    for rest in ("s2 $(echo m2 --push)", "s2 `echo m2 --push`", "s2 $M", "$M -- m2",
+                 "s2 m2 b3 s3 $M", "s2 {m2,--push}"):
+        _refused(box, g + rest, box.a, **HELPER)
+    for pre in ("M='m2 --push'; ", "export M='m2 --push'; "):
+        _refused(box, pre + g + "s2 $M", box.a, **HELPER)
+    for word, rest in (('"$S2"', " m2"), ('"$(git rev-parse b2)"', " m2"),
+                       ('"`git rev-parse b2`"', " m2"), ('s2 "$M2"', "")):
+        _passed(box, g + word + rest, box.a, **HELPER)
+        _refused(box, g + word.replace('"', "") + rest, box.a, **HELPER)
 
 # R1. `gate train --push --install`, through a queue of the test's own under its state root.
 
