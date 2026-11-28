@@ -111,8 +111,18 @@ def test_g1_deny_without_the_three_names(world):
 
 def test_g1_deny_a_security_run_with_no_pin_read(world):
     engine(world)
-    r = reason(spawn(world))
-    assert "helpers.model" in r
+    r = spawn(world)["hookSpecificOutput"]["permissionDecisionReason"]
+    assert r.startswith("agentik-session: ") and "\n" not in r, r
+    assert "helpers.model" in r and security.TASK in r and "agentik session security-review" in r
+    assert "Name model" not in r and "model: '" not in r, r
+
+
+def test_g1_deny_a_payload_with_no_transcript(world):
+    pinned()
+    engine(world)
+    out = hooks.pre_tool_use({"tool_name": "Agent", "session_id": SID, "tool_input": {
+        "prompt": "p", "description": "d", "subagent_type": TYPE}}, os.environ)
+    assert "names no transcript" in reason(out)
 
 
 # --- line 2: each condition alone -----------------------------------------------------------
@@ -176,6 +186,14 @@ def test_g2_proof_helpers_on_the_pin_or_a_dated_pin_pass(world, ids):
     engine(world)
     helper(world, "a1b2", *ids)
     assert not denied(spawn(world))
+
+
+def test_g2_proof_past_the_bound_denies_unread(world, monkeypatch):
+    pinned()
+    engine(world)
+    helper(world, "a1b2", PIN)
+    monkeypatch.setattr(security, "HELPER_BOUND", 16)
+    assert "not read whole" in reason(spawn(world))
 
 
 def test_g2_proof_a_lookalike_id_differs(world):

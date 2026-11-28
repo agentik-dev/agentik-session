@@ -249,6 +249,62 @@ def names(helpers_model: str, folder) -> dict:
             RUN_VAR: str(folder)}
 
 
+class Unread(Exception):
+    """sr1b G2: a helper's transcript not read whole; the rule denies on it, never passes."""
+
+
+# sr1b ruling 4: every spawn reads every helper's file again, with no cache, to this bound.
+HELPER_BOUND = 64 << 20
+
+
+def matches(model, pin: str) -> bool:
+    """sr1b P3: the pin, or the pin followed by `-` and digits (a dated spelling)."""
+    tail = model[len(pin) + 1:] if isinstance(model, str) else ""
+    return isinstance(model, str) and (model == pin or (
+        model.startswith(pin + "-") and tail.isascii() and tail.isdigit()))
+
+
+def helper_models(transcript_path) -> dict:
+    """sr1b G2, P2: {agent id: [model ids, first seen first]} of each helper of the session
+    whose transcript is `transcript_path`, found as the meter finds them
+    (`<its folder>/<its stem>/subagents/agent-*.jsonl`; a helper's own file names its
+    folder): every `assistant` line's `message.model`, `<synthetic>` skipped, no content
+    kept. A helper with no model line yet is left out. Raises Unread where a file cannot be
+    read or the files pass HELPER_BOUND together."""
+    path = Path(transcript_path)
+    sub = (path.parent if path.parent.name == "subagents"
+           else path.parent / path.stem / "subagents")
+    if not sub.is_dir():
+        return {}
+    out, total = {}, 0
+    for f in sorted(sub.glob("agent-*.jsonl")):
+        try:
+            with open(f, "rb") as fh:
+                total += os.fstat(fh.fileno()).st_size
+                if total > HELPER_BOUND:
+                    raise Unread(f"the helpers' files pass {HELPER_BOUND >> 20} MB together")
+                data = fh.read(HELPER_BOUND + 1)
+        except OSError as e:
+            raise Unread(f"{f.name} unreadable ({type(e).__name__})") from None
+        ids = []
+        for raw in data.splitlines():
+            if b'"assistant"' not in raw:
+                continue
+            try:
+                obj = json.loads(raw)
+            except (ValueError, RecursionError):
+                continue
+            msg = obj.get("message") if isinstance(obj, dict) else None
+            if not isinstance(msg, dict) or obj.get("type") != "assistant":
+                continue
+            m = msg.get("model")
+            if isinstance(m, str) and m and m != "<synthetic>" and m not in ids:
+                ids.append(m)
+        if ids:
+            out[f.stem[len("agent-"):]] = ids
+    return out
+
+
 def claude_args(given: list, folder, effort, first_prompt: str) -> list:
     """A4: `--add-dir <folder>` first, the owner's arguments, `--effort <effort>` where they
     name none, the verb's prompt last. Raises Refused where the owner's arguments carry a first

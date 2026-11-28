@@ -1108,6 +1108,83 @@ WORKFLOW_DENY = ("agentik-session: Workflow denied: this suite runs no workflows
                  "with the Agent tool: name the model, or use an agent type whose definition "
                  "names its own. Do not call Workflow again.")
 
+# Packet sr1b G3: the pin rule's one line. It says the task as it is (`security.TASK`), the
+# pin, the condition that failed and the verb that starts such a session; it never names a
+# call's own model as a remedy (design/38 item 5).
+PIN_DENY = ("agentik-session: {tool} denied: this session's profile pins every helper to "
+            "{pin}, and {why}. {task} Its helpers start only in a session that `agentik "
+            "session security-review` started, as an agent type whose own definition names "
+            "{pin}.")
+
+
+def _session_pin(session_id, env) -> str | None:
+    """sr1b G1: the resolved `helpers.model` of the session, read as `_helper_wait_value`
+    reads `helpers.wait`; None where none is read, finding the records raising too (nw7: a
+    state home that cannot be expanded), which `_pin_rule` denies only under the verb."""
+    try:
+        sdir = _session_dir(session_id, env, fallback=False)
+    except Exception:                                   # noqa: BLE001  (nw7, as _session_family)
+        return None
+    s = _regular_json(sdir / "resolved.json").get("session") if sdir else None
+    h = s.get("helpers") if isinstance(s, dict) else None
+    v = h.get("model") if isinstance(h, dict) else None
+    return v if isinstance(v, str) and v else None
+
+
+def _pin_rule(payload: dict, env) -> str | None:
+    """Packet sr1b G1, G2: for an Agent or Task call in a session whose profile pins its
+    helpers, the line that denies it, else None. It passes only where the engine was started
+    with the pin's three variables, the call names no model, its type's own model is the
+    pin (a built-in type, with no definition, is denied), and every helper the session ran
+    so far ran on the pin. With no pin read it passes, unless `AGENTIK_SECURITY_RUN` says the
+    verb started this session: then it denies (ruling 1, fail closed)."""
+    from . import security
+    pin = _session_pin(payload.get("session_id"), env)
+    tool = _token(payload.get("tool_name"))
+    if pin is None:
+        if not env.get(security.RUN_VAR):
+            return None
+        return (f"agentik-session: {tool} denied: {security.RUN_VAR} says `agentik session "
+                "security-review` started this session, but no helpers.model is read from its "
+                f"resolved profile, so no helper starts. {security.TASK} Start it again with "
+                "`agentik session security-review`.")
+    pin_t = _token(pin)
+    ti = payload.get("tool_input")
+    ti = ti if isinstance(ti, dict) else {}
+    why = None
+    if env.get(security.MODEL_VAR) != pin:
+        why = f"the engine was not started with {security.MODEL_VAR}={pin_t}"
+    elif env.get(security.FORCE_VAR) != "1":
+        why = f"the engine was not started with {security.FORCE_VAR}=1"
+    elif not env.get(security.RUN_VAR):
+        why = f"the engine was not started by the verb ({security.RUN_VAR} is not set)"
+    elif ti.get("model") not in (None, ""):
+        why = (f"the call names {_token(ti.get('model'))}, while a helper here runs on its "
+               "type's own model alone")
+    else:
+        typ = ti.get("subagent_type")
+        own = _agent_model(ti, payload, env)
+        if not security.matches(own, pin):
+            why = (f"agent type {_token(typ)} names {_token(own)}" if own else
+                   f"agent type {_token(typ)} has no definition that names a model")
+    tp = payload.get("transcript_path")
+    if why is None and not (isinstance(tp, str) and tp):
+        why = "the call's payload names no transcript, so its helpers cannot be read"
+    if why is None:
+        try:
+            seen = security.helper_models(tp)
+        except security.Unread as e:
+            seen, why = {}, f"its helpers' transcripts were not read whole ({e})"
+        for agent, ids in seen.items():
+            off = [m for m in ids if not security.matches(m, pin)]
+            if off:
+                why = (f"helper {_token(agent)} of this session ran on "
+                       f"{','.join(_token(m) for m in off[:3])}, so no further helper starts")
+                break
+    if why is None:
+        return None
+    return PIN_DENY.format(tool=tool, pin=pin_t, why=why, task=security.TASK)
+
 
 def _spawn_rule(payload: dict, env) -> str | None:
     """The one line that denies this spawn, else None. Packet wfd: every Workflow call is
@@ -1115,13 +1192,18 @@ def _spawn_rule(payload: dict, env) -> str | None:
     rule cannot raise and cannot fail open. Packet wfg R5: a Fable helper on Agent or Task
     starts only under a Fable session, and an unknown session model denies it. Packet h6
     R1: under a session of a family `tiers.ORDER` ranks, a helper of a family above it is
-    denied too; a session not known, or of no ranked family, denies a Fable helper alone."""
+    denied too; a session not known, or of no ranked family, denies a Fable helper alone.
+    Packet sr1b G4: after the Workflow denial and before the family rule, `_pin_rule`'s line
+    where the session's profile pins its helpers."""
     from . import tiers
     tool = payload.get("tool_name")
     if tool == "Workflow":
         return WORKFLOW_DENY
     if tool not in ("Agent", "Task"):
         return None
+    pinned = _pin_rule(payload, env)
+    if pinned:
+        return pinned
     ti = payload.get("tool_input")
     ti = ti if isinstance(ti, dict) else {}
     model = ti.get("model")
