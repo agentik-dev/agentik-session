@@ -70,9 +70,10 @@ def test_pl1_1_the_owner_s_state_draws_the_owner_s_tidied_line(monkeypatch):
     monkeypatch.setattr(hooks, "used_pct", lambda *a, **k: 10.0)
     write_band(owner_state())
     line = _band_bit(prompt_bits())
-    assert _left(line) == OWNER_LINE
+    gap = " · fable +6"                           # sq3-schedule C7: Fable 6 points ahead
+    assert _left(line) == OWNER_LINE + gap
     for word in ("mix", "fable", "opus", "next", "band", "best", "observe"):
-        assert word not in line.split(), word
+        assert word not in line[:-len(gap)].split(), word
 
 
 def test_pl1_1_the_module_s_fixture_is_the_same_line():
@@ -131,10 +132,11 @@ def test_pl1_5_the_mix_off_reads_as_on(monkeypatch):
     off_line = _band_bit(prompt_bits())
     assert _left(off_line) == OWNER_LINE.replace(" · resets 1", "")
     write_band(on)
-    assert _left(_band_bit(prompt_bits())) == OWNER_LINE
+    gap = " · fable +6"                           # sq3-schedule C7: the mix on draws the gap
+    assert _left(_band_bit(prompt_bits())) == OWNER_LINE + gap
     on["mix"]["resets_left"] = None               # a mix with no resets count: the same line
     write_band(on)
-    assert _band_bit(prompt_bits()) == off_line
+    assert _band_bit(prompt_bits()) == off_line + gap
 
 
 def test_pl1_5_the_mix_still_counts_and_advises():

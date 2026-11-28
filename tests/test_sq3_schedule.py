@@ -130,9 +130,15 @@ def tree(tmp_path, name, rows=None, exit=None):
     return d
 
 
-def row(name, state="briefed", level="S2", waits=(), cut=None, gate=None, nxt=None):
-    return {"row": name, "state": state, "level": level, "waits": list(waits), "cut": cut,
-            "gate": gate, "next": {"text": nxt or "", "command": None}}
+def row(name, state="briefed", level="S2", waits=(), cut=None, gate=None, nxt=None,
+        record=None, ruling=None):
+    """A row in the rows tool's own shape (`agentik decisions rows --json`), made-up names."""
+    return {"row": name, "repo": "tool-a", "level": level, "from": "design/9 item 1",
+            "depends_on": [], "waits": list(waits), "state": state, "stale": [],
+            "branch": name, "worktree": f"/tmp/x/tool-a/.claude/worktrees/{name}",
+            "tip": "0" * 40, "dirty": 0, "past": 0, "record": record, "head": "00000000",
+            "gate": gate, "ruling": ruling, "owed": 0, "cut": cut,
+            "next": {"text": nxt or "", "command": None}}
 
 
 def gather(env):
@@ -160,7 +166,8 @@ def test_sq3_1_both_forms_exit_0_on_an_empty_root(env, capsys):
 # ---- lines 2 and 3: the balance and the rate ---------------------------------------------------
 
 def balance_files():
-    write_ledger([reading(at(26, 5, 56), 35.0), reading(at(26, 7, 20), 44.0),
+    write_ledger([reading(at(26, 5, 56), 35.0), reading(at(26, 6, 40), 40.0),   # S6: inside the hour
+                  reading(at(26, 7, 20), 44.0),
                   reading(at(26, 7, 0), 12.0, sid=SB, week=datetime(2026, 12, 1, 9, 0, tzinfo=UTC))])
     return write_band({KEY: entry(), GONE: entry(P7=90.0), LONE: entry(P7=12.0, fable=None)})
 
@@ -386,14 +393,20 @@ def test_sq3_8_it_writes_and_starts_nothing(env, tmp_path, monkeypatch, capsys):
     started = []
     real = subprocess.Popen.__init__
 
+    gits = []
+
     def popen(self, args, *a, **kw):
         started.append(args[0])
-        if args[0] != stub:
+        if list(args) == ["git", "rev-parse", "--show-toplevel"]:      # D3: the one git read
+            gits.append((kw.get("cwd"), (kw.get("env") or {}).get("GIT_OPTIONAL_LOCKS")))
+        elif args[0] != stub:
             raise AssertionError(f"a process started: {args!r}")
         return real(self, args, *a, **kw)
     monkeypatch.setattr(subprocess.Popen, "__init__", popen)
-    tops = []
-    monkeypatch.setattr(ledger, "git_state", lambda cwd: (tops.append(cwd), (None, None, None))[1])
+
+    def status(*a, **kw):
+        raise AssertionError("git_state runs git status")
+    monkeypatch.setattr(ledger, "git_state", status)
 
     def never(*a, **kw):
         raise AssertionError("spawn_serve")
@@ -407,8 +420,9 @@ def test_sq3_8_it_writes_and_starts_nothing(env, tmp_path, monkeypatch, capsys):
     capsys.readouterr()
     assert snapshot(config.state_dir(os.environ)) == before
     assert sorted(os.listdir(gate.gate_dir(state()) / "queue")) == queued
-    assert started and set(started) == {stub}
-    assert tops                                       # C4's named read of a live cwd
+    assert started and set(started) == {stub, "git"}
+    assert gits and all(lock == "0" for _, lock in gits)  # D3: a live cwd, no index written
+    assert str(tmp_path / "x" / "tree-c") in {c for c, _ in gits}
 
 
 # ---- lines 9 to 12: the trees, the lists and the words ------------------------------------------
@@ -457,7 +471,8 @@ def test_sq3_10_the_rows_tool_absent_or_unread(env, tmp_path, monkeypatch, capsy
 
 LISTED = [row("w-cut", "waits", "S3", waits=["x"], cut="2026-11-27"),
           row("b-old", "briefed", "S2"), row("w-open", "waits", "S2", waits=["x"]),
-          row("u-built", "built", "S4"), row("rul", "reviewed", "S1", nxt="a ruling on F2"),
+          row("u-built", "built", "S4"), row("rul", "to rule", "S1", nxt="history/rows/rul/review-1.md",
+              record="review-1.md"),
           row("r-ready", "ready", "S2"), row("p-pushed", "pushed", "S3"),
           row("bg", "building", "S3", gate={"id": "g", "exit": None})]
 
@@ -526,7 +541,8 @@ def test_sq3_14_each_figure_of_the_text_is_the_jsons(env, tmp_path, monkeypatch)
     d = gather(env)
     t = text(d)
     lo = d["logins"][0]
-    assert f"{lo['used']:.0f} of 100" in t and f"{lo['rate']:.1f} an hour" in t
+    whole = schedule()._whole
+    assert f"{whole(lo['used'])} of 100" in t and f"{lo['rate']:.1f} an hour" in t
     assert lo["end"][11:16] in t
     for tr in d["spent"]["trees"]:
         for win, x in tr["windows"].items():
@@ -536,4 +552,96 @@ def test_sq3_14_each_figure_of_the_text_is_the_jsons(env, tmp_path, monkeypatch)
                 assert f"opus/fable {x['opus_per_fable']:.2f}" in t
     for r in d["queue"]["repos"]:
         if r["drain_min"] is not None:
-            assert f"{r['drain_min']:.0f} min to drain" in t
+            assert f"{whole(r['drain_min'])} min to drain" in t
+
+
+# ---- build 2: review 1's rulings S1 to S5 -------------------------------------------------------
+
+def test_sq3_s1_a_row_to_rule_is_fables_and_its_tree_runs(env, tmp_path):
+    """S1 (F1): the tool's `to rule`, whose next is a review's path, is under `fable next`."""
+    rows = [row("rl", "to rule", "S2", nxt="history/rows/rl/review-1.md", record="review-1.md"),
+            row("rv", "reviewed", "S2", nxt="history/rows/rv/merge.txt", record="review-2.md",
+                ruling="closed")]
+    mac(-5.0)
+    t = tree(tmp_path, "tree-a", rows)
+    session_rows([tree_row("sq3-s-1", t)])
+    d = gather(env)
+    assert [r["row"] for r in d["balance"]["rows"]] == ["rl"]
+    assert d["trees"][0]["word"] == "run" and "rl" in d["trees"][0]["why"]
+
+
+def bad_bands():
+    good = {"fable": 30.0, "opus": 20.0}
+    return {"budgets-list": {**entry(), "mix": {"points": good, "budgets": [1, 2]}},
+            "budgets-str": {**entry(), "mix": {"points": good, "budgets": {"fable": "50"}}},
+            "huge": {**entry(), "mix": {"points": {"fable": 10 ** 400, "opus": 1}}},
+            "inf": {**entry(), "mix": {"points": {"fable": float("inf"), "opus": 1.0}}},
+            "big": {**entry(), "mix": {"points": {"fable": 1e300, "opus": 1.0}}},
+            "points-list": {**entry(), "mix": {"points": [1, 2]}},
+            "mix-str": {**entry(), "mix": "x"},
+            "P7-str": {**entry(), "P7": "44"},
+            "P7-huge": {**entry(), "P7": 10 ** 400}}
+
+
+def test_sq3_s2_no_shape_of_band_raises(env, monkeypatch, capsys):
+    """S2 (F2): each login and the Mac's gap are guarded; an unread value says `unread`."""
+    monkeypatch.setattr(schedule(), "now", lambda: NOW)
+    write_ledger([reading(at(26, 5, 56), 35.0), reading(at(26, 7, 20), 44.0)])
+    for name, e in bad_bands().items():
+        write_band({KEY: e})
+        assert cli.main(["schedule"]) == 0, name
+        out = capsys.readouterr().out
+        for part in ("balance", "spent", "queue", "trees"):
+            assert re.search(rf"^{part}\b", out, re.M), (name, part)
+        line = next(x for x in out.splitlines() if x.startswith(f"  {KEY}:"))
+        assert "unread" in line, (name, line)
+        assert cli.main(["schedule", "--json"]) == 0, name
+        json.loads(capsys.readouterr().out)
+        assert schedule().gap_part(e) is None or name.startswith("budgets"), name
+    write_band({KEY: bad_bands()["huge"]})
+    assert gather(env)["balance"]["word"] == "unread"
+
+
+def test_sq3_s3_a_falling_spend_starts_a_new_count(env, tmp_path):
+    """S3 (F3): a session's cumulative spend that falls starts a new count."""
+    user_mix()
+    ta = tree(tmp_path, "tree-a")
+    session_rows([tree_row(SA, ta)])
+    write_ledger([reading(at(26, 7, 20), 44.0), spend(at(26, 6), SA, opus=10.0),
+                  spend(at(26, 6, 50), SA, opus=5.0), spend(at(26, 7, 10), SA, opus=8.0)])
+    write_band({KEY: entry()})
+    w = gather(env)["spent"]["trees"][0]["windows"]
+    assert w["hour"]["usd"]["opus"] == pytest.approx(8.0)          # 5, a new count, then 3
+    assert w["today"]["usd"]["opus"] == pytest.approx(18.0)
+
+
+def test_sq3_s4_no_negative_point_the_rounded_gap_the_slow_rate_and_whole(env):
+    """S4 (F7, F9, F10)."""
+    s = schedule()
+    assert s.gap_part({"mix": {"points": {"fable": -10.0, "opus": 0.0}}}) is None
+    assert s.gap_part({"mix": {"points": {"fable": 23.4, "opus": 20.0}}}) is None
+    assert s.gap_part({"mix": {"points": {"fable": 23.5, "opus": 20.0}}}) == "fable +4"
+    mac(3.4)
+    assert gather(env)["balance"]["word"] == "even"
+    write_ledger([reading(at(26, 6, 20), 44.0), reading(at(26, 7, 20), 44.04)])
+    write_band({KEY: entry(P7=44.5)})
+    d = gather(env)
+    assert d["logins"][0]["state"] == "ok" and d["logins"][0]["rate"] is not None
+    d["queue"]["repos"] = [{"repo": "tool-a", "key": "k", "running": 1, "queued": 0,
+                            "median_s": 750.0, "drain_min": 12.5}]
+    t = text(d)
+    assert "45 of 100" in t and "13 min to drain" in t
+
+
+def test_sq3_s5_a_row_not_an_object_is_unread_and_to_fix_is_opus(env, tmp_path):
+    """S5 (F8, F11)."""
+    mac(5.0)
+    a = tree(tmp_path, "tree-a", [1, "x", None])
+    b = tree(tmp_path, "tree-b", [row("ok"), 1])
+    c = tree(tmp_path, "tree-c", [row("fx", "to fix", "S2", record="review-1.md", ruling="fix")])
+    session_rows([tree_row("sq3-s-1", a), tree_row("sq3-s-2", b), tree_row("sq3-s-3", c)])
+    d = gather(env)
+    by = {Path(t["tree"]).name: t for t in d["trees"]}
+    assert by["tree-a"]["rows_word"] == "rows unread" and by["tree-b"]["rows_word"] == "rows unread"
+    assert by["tree-c"]["word"] == "run"
+    assert [r["row"] for r in d["balance"]["rows"]] == ["fx"]
