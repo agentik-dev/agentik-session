@@ -49,6 +49,7 @@ CHECK = "check:\n\t@echo check >> \"$$LAND_ORDER\"\n\t@exit $${CHECK_EXIT:-0}\n"
 STAMPS = ("STAMP_BASE ?= main\nstamp:\n\t@echo stamp >> \"$$LAND_ORDER\"\n"
           "\t@sh tools/stamp-stub \"$(STAMP_BASE)\"\n")
 PVC = "#!/bin/sh\necho version >> \"$LAND_ORDER\"\nexit ${PVC_EXIT:-0}\n"
+PVC_PATH = "scripts/plugin-version-check"
 
 
 def row(n, text="a row"):
@@ -361,6 +362,32 @@ def test_land4_5_a_version_check_that_exits_1_is_red_version_before_the_check(c)
     assert c.ran() == ["stamp", "version"]
 
 
+def lean(tmp, script=True, plugin=False):
+    """A crate whose stamp writes nothing; its version check exits 2 where it is run."""
+    tmp.mkdir()
+    c = Crate(tmp, files={"Makefile": CHECK + "stamp:\n\t@echo stamp >> \"$$LAND_ORDER\"\n",
+                          **({PVC_PATH: PVC} if script else {}), **({MANIFEST: "{}\n"} if plugin else {})})
+    if script:
+        os.chmod(str(c.tree / PVC_PATH), 0o755)
+    return c, c.work({"f": "x\n"})
+
+
+def test_land6_v1_no_manifest_no_version_check(tmp_path):
+    c, sha = lean(tmp_path / "a")
+    rc, out, err = c.land(sha, env={"PVC_EXIT": "2"})
+    assert (rc, out, c.ran()) == (0, "land crate: ok %s, main readied\n" % sha, ["stamp", "check"])
+    assert "version: skipped, no %s in %s" % (MANIFEST, c.tree) in err
+    c, sha = lean(tmp_path / "b", plugin=True)
+    assert c.land(sha, env={"PVC_EXIT": "2"})[:2] == (2, "land crate: red version exit 2\n")
+
+
+@pytest.mark.parametrize("script, plugin, line", [(1, 1, "would run " + PVC_PATH), (0, 1, "no "
+                         + PVC_PATH), (1, 0, "would skip, no " + MANIFEST)])
+def test_land6_v2_the_dry_run_names_the_version_step(tmp_path, script, plugin, line):
+    rc, out, err = dry(*lean(tmp_path / "a", script, plugin), True)
+    assert rc == 0 and "make stamp and commit its lines\nversion: %s\ncheck: " % line in out, err
+
+
 # 6. A second call after a red check; a head the rerun does not give.
 
 def test_land4_6_a_second_call_after_a_red_check_takes_the_head(c):
@@ -427,7 +454,7 @@ def test_land4_8_dry_run_in_each_state(tmp_path, in_job):
     assert dry(plain, sha, in_job)[:2] == (0, "ready: no stamp target; a branch behind main is "
                                               "red sha\n" + none
                                            + "land crate: dry run, nothing queued\n")
-    ran = "ready: would run make stamp and commit its lines\n"
+    ran = "ready: would run make stamp and commit its lines\nversion: no %s\n" % PVC_PATH
     tail = ran + merged + "land crate: dry run, nothing queued\n"
     (tmp_path / "b").mkdir()
     holds = Crate(tmp_path / "b")
@@ -685,7 +712,8 @@ def test_land4_f8_the_dry_run_of_a_head_past_the_sha(c, trailer):
     if trailer:
         assert (rc, out) == (0, "ready: p1-crate is past %s by its trailers; the rerun is not "
                              "run dry\nready: p1-crate holds main\nready: would run make stamp "
-                             "and commit its lines\ncheck: would run its own (no record of this "
+                             "and commit its lines\nversion: no scripts/plugin-version-check\n"
+                             "check: would run its own (no record of this "
                              "tree)\nland crate: dry run, nothing queued\n"
                              % sha[:7]), err
     else:
