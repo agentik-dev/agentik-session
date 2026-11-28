@@ -527,6 +527,8 @@ MIX_PRICES = {"fable": (8.0, 40.0), "opus": (4.0, 20.0), "sonnet": (2.0, 10.0),
               "haiku": (0.10, 0.50)}
 MIX_WRITE = 1.25
 MIX_READ = {"fable": 0.025, "opus": 0.05, "sonnet": 0.05, "haiku": 0.1}
+# The weekly meter's points for a dollar of this table, against Opus's: 2.41 to 2.47, 2026-11-28.
+MIX_WEIGHTS = {"fable": 2.45}
 MIX_CAP, MIX_RESETS_MAX = 50, 99
 
 
@@ -581,5 +583,7 @@ def mix(m) -> dict | None:
         for k, x in (("cache_write", MIX_WRITE), ("cache_read", MIX_READ[f])):
             p[k] = g[k] if _positive(g.get(k)) else round(x * i, 6)
         prices[f] = p
+    w = m.get("weights") if isinstance(m.get("weights"), dict) else {}
+    weights = {f: w[f] if _positive(w.get(f)) else MIX_WEIGHTS.get(f, 1) for f in MIX_FAMILIES}
     return {"shares": shares, "fable_cap": cap, "resets": n, "until": _zoned(m.get("until")),
-            "prices": prices}
+            "prices": prices, "weights": weights}

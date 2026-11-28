@@ -50,6 +50,8 @@ HELPER = {"agent_id": "proof-helper"}
 HELPER_EVENTS = ("PostToolUseFailure", "PostToolBatch")
 MEDIAN_BAR, P95_BAR = 1.25, 2.5
 ONE_MB = 1 << 20
+# The gate section conftest's `quiet_gate` writes, read from its one file (row sq5-test-load).
+QUIET_GATE = os.path.join(HERE, os.pardir, "tests", "fixtures", "quiet-gate.yaml")
 FOUND = re.compile(r"(\d+) warnings?")
 # The one line `claude plugin validate` prints that names the copy, not the plugin (2.1.319):
 # a hash of the directory's contents. The mock's root holds the watching runner and the
@@ -235,6 +237,11 @@ class Proof:
         return dest
 
     def assemble(self):
+        # Row sq5-test-load: before any child, $T's user file takes the gate section the tests'
+        # homes take, so no gate job here is held for this machine's load, memory or disk.
+        quiet = os.path.join(self.t, ".claude", "agentik", "profiles.yaml")
+        os.makedirs(os.path.dirname(quiet))
+        shutil.copyfile(QUIET_GATE, quiet)
         self.top = self.git("rev-parse", "--show-toplevel")
         # Relative in a plain clone, to the folder git ran in.
         common = os.path.join(HERE, self.git("rev-parse", "--git-common-dir"))
