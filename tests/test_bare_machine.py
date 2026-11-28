@@ -562,6 +562,11 @@ READERS = {
                                lambda m, d: m["hooks"]._small_json(d / "activity.json")),
     ("hooks", "_regular_json"): ("resolved.json", RESOLVED,           # packet nw3, brief 2 R2
                                  lambda m, d: m["hooks"]._regular_json(d / "resolved.json")),
+    ("hooks", "_heavy_telling"): (                                    # packet hw9, review 1 G5
+        "l.jsonl", {"at": 1.0, "tree": "/t", "session": S, "agent": "a", "entries": ["make *"],
+                    "line": "make check", "cwd": "/t", "act": "told"},
+        lambda m, d: m["hooks"]._heavy_telling((d / "l.jsonl").read_text().strip(), "/t",
+                                               ["make *"])),
     ("hooks", "_unconfirmed_line"): (                                 # packet rc1, R2
         "state/agentik-session/sessions/%s/respawn.json" % S,
         {"session": S, "charter": "/w/c.md", "charter_sha256": "0" * 64, "written": 1.0,

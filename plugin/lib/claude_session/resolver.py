@@ -107,7 +107,8 @@ POSTURES = ("off", "signal", "ask", "deny")
 # Packet nw3-helper-wait R1: `helpers` is a mapping whose one key is `wait`, one of these; the
 # PreToolUse hook reads it from the resolved `session` section (hooks.HELPER_WAIT).
 # hw2 H4: `heavy`, a list of command patterns, none where unset (hooks.HELPER_HEAVY).
-HELPERS_KEYS = ("wait", "heavy")
+# hw9 H4: `heavy_read`, the tellings of its tree's log a sitting read clean, 0 where unset.
+HELPERS_KEYS = ("wait", "heavy", "heavy_read")
 HELPER_WAITS = ("allow", "say", "refuse")
 # Packet nw4-launch-room R12: `launch` is a mapping of these; `narrow` of NARROW_KEYS; `kinds`
 # maps each kind to {median, p90}, minutes, the ninth decile at least the median (room.py).
@@ -672,6 +673,9 @@ def _validate(s: dict) -> None:
     hv = hp.get("heavy", [])              # hw2 H4
     if not isinstance(hv, list) or not all(isinstance(x, str) for x in hv):
         raise ResolveError("helpers.heavy must be a list of strings")
+    hr = hp.get("heavy_read", 0)          # hw9 H4
+    if not isinstance(hr, int) or isinstance(hr, bool) or hr < 0:
+        raise ResolveError("helpers.heavy_read must be a whole number of 0 or more")
     _validate_launch(s.get("launch"))     # packet nw4-launch-room R12
     cp = s.get("checkpoint_at")
     if not isinstance(cp, (int, float)) or isinstance(cp, bool) or not 0 < cp <= 1:
