@@ -19,6 +19,8 @@ POLL = 10.0        # the runner's pass every 10 s, so a 1,200 s hold is 120 pass
 class W(W47):
     def fx(self, **over):
         over.setdefault("poll", POLL)
+        load = over.get("load") or (lambda: self.load)
+        over.setdefault("loads", lambda: (load(),) * 3)      # the start's three, never this Mac's
         return super().fx(**over)
 
 

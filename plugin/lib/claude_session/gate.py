@@ -141,7 +141,9 @@ STOP_LINES = (b"bounded: stop: lock", b"bounded: stop: load", b"bounded: stop: w
 PYTEST_TIMEOUT = re.compile(rb"^(?:\++ Timeout \++|E? *Failed: Timeout >.*)$", re.M)
 NOT_FLAKE = (b"--- FAIL", b"AssertionError", b"WARNING: DATA RACE")
 RED_KEYS = ("ceiling", "alongside")     # a red that ran, after MEASURE_KEYS (hw5 F3)
-MARK_KEYS = ("flake", "rerun", "rerun_of", "dropped", "over", "guard_unread", "would_hold")
+MARK_KEYS = ("flake", "rerun", "rerun_of", "dropped", "over", "guard_unread", "would_hold",
+             "load_held", "load_most")
+HOLD_KEYS = MARK_KEYS[-2:]  # sq1 I2: the seconds held for load and the highest judged load
 CLASS_KEYS = ("cpu", "mem_mb")          # an entry's class, after the pin's keys (hw6 B1, R1)
 HISTORY = 5                             # the results of one folder and command a class reads
 MEM_PLUS = 1.25                         # a peak's, or a JVM heap's, grant: it plus a quarter
@@ -1331,6 +1333,7 @@ class _Set:
     snaps: dict = field(default_factory=dict)           # folder -> (at, snapshot)
     last_sample: float | None = None
     holds: dict | None = None                           # what holds.json was last written as
+    load_holds: dict = field(default_factory=dict)      # sq1 I2: id -> its hold for load
 
 
 def _runner_write(root, fx: Fx, s: _Set) -> None:
@@ -1484,6 +1487,8 @@ def _marks(e: dict) -> dict:
     w = e.get("would_hold")                             # hw6 B7: `observe`'s
     if isinstance(w, dict) and w:
         out["would_hold"] = dict(w)
+    if all(_number(e.get(k)) for k in HOLD_KEYS):       # sq1 I2: only an entry held for load
+        out.update({k: e[k] for k in HOLD_KEYS})
     return out
 
 
@@ -1645,6 +1650,8 @@ def _start(root, fx: Fx, cfg: dict, e: dict, s: _Set) -> None:
     e["beside"] = [c.e["id"] for c in s.running]
     e["dirty"] = {"start": _dirty_read(fx, gid, e["repo"], "start"), "end": None}
     e["load"] = {"start": _loads_read(fx, gid, "start"), "end": None}
+    one = e["load"]["start"][0] if isinstance(e["load"]["start"], list) else None
+    e["load_judged"] = _judged(one if _number(one) else None, _grants(s))     # sq1 I3
     # hw1 W2: the head's tree where the folder was clean at the start, read after its dirt.
     e["start_tree"] = _tree_read(fx, gid, e["repo"]) if e["dirty"]["start"] == 0 else None
     started = fx.now()
@@ -1717,6 +1724,7 @@ def is_flake(e: dict, rc, log) -> bool | None:
         return None
     load = (e.get("load") or {}).get("start") if isinstance(e.get("load"), dict) else None
     one, ceiling = (load[0] if isinstance(load, list) and load else None), e.get("ceiling")
+    one = e["load_judged"] if _number(e.get("load_judged")) else one     # sq1 I3: the judged
     loaded = _number(one) and _number(ceiling) and one >= ceiling
     return bool(loaded or e.get("alongside"))
 
@@ -1870,9 +1878,11 @@ def _step(root, fx: Fx, cfg: dict, s: _Set) -> bool:
     holds, behind = {}, None
     for e, why in _holds(es, running):
         if why is not None or _bar(cfg, fx, e, running, s.last_start, now, memo) is not None:
+            _load_pass(s, e["id"], now)
             continue
         if behind is not None and not e.get("rerun_of") and not is_light(e):   # fix 2, H2
             holds[e["id"]] = {"what": f"the budget, behind {behind[0]}", "since": behind[1]}
+            _load_pass(s, e["id"], now)
             continue
         held = _admit(root, fx, cfg, e, s, now, memo)
         if held is None:
@@ -1895,11 +1905,38 @@ def _forget(s: _Set, ids: set) -> None:
     guard keeps none, since its bound counts from the entry's `queued` (fix 1, A1)."""
     for k in [k for k in s.budget_since if k not in ids]:
         del s.budget_since[k]
+    for k in [k for k in s.load_holds if k not in ids]:     # sq1 I2
+        del s.load_holds[k]
+
+
+def _load_pass(s: _Set, gid, now, judged=None) -> None:
+    """sq1 I2: one pass's word on entry `gid`'s hold for load. The seconds from a pass that held
+    it for load to the next pass are its seconds held; `judged`, the judged load of a pass that
+    holds it, else None, which ends the run of holds; the highest judged load is kept."""
+    m = s.load_holds.get(gid)
+    if m is None:
+        if judged is None:
+            return
+        m = s.load_holds[gid] = {"held": 0.0, "most": judged, "last": None}
+    if _number(m["last"]) and _number(now) and now >= m["last"]:
+        m["held"] += now - m["last"]
+    m["last"] = now if judged is not None else None
+    if judged is not None:
+        m["most"] = max(m["most"], judged)
+
+
+def _load_record(m: dict) -> dict:
+    """The two keys of a hold for load, as holds.json and the result keep them (sq1 I2)."""
+    return {"load_held": round(m["held"], 1), "load_most": round(m["most"], 2)}
 
 
 def _write_holds(root, s: _Set, holds: dict) -> None:
     """holds.json, what holds each entry the budget or a guard holds and since when, which
-    `status` reads; written only when it moved."""
+    `status` reads; written only when it moved. sq1 I2: an entry's item carries its hold
+    for load so far, the runner's own, so no queued entry's file is rewritten."""
+    for gid, item in holds.items():
+        if gid in s.load_holds:
+            item.update(_load_record(s.load_holds[gid]))
     if holds == s.holds:
         return
     try:
@@ -1933,6 +1970,21 @@ def _snap_for(fx: Fx, s: _Set, folder, now) -> dict:
     return snap
 
 
+def _grants(s) -> list[dict]:
+    """The grants of the running heavy jobs, each its class where it holds none: what the
+    budget counts against the cores, and what the judged load subtracts (sq1 I1)."""
+    return [c.e.get("grant") if _class_ok(c.e.get("grant")) else entry_class(c.e)
+            for c in s.running if not is_light(c.e)]
+
+
+def _judged(x, grants) -> float | None:
+    """sq1 I1: the one-minute load `x` less the cores of `grants`, never under zero; a job
+    over its grant still counts for the excess; None where the load was not read."""
+    if x is None:
+        return None
+    return max(0.0, float(x) - sum(float(g["cpu"]) for g in grants))
+
+
 def _admit(root, fx: Fx, cfg: dict, e: dict, s: _Set, now, memo):
     """hw6 B3, B4, B7: None where `e` may start now, its grant kept on it, else what holds it,
     [(part, why, since)]. The budget (`grant`) holds under `hold` until it fits. Fix 1, A1: a
@@ -1951,17 +2003,16 @@ def _admit(root, fx: Fx, cfg: dict, e: dict, s: _Set, now, memo):
     snap = dict(_snap_for(fx, s, e.get("repo"), now))
     if "load" not in memo:
         memo["load"] = _load_read(fx)
-    x = memo["load"]
+    grants = _grants(s)
+    x = _judged(memo["load"], grants)                 # sq1 I1: the load others make
     snap["load"] = None if x is None else [x, x, x]
-    grants = [c.e.get("grant") if _class_ok(c.e.get("grant")) else entry_class(c.e)
-              for c in s.running if not is_light(c.e)]
     cls = entry_class(e)
     parts = machine.budget(snap, grants, _machine_config(cfg, fx), cls, volume="job")["parts"]
     mode = cfg.get("budget", "hold")
     q = e.get("queued")
     age = now - q if _number(q) and _number(now) else None
     skip = {"grant", "load"} if e.get("rerun_of") or is_light(e) else set()
-    held, unread, over, would = [], [], [], {}
+    held, unread, over, would, judged = [], [], [], {}, None
     for name in machine.PARTS:
         part, word = parts[name], "budget" if name == "grant" else name
         if name in skip:
@@ -1984,8 +2035,14 @@ def _admit(root, fx: Fx, cfg: dict, e: dict, s: _Set, now, memo):
             would[word] = part["why"]
             continue
         held.append((word, part["why"], q))
+        if name == "load" and _number(part.get("reading")):
+            judged = part["reading"]
+    _load_pass(s, gid, now, judged)                   # sq1 I2
     if held:
         return held
+    hold = s.load_holds.pop(gid, None)
+    if hold is not None:
+        e.update(_load_record(hold))
     got = None if is_light(e) else parts["grant"]["reading"]
     e["grant"] = {"cpu": max(1, int(round(got["cpu"]))),
                   "mem_mb": max(1, int(round(got["mem_mb"])))} \
@@ -2462,6 +2519,7 @@ def status(root, now, alive=_alive, fx: Fx | None = None, repo: str | None = Non
                         big[folder] = None
                 wait += f"; {big[folder]}" if big[folder] else ""
             wait += f" since {_hm(h['since'])}" if _number(h.get("since")) else ""
+            wait += _held_text(h, "; ")                          # sq1 I2
         queued.append({"id": e["id"], "repo": e.get("repo"), "position": i, "lock": _locked(e),
                        "label": e.get("label") or "", "key": entry_key(e),
                        "wait": wait, "caller": e.get("caller"),
@@ -2481,6 +2539,7 @@ def status(root, now, alive=_alive, fx: Fx | None = None, repo: str | None = Non
             continue
         item = {**{k: res.get(k) for k in DONE_KEYS}, "head": _clean_head(res.get("head")),
                 "land": land_branch(res.get("command"))}
+        item.update({k: res[k] for k in HOLD_KEYS if _number(res.get(k))})     # sq1 I2
         if want is None:
             done.append(item)
             if len(done) == DONE_SHOWN:
@@ -2513,7 +2572,14 @@ def _repo_done_line(x: dict) -> str:
         line += f" dirty {start}"
     if x.get("land"):
         line += f" land {x['land']}"
-    return line
+    return line + _held_text(x, " ")
+
+
+def _held_text(x: dict, sep: str) -> str:
+    """sq1 I2: `held <n> s for load <x>` after `sep`, where `x` holds both of HOLD_KEYS."""
+    if not all(_number(x.get(k)) for k in HOLD_KEYS):
+        return ""
+    return f"{sep}held {round(x['load_held'])} s for load {x['load_most']:.2f}"
 
 
 def status_lines(st: dict, est: dict | None = None) -> list[str]:
@@ -2542,7 +2608,8 @@ def status_lines(st: dict, est: dict | None = None) -> list[str]:
             out.append(f"none for {st['repo']}")
     else:
         for x in st.get("done") or []:
-            out.append(f"done {x['id']} {x['repo']} exit {x['exit']} {_minutes(x['seconds'])} min")
+            out.append(f"done {x['id']} {x['repo']} exit {x['exit']} {_minutes(x['seconds'])} min"
+                       + _held_text(x, " "))
     rn = st.get("runner")
     out.append(f"runner: pid {rn['pid']} since {_hm(rn['since'])}" if rn else "runner: none")
     return out
