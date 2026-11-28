@@ -233,6 +233,9 @@ def test_h3_near_the_judgment_is_pure():
     assert hooks.heavy_judged(good, 25, LIST, "/t") == "the log holds 20 lines, under 25"
     assert hooks.heavy_judged(good, 19, LIST, "/t") == "helpers.heavy_read is 19, under 20"
     assert hooks.heavy_judged(good[:6] + ["x"] + good[7:], 20, LIST, "/t") == (
+        "line 7 does not parse")                       # review 2 H1, as at a7c05330
+    other = _line(["make *"], tree="/elsewhere")
+    assert hooks.heavy_judged(good[:6] + [other] + good[7:], 20, LIST, "/t") == (
         "the first 20 lines hold 19 tellings, under 20")
     assert hooks.heavy_judged(good, 20, LIST + ["b*"], "/t") == (
         "b* is hit in none of the first 20 lines")
@@ -242,24 +245,30 @@ def test_h3_near_the_judgment_is_pure():
         "the first 20 lines hold 0 tellings, under 20")
 
 
-# ---- review 1 G1: a line is a telling only where it is this tree's own and whole -----------
+# ---- review 1 G1, review 2 H1 and H2: what a line of the log is -----------------------------
+# A line that does not parse with H2's keys and the writer's types leaves the list unjudged
+# (H3, as at a7c05330); a whole line that is not this tree's telling is skipped; a line of this
+# tree is a telling, and only its entries in the list as it stands hit.
 
-FOREIGN = {
+UNPARSED = {
     "the review's probe": json.dumps({"at": "x", "tree": "/elsewhere", "session": 7, "agent": None,
                                       "entries": ["go test ./..."], "line": None, "cwd": 3,
                                       "act": "bogus"}),
-    "another tree": {"tree": "/elsewhere"},
-    "a foreign act": {"act": "bogus"},
     "at a string": {"at": "x"},
     "at a bool": {"at": True},
     "session a number": {"session": 7},
     "agent null": {"agent": None},
     "line null": {"line": None},
     "cwd a number": {"cwd": 3},
-    "entries not in the list": {"entries": ["go test ./...", "cargo *"]},
     "entries empty": {"entries": []},
     "torn": "TORN",
+    "blank": "",
 }
+SKIPPED = {
+    "another tree": {"tree": "/elsewhere"},
+    "a foreign act": {"act": "bogus"},
+}
+FOREIGN = dict(UNPARSED, **SKIPPED)
 
 
 def _foreign(tree, case):
@@ -280,10 +289,10 @@ def test_g1_a_foreign_line_brings_no_refusal(tree, case):
     assert json.loads(p.read_text().splitlines()[-1])["act"] == "told"
 
 
-@pytest.mark.parametrize("case", sorted(FOREIGN))
+@pytest.mark.parametrize("case", sorted(SKIPPED))
 def test_g1_a_foreign_line_is_not_counted(tree, case, monkeypatch):
-    """A line that is no telling is skipped, not counted: twenty tellings around it in the
-    first 21 lines still judge the tree, and `heavy` names it."""
+    """A whole line that is not this tree's telling is skipped, not counted: twenty tellings
+    around it in the first 21 lines still judge the tree, and `heavy` names it."""
     _session("refuse", tree, read=21)
     _fill(tree, [["make *"]] * 4 + [_foreign(tree, case)] + [["make *"]] * 15
           + [["go test ./..."]])
@@ -292,6 +301,82 @@ def test_g1_a_foreign_line_is_not_counted(tree, case, monkeypatch):
     assert rc == 0 and "read: 21, judged" in out.splitlines()
     assert "not counted: line 5" in out.splitlines()
     assert "make *: 19 in the first 21, 20 in all" in out.splitlines()
+
+
+@pytest.mark.parametrize("case", sorted(UNPARSED))
+def test_h1_a_line_that_does_not_parse_leaves_the_list_unjudged(tree, case, monkeypatch):
+    """Review 2 H1: twenty tellings around a line that does not parse are told, never refused,
+    and `heavy` names the line as a7c05330 did."""
+    _session("refuse", tree, read=21)
+    _fill(tree, [["make *"]] * 4 + [_foreign(tree, case)] + [["make *"]] * 15
+          + [["go test ./..."]])
+    assert call("make check") == TOLD
+    rc, out, _ = _cli(["heavy"], SID, monkeypatch)
+    assert rc == 0 and "read: 21, not judged: line 5 does not parse" in out.splitlines()
+    assert "not counted: line 5" in out.splitlines()
+
+
+# The reviewer's probes of review 2 (F1 to F3), each red at 64e19a2c where it says so.
+TORN = '{"at": 1.0, "tree": "/t", "sess'
+PADS = {"torn": lambda t: TORN, "blank": lambda t: "",
+        "foreign_tree": lambda t: _line(["make *"], tree="/elsewhere-tree"),
+        "bogus_act": lambda t: _line(["make *"], tree=os.path.realpath(t), act="bogus")}
+
+
+@pytest.mark.parametrize("pad", sorted(PADS))
+def test_r2_pad_inside_n_refuses(tree, pad):
+    """N 21 over 21 lines, line 7 no telling, the other 20 tellings hit each entry: a torn or
+    blank line leaves the list unjudged (told); another tree's line or a foreign act is skipped
+    and the twenty judge as they would alone (refused, as over the twenty at N 20)."""
+    rows = [["make *"]] * 6 + [["make *"]] * 13 + [["go test ./..."]]
+    _session("refuse", tree, read=20)
+    _fill(tree, rows)
+    alone = call("make check")
+    assert alone == refused("make *")
+    _session("refuse", tree, read=21)
+    _fill(tree, rows[:6] + [PADS[pad](tree)] + rows[6:])
+    assert call("make check") == (TOLD if pad in ("torn", "blank") else alone)
+
+
+def test_r2_torn_last_line_counts_as_a_line(tree):
+    """20 tellings then a torn last line without newline (a write cut short); N 21: told."""
+    _session("refuse", tree, read=21)
+    p = _fill(tree, [["make *"]] * 19 + [["go test ./..."]])
+    with open(p, "a") as f:
+        f.write(TORN)
+    assert call("make check") == TOLD
+
+
+def test_r2_list_shrunk(tree):
+    """Review 2 H2: the list drops `go test ./...` after the mark; still refused."""
+    _session("refuse", tree, heavy=["make *"], read=20)
+    _fill(tree, [["make *"]] * 19 + [["go test ./..."]])
+    assert call("make check") == refused("make *")
+
+
+def test_r2_list_shrunk_both_entries(tree):
+    """Lines naming both entries; the list drops one: each line counts, `make *` hits."""
+    _session("refuse", tree, heavy=["make *"], read=20)
+    _fill(tree, [["make *", "go test ./..."]] * 25)
+    assert call("make check") == refused("make *")
+
+
+def test_r2_not_counted_line_bound(tree, monkeypatch):
+    """Review 2 H3: N 5000 over 5000 torn lines; the `not counted` line within HEAVY_LINE,
+    `--json` naming HEAVY_AFTER lines and counting the rest."""
+    _session("refuse", tree, read=5000)
+    _fill(tree, [TORN] * 5000)
+    rc, out, _ = _cli(["heavy"], SID, monkeypatch)
+    nc = [x for x in out.splitlines() if x.startswith("not counted: ")]
+    assert len(nc) == 1 and nc[0].startswith("not counted: line 1, line 2, ")
+    assert nc[0].endswith(" more") and len(nc[0]) <= hooks.HEAVY_LINE
+    shown = nc[0].count("line ")
+    assert nc[0].endswith(f" and {5000 - shown} more")
+    assert max(len(x) for x in out.splitlines()) <= 640
+    rc, js, _ = _cli(["heavy", "--json"], SID, monkeypatch)
+    d = json.loads(js)
+    assert d["not_counted"] == list(range(1, hooks.HEAVY_AFTER + 1))
+    assert d["not_counted_more"] == 5000 - hooks.HEAVY_AFTER and len(js) < 4096
 
 
 # ---- lines 7 and 8: `say`, and a wait clause first -------------------------------------------

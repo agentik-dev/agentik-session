@@ -605,12 +605,15 @@ def _heavy_lines(path: Path) -> list | None:
     return lines[:-1] if lines and lines[-1] == "" else lines
 
 
-def _heavy_telling(text: str, tree: str, patterns: list) -> dict | None:
-    """hw9 H3, review 1 G1: a log line as a telling, where it is this tree's own and whole: it
-    parses with H2's keys, its `tree` is `tree`, its `act` is one the writer writes, each key has
-    the writer's type, and its `entries`, one or more, are entries of `patterns`, the list as it
-    stands. None for any other line: another tree's, a foreign act, a wrong type, a torn line.
-    A key it does not know is left alone."""
+def _heavy_telling(text: str, tree: str, patterns: list) -> tuple | None:
+    """hw9 H3, review 2 H1 and H2: a log line read. None where it does not parse with H2's keys
+    and the writer's types (torn, blank, keyless, a key of the wrong type, `entries` no list of
+    one or more strings): such a line among the first N leaves the list unjudged. Else
+    `(d, ours, hits)`: `ours` where its `tree` is `tree` and its `act` one the writer writes, a
+    telling of this tree that counts toward HEAVY_TELLINGS (another tree's line or a foreign
+    act is skipped: no telling, no hit); `hits`, those of its entries that are entries of
+    `patterns`, the list as it stands, so a list shrunk after the mark still refuses. A key it
+    does not know is left alone."""
     try:
         d = json.loads(text)
     except (ValueError, RecursionError):
@@ -618,22 +621,24 @@ def _heavy_telling(text: str, tree: str, patterns: list) -> dict | None:
     if not isinstance(d, dict) or any(k not in d for k in HEAVY_KEYS):
         return None
     at, e = d["at"], d["entries"]
-    whole = (isinstance(at, (int, float)) and not isinstance(at, bool)
-             and isinstance(d["tree"], str) and d["tree"] == tree
-             and isinstance(d["session"], str) and isinstance(d["agent"], str)
-             and isinstance(d["line"], str) and (d["cwd"] is None or isinstance(d["cwd"], str))
-             and isinstance(d["act"], str) and d["act"] in HEAVY_ACTS
-             and isinstance(e, list) and bool(e)
-             and all(isinstance(x, str) and x in patterns for x in e))
-    return d if whole else None
+    typed = (isinstance(at, (int, float)) and not isinstance(at, bool)
+             and isinstance(d["tree"], str) and isinstance(d["session"], str)
+             and isinstance(d["agent"], str) and isinstance(d["line"], str)
+             and (d["cwd"] is None or isinstance(d["cwd"], str)) and isinstance(d["act"], str)
+             and isinstance(e, list) and bool(e) and all(isinstance(x, str) for x in e))
+    if not typed:
+        return None
+    ours = d["tree"] == tree and d["act"] in HEAVY_ACTS
+    return d, ours, [x for x in e if ours and x in patterns]
 
 
 def heavy_judged(lines: list | None, read: int, patterns: list, tree: str) -> str | None:
     """hw9 H3: None where a tree's list is judged: `read` is HEAVY_TELLINGS or more, the log
-    holds `read` lines or more, its first `read` lines hold HEAVY_TELLINGS tellings or more
-    (`_heavy_telling`: a line that is none is not counted and brings no hit), and each pattern
-    of the list is in one of those tellings' `entries`; else the first reason it is not. No line
-    after `read` is looked at."""
+    holds `read` lines or more, each of its first `read` lines parses with H2's keys (review 2
+    H1: a line that does not is named and the list is not judged), those lines hold
+    HEAVY_TELLINGS tellings of this tree or more (`_heavy_telling`: another tree's line or a
+    foreign act is skipped, no telling and no hit), and each pattern of the list is hit in one
+    of those tellings; else the first reason it is not. No line after `read` is looked at."""
     if lines is None:
         return "the log is unreadable"
     if read < HEAVY_TELLINGS:
@@ -641,11 +646,13 @@ def heavy_judged(lines: list | None, read: int, patterns: list, tree: str) -> st
     if len(lines) < read:
         return f"the log holds {len(lines)} lines, under {read}"
     hit, told = set(), 0
-    for text in lines[:read]:
-        d = _heavy_telling(text, tree, patterns)
-        if d is not None:
+    for k, text in enumerate(lines[:read], 1):
+        t = _heavy_telling(text, tree, patterns)
+        if t is None:
+            return f"line {k} does not parse"
+        if t[1]:
             told += 1
-            hit.update(d["entries"])
+            hit.update(t[2])
     if told < HEAVY_TELLINGS:
         return f"the first {read} lines hold {told} tellings, under {HEAVY_TELLINGS}"
     for p in patterns:
@@ -685,7 +692,8 @@ def heavy_report(sid, env) -> dict | str:
     """hw9 H6, `agentik session heavy`, read-only: the session's tree, its log's path and line
     count, `helpers.heavy_read` (N), whether the list is judged or the first reason not, each
     entry's hits in the first N lines and in all, and up to HEAVY_AFTER lines after N; the one
-    line to say where there is no session or no tree."""
+    line to say where there is no session or no tree. `not_counted` names at most HEAVY_AFTER
+    of the first N lines that are no telling of this tree, `not_counted_more` counts the rest."""
     if not sid or not _SID.match(str(sid)):
         return "no session: no `helpers.heavy` to read"
     payload = {"session_id": str(sid)}
@@ -698,18 +706,27 @@ def heavy_report(sid, env) -> dict | str:
     why = heavy_judged(lines, read, patterns, tree[0]) if patterns else "helpers.heavy is empty"
     rows = lines or []
     told = [_heavy_telling(t, tree[0], patterns) for t in rows]
+    told = [x[0] if x and x[1] else None for x in told]
     entries = [d["entries"] if d else None for d in told]
     after = [{"n": k, "counted": d is not None, "act": d["act"] if d else None,
               "entries": entries[k - 1], "line": (d["line"] if d else t)[:HEAVY_LINE]}
              for k, (t, d) in enumerate(zip(rows[read:read + HEAVY_AFTER],
                                             told[read:read + HEAVY_AFTER]), read + 1)]
+    skipped = [k for k, d in enumerate(told[:read], 1) if d is None]   # review 2 H3: bounded
     return {"schema": "agentik.session.heavy/1", "tree": tree[0], "log": str(tree[1]),
             "lines": len(rows), "read": read, "judged": why is None, "why": why,
-            "not_counted": [k for k, d in enumerate(told[:read], 1) if d is None],
+            "not_counted": skipped[:HEAVY_AFTER],
+            "not_counted_more": len(skipped[HEAVY_AFTER:]),
             "entries": [{"pattern": p,
                          "read": sum(1 for e in entries[:read] if e and p in e),
                          "all": sum(1 for e in entries if e and p in e)} for p in patterns],
             "after": after}
+
+
+def _heavy_not_counted(ks: list, more: int) -> str:
+    """hw9 H6, review 2 H3: the `not counted` line, `ks` named and `more` counted."""
+    named, rest = ", ".join(f"line {k}" for k in ks), f"{more} more" if more else ""
+    return "not counted: " + " and ".join(x for x in (named, rest) if x)
 
 
 def heavy_report_lines(d: dict) -> list:
@@ -717,8 +734,15 @@ def heavy_report_lines(d: dict) -> list:
     print (review 1 F4)."""
     out = [f"tree: {d['tree']}", f"log: {d['log']}, {d['lines']} lines",
            f"read: {d['read']}, " + ("judged" if d["judged"] else f"not judged: {d['why']}")]
-    if d["not_counted"]:
-        out.append("not counted: " + ", ".join(f"line {k}" for k in d["not_counted"]))
+    if d["not_counted"]:                                # review 2 H3: within HEAVY_LINE
+        nc, shown = d["not_counted"], []
+        total = len(nc) + d.get("not_counted_more", 0)
+        for k in nc:
+            more = total - len(shown) - 1
+            if len(_heavy_not_counted(shown + [k], more)) > HEAVY_LINE:
+                break
+            shown.append(k)
+        out.append(_heavy_not_counted(shown, total - len(shown)))
     out += [f"{e['pattern']}: {e['read']} in the first {d['read']}, {e['all']} in all"
             for e in d["entries"]]
     if d["after"]:
