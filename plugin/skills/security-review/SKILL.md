@@ -8,6 +8,7 @@ allowed-tools:
   - Read
   - Write
   - Agent
+  - Bash(printenv AGENTIK_SECURITY_RUN)
 ---
 
 # session:security-review

@@ -1199,7 +1199,8 @@ def _reviewer_write(payload: dict, env) -> dict | None:
     but Read, Grep, Glob and Write is denied; its Write is allowed (asking nobody) where
     AGENTIK_SECURITY_RUN is an absolute, existing folder and the target's real path is
     `<area>.md` directly in that folder's real path, and denied anywhere else, a symlink or
-    `..` out of the folder included. A fault denies. Any other call: None, reading nothing."""
+    `..` out of the folder included, and so is a hard link or a folder at the report's name.
+    A fault denies. Any other call: None, reading nothing."""
     if not _agent_is(payload, REVIEWER):
         return None
     tool = payload.get("tool_name") or ""
@@ -1225,6 +1226,9 @@ def _reviewer_write(payload: dict, env) -> dict | None:
                 why = "the target is outside the run's folder"
             elif real.suffix != ".md" or real.stem not in REVIEWER_AREAS:
                 why = "the target is not an area's report"
+            elif os.path.lexists(real) and not (os.path.isfile(real)
+                                                and os.lstat(real).st_nlink == 1):
+                why = "the target is not one file of its own (a folder, a device or a hard link)"
             else:
                 return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
                                                "permissionDecision": "allow",

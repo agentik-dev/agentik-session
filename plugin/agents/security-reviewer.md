@@ -24,7 +24,8 @@ table.
 
 ## The report
 
-`<run>/<area>.md`, where `<run>` is the run's folder's name and `<area>` the brief's slug.
+The path your prompt names, `<run folder>/<area>.md`, `<area>` being the brief's slug;
+`<run>` alone is the run's name, used in a finding's id.
 A title line, then, within the file's first 12 lines, this table:
 
 | item | value |

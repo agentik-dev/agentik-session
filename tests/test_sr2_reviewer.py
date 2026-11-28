@@ -78,8 +78,10 @@ def test_r3_shape_the_type_body():
     for row in ("area", "state", "files", "critical", "high", "medium", "low"):
         assert f"| {row} |" in body, row
     for words in ("| item | value |", "<run>-<area>-F<n>", "## Findings", "## Not read",
-                  "`declined`", "first 12 lines", "at most six", "no finding's words"):
+                  "`declined`", "first 12 lines", "at most six", "no finding's words",
+                  "The path your prompt names, `<run folder>/<area>.md`"):
         assert words in flat, words
+    assert "folder's name" not in flat              # review 1 F7: `<run>` names no folder
     assert not re.search(r"\bS[1-4]\b", body)
 
 
@@ -101,7 +103,8 @@ def test_r5_skill():
     assert f["name"] == "security-review" and len(f["description"]) < 201
     tools = SKILL.read_text().split("allowed-tools:", 1)[1].split("\n---\n", 1)[0] + "\n"
     for t in ("Bash(git ls-files*)", "Bash(agentik session security-review models*)",
-              "Bash(agentik-session security-review models*)", "Read", "Write", "Agent"):
+              "Bash(agentik-session security-review models*)", "Read", "Write", "Agent",
+              "Bash(printenv AGENTIK_SECURITY_RUN)"):           # review 1 F6: step 1's call
         assert f"- {t}\n" in tools, t
     assert S_A in _lines(body)[:3]
     flat = _flat(body)
@@ -238,6 +241,36 @@ def test_r4_run_variable(run, tmp_path, monkeypatch):
     for name, (env, why) in cases.items():
         for kind in ("session:security-reviewer", "security-reviewer"):
             assert _why(call("Write", run / "secrets.md", kind=kind, env=env)) == why, name
+
+
+def test_r4_held_paths(run, tmp_path, monkeypatch):
+    """Review 1 F2 and F4: a hard link or a folder at a report's name is denied, a rewrite of a
+    report is allowed; a symlinked run folder is its real path; a relative target is denied with
+    the cwd at the run folder; the tool-deny's text and note are pinned."""
+    outside = tmp_path / "elsewhere.md"
+    outside.write_text("the owner's file")
+    os.link(outside, run / "supply.md")
+    (run / "input.md").mkdir()
+    (run / "trust.md").write_text("a report")
+    lone = "the target is not one file of its own (a folder, a device or a hard link)."
+    for kind in ("session:security-reviewer", "security-reviewer"):
+        assert _why(call("Write", run / "supply.md", kind=kind, env=_env(run))) == lone
+        assert _why(call("Write", run / "input.md", kind=kind, env=_env(run))) == lone
+        assert allowed(call("Write", run / "trust.md", kind=kind, env=_env(run)))
+    link = tmp_path / "link-run"
+    link.symlink_to(run, target_is_directory=True)
+    for env in (_env(link), _env(run)):
+        for target in (link / "secrets.md", run / "secrets.md"):
+            assert allowed(call("Write", target, env=env)), (env["AGENTIK_SECURITY_RUN"], target)
+    monkeypatch.chdir(run)
+    assert _why(call("Write", "secrets.md", env=_env(run))) == "the target is not an absolute path."
+    for tool in ("Bash", "Agent", "WebFetch", "Edit"):
+        out = call(tool, run / "secrets.md" if tool == "Edit" else None, env=_env(run))
+        assert denied(out) and out["systemMessage"] == \
+            f"agentik-session: denied a security reviewer's {tool} call.", tool
+        assert out["hookSpecificOutput"]["permissionDecisionReason"] == (
+            "agentik-session: a security reviewer uses only Read, Grep, Glob and Write, so it "
+            f"reaches no shell, no network and no other helper: {tool} is denied."), tool
 
 
 def test_r4_others(run, tmp_path):
