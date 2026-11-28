@@ -327,7 +327,7 @@ def test_meter_unknown_model_uses_the_declared(tmp_path, monkeypatch):
 def test_meter_user_layer_wins(tmp_path, monkeypatch):
     import os
     user = os.path.join(os.environ["HOME"], ".claude", resolver.REPO_DIR.name, "profiles.yaml")
-    os.makedirs(os.path.dirname(user))
+    os.makedirs(os.path.dirname(user), exist_ok=True)     # conftest wrote its gate section
     with open(user, "w") as f:
         f.write("profiles:\n  orchestrator:\n    ceilings: {context: 250000}\n")
     m = sitting(tmp_path, monkeypatch, "orchestrator", "claude-fable-5-1")

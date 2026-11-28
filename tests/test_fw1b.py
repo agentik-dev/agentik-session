@@ -200,7 +200,7 @@ def test_fw1b_only_this_sessions_overlay(week, tmp_path, monkeypatch):
     d = resolver.session_dir(config.STATE_DIR, SID)
     (d / "resolved.json").write_text(json.dumps({"session": {**ORCH, "fill": live}}))
     home = Path(os.environ["HOME"]) / ".claude" / "agentik"
-    home.mkdir(parents=True)
+    home.mkdir(parents=True, exist_ok=True)             # conftest wrote its gate section
     (home / "profiles.yaml").write_text("defaults:\n  fill: opus\n")
     repo = tmp_path / "repo" / ".claude" / "agentik"
     repo.mkdir(parents=True)
