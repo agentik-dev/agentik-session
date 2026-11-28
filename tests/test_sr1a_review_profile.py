@@ -264,3 +264,175 @@ def test_a4_run_same(box, monkeypatch, tmp_path):
     want = (f"CLAUDE_SESSION_CHAIN=crate-none {shlex.quote(program)} --session-id U "
             + shlex.join(["--model", MODEL, PROMPT]) + "\n")
     assert UUID.sub("--session-id U ", out) == want
+
+
+# ---- build 2, the fix of review 1 ----------------------------------------------------------
+
+def _refused_line(rc, capsys):
+    out, err = capsys.readouterr()
+    assert rc == 2, (rc, out, err)
+    lines = err.strip().splitlines()
+    assert len(lines) == 1 and "security-review: " in lines[0], err
+    return lines[0]
+
+
+def _sec(live):
+    from claude_session import security
+    root = config.state_dir(dict(os.environ))
+    return root, security
+
+
+@pytest.mark.parametrize("at", ["security", "repo"])
+def test_g1_symlink_refused(live, capsys, tmp_path, at):
+    root, security = _sec(live)
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    os.chmod(outside, 0o755)
+    link = root / "security"
+    if at == "repo":
+        link.mkdir(parents=True)
+        link = link / security.folder_name(str(live))
+    else:
+        root.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(outside)
+    line = _refused_line(_main("security-review"), capsys)
+    assert str(link) in line
+    assert stat.S_IMODE(outside.stat().st_mode) == 0o755 and list(outside.iterdir()) == []
+    assert _Rec.seen == []
+
+
+@pytest.mark.parametrize("at", ["security", "repo", "run"])
+def test_g1_file_at_a_folder_refused(live, capsys, monkeypatch, at):
+    root, security = _sec(live)
+    sec = root / "security"
+    path = {"security": sec, "repo": sec / security.folder_name(str(live)),
+            "run": sec / security.folder_name(str(live)) / f"{_today()}-1"}[at]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("not a folder\n")
+    monkeypatch.setattr(security, "_day_numbers", lambda parent, day: [])
+    line = _refused_line(_main("security-review"), capsys)
+    assert str(path) in line and path.read_text() == "not a folder\n"
+    assert _Rec.seen == []
+
+
+def test_g2_long_basenames_two_folders(tmp_path):
+    from claude_session import security
+    for d in ("1", "2"):
+        (tmp_path / d).mkdir()
+    one, two = (_repo(tmp_path / d, "a" * 200 + d) for d in ("1", "2"))
+    assert security.folder_name(str(one)) != security.folder_name(str(two))
+    from claude_session import gate
+    for r in (one, two):
+        assert security.folder_name(str(r)).endswith(gate.repo_key(str(r)).replace(":", "-"))
+
+
+def test_g3_repo_and_worktree_one_folder(tmp_path):
+    from claude_session import gate, security
+    repo = _repo(tmp_path)
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c",
+                    "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "i"],
+                   check=True)
+    wt = tmp_path / "wtree"
+    subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", str(wt)], check=True,
+                   capture_output=True)
+    assert security.folder_name(str(wt)) == security.folder_name(str(repo))
+    assert security.folder_name(str(repo)).startswith("crate-")
+    state = tmp_path / "st"
+    a = security.make(state, str(repo), gate.repo_key(str(repo)), [], False, PIN)
+    b = security.make(state, str(wt), gate.repo_key(str(wt)), [], False, PIN)
+    assert a.parent == b.parent and (a.name, b.name) == (f"{_today()}-1", f"{_today()}-2")
+
+
+@pytest.mark.parametrize("how", ["tty", "claudecode", "lock"])
+def test_g4_refused_start_makes_no_folder(live, capsys, monkeypatch, how):
+    import fcntl
+    root, security = _sec(live)
+    fd = None
+    if how == "tty":
+        monkeypatch.setattr(chain, "on_tty", lambda: False)
+    elif how == "claudecode":
+        monkeypatch.setenv("CLAUDECODE", "1")
+    else:
+        home = chain.home(root, chain.default_name(live.resolve(), {
+            "CLAUDE_SESSION_PROFILE": "security-review"}))
+        home.mkdir(parents=True)
+        fd = os.open(home / "lock", os.O_RDWR | os.O_CREAT, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        line = _refused_line(_main("security-review"), capsys)
+    finally:
+        if fd is not None:
+            os.close(fd)
+    assert not (root / "security").exists(), line
+    assert _Rec.seen == []
+
+
+@pytest.mark.parametrize("how", ["chain", "guards"])
+def test_g4_refusal_after_the_make_removes_the_run(live, capsys, monkeypatch, how):
+    root, security = _sec(live)
+    if how == "chain":
+        class Held(_Rec):
+            def run(self):
+                return 2
+        monkeypatch.setattr(chain, "Chain", Held)
+    else:
+        def guards(*a, **k):
+            raise ResolveError("a guard refuses")
+        monkeypatch.setattr(chain, "guards", guards)
+    assert _main("security-review") == 2
+    parent = root / "security" / security.folder_name(str(live))
+    assert parent.is_dir() and list(parent.iterdir()) == []      # the folders above it stay
+
+
+def test_g4_areas_twice_refused(box):
+    _one_refusal(*_run(box, box["crate"], "security-review", "-n", "--areas", "a,a"))
+
+
+@pytest.mark.parametrize("given", [["--effort", "low"], ["--effort=low"]])
+def test_g4_owner_effort_carries_one(box, given):
+    rc, out, err = _run(box, box["crate"], "security-review", "-n", "--", *given)
+    assert rc == 0, err
+    argv = _argv(out)
+    assert [a for a in argv if a.split("=", 1)[0] == "--effort"] == given[:1]
+
+
+def test_g4_security_at_0755_ends_0700(live):
+    root, security = _sec(live)
+    (root / "security").mkdir(parents=True)
+    os.chmod(root / "security", 0o755)
+    assert _main("security-review") == 0
+    assert stat.S_IMODE((root / "security").stat().st_mode) == 0o700
+
+
+@pytest.mark.parametrize("value", ['"claude-opus-4-8 "', '"claude-opus-4-8\\nX"',
+                                   '"claude-opus-4-8\\tX"', '"claude-opus_4-8"'])
+def test_g5_key_full_match_at_each_layer(tmp_path, value):
+    repo, env = _repo(tmp_path), _env(tmp_path)
+    u = Path(env["HOME"]) / ".claude" / "agentik" / "profiles.yaml"
+    u.parent.mkdir(parents=True)
+    for text, profile in ((f"profiles:\n  security-review:\n    helpers:\n      model: {value}\n",
+                           "security-review"),
+                          (f"defaults:\n  helpers:\n    model: {value}\n", None)):
+        u.write_text(text)
+        with pytest.raises(ResolveError, match=re.escape(A2_WORDS)):
+            resolve(repo, SID, env, profile=profile)
+    u.unlink()
+    _layer(repo, f"session:\n  helpers:\n    model: {value}\n")
+    with pytest.raises(ResolveError, match=re.escape(A2_WORDS)):
+        resolve(repo, SID, env)
+
+
+@pytest.mark.parametrize("given", [["--model", "x"], ["--model=x"]])
+def test_g6_owner_model_refused(box, given):
+    line = _one_refusal(*_run(box, box["crate"], "security-review", "-n", "--", *given))
+    assert "pins the model" in line
+
+
+@pytest.mark.parametrize("text", ["-", "1a", "a" * 33, "trust,-x", "a_b"])
+def test_g7_area_slug_refused(box, text):
+    _one_refusal(*_run(box, box["crate"], "security-review", "-n", f"--areas={text}"))
+
+
+def test_g7_area_slug_of_32_taken(box):
+    rc, out, err = _run(box, box["crate"], "security-review", "-n", "--areas", "a" + "b-" * 15 + "c")
+    assert rc == 0, err
