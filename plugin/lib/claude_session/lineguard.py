@@ -592,7 +592,7 @@ def _pushing_verb(words: list, veil: bool = True):
     verb, rest = words[i - 1], words[i:]
     if verb not in ("publish", "land", "train"):
         return None
-    ops, push, done, j = [], False, False, 0
+    ops, push, done, j, hid = [], False, False, 0, False
     while j < len(rest):
         w = rest[j]
         if done or not w.startswith("-") or w == "-":
@@ -601,13 +601,18 @@ def _pushing_verb(words: list, veil: bool = True):
             done = True
         elif w in _LAND_PUSH:
             push = True
-        if veil and not done and _veiled(w) and (w.startswith("-") or len(ops) > 4):
+        if veil and not done and _veiled(w) and (
+                w.startswith("-") or (verb != "train" and len(ops) > 4)):
             push = True             # review 1 fix 2, review 2 F1: a flag, or past land's 4 operands
         elif verb in ("land", "train") and _takes(w):
             j += 1
+        elif verb == "train" and veil and not done and _veiled(w):
+            hid = True              # sq2b review 1 G1: an operand, judged by the line's count below
         j += 1
     if verb == "publish":
         return ops
+    if hid and (len(ops) < 4 or (len(ops) - 1) % 3):
+        push = True                 # not one repo and whole triples: a word too many may hide it
     return ops[:1] if push else None
 
 

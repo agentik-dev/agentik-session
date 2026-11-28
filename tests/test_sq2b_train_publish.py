@@ -134,6 +134,34 @@ def test_r3_guard_train_push_is_refused_as_land_push(box):  # noqa: F811
     assert not lineguard._loose_push("agentik session gate train%s" % t)
 
 
+VEILS = ('"$V"', "$(git -C <A> rev-parse b2)")
+
+
+def veiled_trains(n):
+    """Each train of `n` cars with one veiled operand at one place, from the repo's on: its words."""
+    ops = ["<A>"] + [w + str(k) for k in range(1, n + 1) for w in ("b", "s", "m")]
+    return [ops[:i] + [v] + ops[i + 1:] for i in range(len(ops)) for v in VEILS]
+
+
+def test_r3_guard_a_veiled_operand_without_push_is_no_push(box):  # noqa: F811
+    """Review 1 G1: no `--push`, no push, whatever a car's words are; a veiled word that opens
+    with `-`, or one operand too many or too few for one repo and whole triples, may hide it."""
+    g = "agentik session gate train "
+    lines = [['<A>', 'b1', 's1', 'm1', 'b2', '"$S2"', 'm2'],
+             ['<A>', 'b1', 's1', 'm1', 'b2', '$(git -C <A> rev-parse b2)', 'm2'],
+             ['<A>', 'b1', 's1', 'm1', 'b2', 's2', '"$M2"'], *veiled_trains(2), *veiled_trains(3)]
+    for ops in lines:
+        _passed(box, g + " ".join(ops), box.a, **HELPER)
+        if ops[0] != "<A>":
+            continue                # the repo veiled: the cwd is judged (review 1 F2, not ours)
+        _refused(box, g + " ".join(ops + ["--push"]), box.a, **HELPER)
+        _refused(box, g + " ".join(ops + ["x"]), box.a, **HELPER)
+        few = max(i for i, w in enumerate(ops) if w not in VEILS and w[0] != '"')
+        _refused(box, g + " ".join(ops[:few] + ops[few + 1:]), box.a, **HELPER)
+    for rest in ("<A> b1 s1 m1 b2 -$F m2", "<A> b1 s1 m1 b2 s2 m2 -$F", "<A> -$F b1 s1 m1"):
+        _refused(box, g + rest, box.a, **HELPER)
+
+
 # R1. `gate train --push --install`, through a queue of the test's own under its state root.
 
 @pytest.fixture
