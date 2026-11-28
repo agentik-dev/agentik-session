@@ -33,7 +33,8 @@ LAYERS = ("default", "user-defaults", "profile", "user", "repo", "local", "launc
 NOT_SETTINGS = ("description", "subagents", "ceilings_1m", "tiers")
 MAPPINGS = ("admission", "reconcile")      # a row a leaf a layer sets, none when unset
 GATE_KEYS = ("ntfy_url", "ntfy_topic", "wall", "load_ceiling", "max_running",
-             "check_drop", "check_links", "check_age")      # nw5 R9: the kept check's three
+             "check_drop", "check_links", "check_age",      # nw5 R9: the kept check's three
+             "reclaim_unattended")                          # hw8 C3
 SECRETS = ("gate.ntfy_topic",)
 LIVE = ("posture",)                        # `set posture`: the next read holds it
 LIVE_PREFIX = ("gate.", "reconcile.")      # gate_config and the reconciler read files each run
@@ -42,7 +43,8 @@ TYPES = {"checkpoint_at": "number", "tools": "list", "plugins": "list", "verify"
          "gate.wall": "integer", "gate.load_ceiling": "number", "gate.max_running": "integer",
          "ceilings.context": "integer", "ceilings.turns": "integer",
          "launch.back": "number", "launch.narrow.points": "number",
-         "launch.narrow.alone": "number", "helpers.heavy": "list"}
+         "launch.narrow.alone": "number", "helpers.heavy": "list",
+         "gate.reclaim_unattended": "list"}
 
 # R9: one sentence each, under 100 characters; a pattern's `*` is one segment or more.
 SUMMARIES = {
