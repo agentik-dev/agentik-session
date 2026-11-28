@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import math
-import re
+import os
 import shutil
 import subprocess
 from datetime import datetime, timedelta, timezone
@@ -19,15 +19,18 @@ from . import admission, gate, hooks, ledger, meter, resolver, rules
 
 SCHEMA = "agentik.session.schedule/1"
 TREE_PROFILES = ("orchestrator", "orchestrator-opus", "frontier")
-OPUS_STATES = ("briefed", "built", "ready", "train")    # a builder, a review, a landing
+OPUS_STATES = ("briefed", "built", "ready", "to fix", "train")  # a builder, a review, a landing
+FABLE_STATES = ("to rule",)                              # a ruling to make (S1)
 CLOSED_STATES = ("pushed",)                              # past every act a tree starts
 LEVELS = {"S1": 1, "S2": 2, "S3": 3, "S4": 4}
 GAP = 3.0                                                # points either way that ask for one
 ROWS_TOOL = "agentik-decisions"
 ROWS_TIMEOUT = 20                                        # seconds for one tree's rows
+GIT_TIMEOUT = 5                                          # seconds for a live tree's one git read
 TREE_DAYS = 7
 RATE_BACK = timedelta(hours=1)
-RULING = re.compile(r"\bruling\b", re.I)
+SANE = 1e15                                              # no figure on disk is larger
+POINTS_MAX = 1e6                                         # no point, P7 or budget is larger
 
 
 def now() -> datetime:
@@ -40,16 +43,47 @@ def _whole(x: float) -> int:
 
 
 def _num(x):
-    return x if isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) else None
+    """A finite number of a sane size, else None; never raises (S2)."""
+    if not isinstance(x, (int, float)) or isinstance(x, bool):
+        return None
+    try:
+        f = float(x)
+    except OverflowError:
+        return None
+    return x if math.isfinite(f) and abs(f) <= SANE else None
+
+
+def _point(x):
+    """A point, P7 or a budget: a sane number at or above 0, else None; a negative point is no
+    figure (S4)."""
+    n = _num(x)
+    return n if n is not None and 0 <= n <= POINTS_MAX else None
+
+
+def _split(mx):
+    """(points, gap, why) of a band entry's `mix`: Fable's points less Opus's as the gap; why
+    is `no family split` with no points and `unread` where they cannot be read (S2)."""
+    if mx is None or (isinstance(mx, dict) and mx.get("points") is None):
+        return None, None, "no family split"
+    pts = mx.get("points") if isinstance(mx, dict) else None
+    if not isinstance(pts, dict):
+        return None, None, "unread"
+    good = {f: _point(x) for f, x in pts.items()}
+    good = {f: x for f, x in good.items() if x is not None}
+    if "fable" not in good or "opus" not in good:
+        return None, None, "unread"
+    return good, good["fable"] - good["opus"], None
 
 
 def _gap(mx):
     """Fable's points less Opus's from a band entry's `mix`; None without both."""
-    pts = mx.get("points") if isinstance(mx, dict) else None
-    if not isinstance(pts, dict):
-        return None
-    f, o = _num(pts.get("fable")), _num(pts.get("opus"))
-    return None if f is None or o is None else f - o
+    return _split(mx)[1]
+
+
+def _over(g):
+    """S4: the gap rounded whole, then held against GAP: 1, -1, or 0 for even."""
+    n = _whole(g)
+    return 1 if n > GAP else -1 if n < -GAP else 0
 
 
 def _gap_word(g) -> str:
@@ -61,7 +95,7 @@ def gap_part(b) -> str | None:
     """C7: `fable +<n>` or `opus +<n>`, the band entry's gap rounded whole, when it is over
     GAP points; else None."""
     g = _gap(b.get("mix") if isinstance(b, dict) else None)
-    if g is None or abs(g) <= GAP:
+    if g is None or _over(g) == 0:
         return None
     return _gap_word(g)
 
@@ -83,36 +117,52 @@ def _key_of(t: datetime) -> str:
 
 # ---- C2: the balance and the rate ----------------------------------------------------------
 
+def _blank(key) -> dict:
+    return {"key": key, "state": "no reading", "used": None, "of": 100, "points": None,
+            "budgets": None, "gap": None, "split": None, "rate": None, "end": None,
+            "after_reset": None}
+
+
 def _login(key, e: dict, seven: list, at: datetime, tz) -> dict:
-    out = {"key": key, "state": "no reading", "used": None, "of": 100, "points": None,
-           "budgets": None, "gap": None, "split": None, "rate": None, "end": None,
-           "after_reset": None}
+    """One login's balance, built inside a guard: any shape it cannot read is `unread` (S2)."""
+    try:
+        return _login_of(key, e, seven, at, tz)
+    except Exception:  # noqa: BLE001 - a part it cannot read says so
+        return {**_blank(key), "state": "unread"}
+
+
+def _login_of(key, e: dict, seven: list, at: datetime, tz) -> dict:
+    out = _blank(key)
     reset = _key_time(key)
     mine = [x for x in seven if _key_of(x[3]) == key]
-    P7 = _num(e.get("P7")) if isinstance(e, dict) else None
-    if reset is None or reset <= at or not mine or P7 is None:
+    if reset is None or reset <= at or not mine:
         return out
+    if not isinstance(e, dict):
+        return {**out, "state": "unread"}
+    P7 = _point(e.get("P7"))
+    if P7 is None:
+        return {**out, "state": "no reading" if e.get("P7") is None else "unread"}
     out.update(state="ok", used=P7)
     mx = e.get("mix")
-    if isinstance(mx, dict) and isinstance(mx.get("points"), dict):
-        out["points"] = {f: x for f, x in mx["points"].items() if _num(x) is not None}
-        out["budgets"] = dict(mx.get("budgets") or {})
-        out["gap"] = _gap(mx)
-    else:
-        out["split"] = "no family split"
+    out["points"], out["gap"], out["split"] = _split(mx)
+    if out["points"] is not None:
+        bud = mx.get("budgets")
+        out["budgets"] = ({f: x for f, x in bud.items() if _point(x) is not None}
+                          if isinstance(bud, dict) else {})
     last = mine[-1]
     base = [x for x in mine if x[0] <= last[0] - RATE_BACK]
     hours = (last[0] - base[-1][0]).total_seconds() / 3600 if base else 0
-    rate = round((last[2] - base[-1][2]) / hours, 1) if base and hours > 0 else None
-    if rate is None or rate <= 0:
+    raw = (last[2] - base[-1][2]) / hours if base and hours > 0 else None
+    if raw is None or raw <= 0:                  # tested before it is rounded (S4)
         out["state"] = "no rate"
         return out
-    end = last[0] + timedelta(hours=(100 - P7) / rate)
+    rate = round(raw, 1)
+    left = (100 - P7) / (rate if rate > 0 else raw)
     out["rate"] = rate
-    if end >= reset:
+    if left >= (reset - last[0]).total_seconds() / 3600:
         out["after_reset"] = True
     else:
-        out.update(end=_stamp(end, tz), after_reset=False)
+        out.update(end=_stamp(last[0] + timedelta(hours=left), tz), after_reset=False)
     return out
 
 
@@ -153,10 +203,12 @@ def _points_of(rows: list, carry: dict, logins: dict, current) -> dict:
 
 
 def _deltas(xs: list) -> list:
-    """[(t, key, {family: USD})]: each point's rise over the one before; the first's in full."""
+    """[(t, key, {family: USD})]: each point's rise over the one before; the first's in full,
+    and a fall's in full, since a cumulative figure that falls starts a new count (S3)."""
     out, prev = [], {}
     for t, k, v in xs:
-        out.append((t, k, {f: max(0.0, x - prev.get(f, 0.0)) for f, x in v.items()}))
+        out.append((t, k, {f: (x if x < prev.get(f, 0.0) else x - prev.get(f, 0.0))
+                           for f, x in v.items()}))
         prev = v
     return out
 
@@ -218,9 +270,20 @@ def _tree_of(sid, repos: dict, state: Path, tops: dict):
     if not isinstance(cwd, str) or not cwd:
         return "unknown"
     if cwd not in tops:
-        top = ledger.git_state(cwd)[0]
-        tops[cwd] = top or cwd
+        tops[cwd] = _toplevel(cwd) or cwd
     return tops[cwd]
+
+
+def _toplevel(cwd):
+    """D3: the one git read, `git rev-parse --show-toplevel` in a live session's cwd, bounded,
+    with GIT_OPTIONAL_LOCKS=0, so no index of a live checkout is written; None where it fails."""
+    try:
+        p = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True,
+                           text=True, timeout=GIT_TIMEOUT, stdin=subprocess.DEVNULL,
+                           env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return (p.stdout.strip() or None) if p.returncode == 0 else None
 
 
 def _spent(rows, carry, band_logins, current, m, env, at: datetime, tz, repos, tops) -> dict:
@@ -231,7 +294,7 @@ def _spent(rows, carry, band_logins, current, m, env, at: datetime, tz, repos, t
     for k, e in band_logins.items():
         reset = _key_time(k)
         if reset is not None and reset > at:
-            logins[k] = (reset, _num(e.get("P7")))
+            logins[k] = (reset, _point(e.get("P7")))
     pts = _points_of(rows, carry, logins, current)
     scale = {}
     for k, (reset, P7) in logins.items():
@@ -349,20 +412,17 @@ def _rows(tree: str, which):
     except (OSError, ValueError, subprocess.SubprocessError):
         d = None
     rows = d.get("rows") if isinstance(d, dict) else None
-    if not isinstance(rows, list):
-        return None, "rows unread"
-    return [r for r in rows if isinstance(r, dict) and r.get("state") not in CLOSED_STATES], None
+    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+        return None, "rows unread"                    # a row that is no object too (S5)
+    return [r for r in rows if r.get("state") not in CLOSED_STATES], None
 
 
 def _family_of(r: dict):
-    """The family of a row's next act: `opus` (a builder, a review, a landing), `fable` (a
-    wait with no cut, a ruling), else None."""
+    """The family of a row's next act: `opus` (a builder, a fix's builder, a review, a
+    landing), `fable` (a wait with no cut, a ruling to make: the tool's `to rule`), else None."""
     if r.get("state") in OPUS_STATES:
         return "opus"
-    nxt = r.get("next")
-    text = nxt.get("text") if isinstance(nxt, dict) else nxt
-    if (r.get("state") == "waits" and r.get("cut") is None) or \
-            (isinstance(text, str) and RULING.search(text)):
+    if r.get("state") in FABLE_STATES or (r.get("state") == "waits" and r.get("cut") is None):
         return "fable"
     return None
 
@@ -441,9 +501,13 @@ def gather(env, at: datetime, tz, which=None) -> dict:
         entries = {current: band}
     seven = admission.readings(rows, admission.SEVEN)
     logins = [_login(k, entries[k], seven, at, tz) for k in sorted(entries)]
-    mac = entries.get(current) if current else None
-    g = _gap(mac.get("mix")) if isinstance(mac, dict) else None
-    word = None if g is None else ("opus next" if g > GAP else "fable next" if g < -GAP else "even")
+    try:                                     # the Mac's gap, inside a guard (S2)
+        mac = entries.get(current) if current else None
+        _, g, why = _split(mac.get("mix")) if isinstance(mac, dict) else (None, None, None)
+        word = ("unread" if why == "unread" else None if g is None else
+                {1: "opus next", -1: "fable next", 0: "even"}[_over(g)])
+    except Exception:  # noqa: BLE001 - a part it cannot read says so
+        g, word = None, "unread"
     tops: dict = {}
     try:
         m = rules.mix(resolver.user_mix(env))
@@ -486,29 +550,36 @@ def _fams(d: dict, pts) -> str:
                      for f, x in d.items())
 
 
+def _login_line(lo: dict) -> str:
+    if lo["state"] in ("no reading", "unread"):
+        return lo["state"]
+    parts = [f"{_whole(lo['used'])} of {lo['of']}"]
+    if lo["points"] is not None:
+        p, b = lo["points"], lo["budgets"] or {}
+        fam = ", ".join(f"{f} {_whole(p.get(f, 0.0))} of {_whole(b[f])}"
+                        for f in ("fable", "opus") if f in b)
+        parts.append((fam or "budgets unread")
+                     + (f", {_gap_word(lo['gap'])}" if lo["gap"] is not None else ""))
+    else:
+        parts.append(lo["split"])
+    if lo["rate"] is None:
+        parts.append("no rate")
+    else:
+        parts.append(f"{lo['rate']:.1f} an hour, " + ("the week resets first"
+                                                      if lo["after_reset"] else
+                                                      f"ends {_hm(lo['end'])}"))
+    return "; ".join(parts)
+
+
 def lines(d: dict) -> list:
     """The schedule as text: `advice` first, then the four parts."""
     out = [f"schedule at {d.get('at') or '?'}: advice; it starts, holds and stops nothing"]
     out.append("balance")
     for lo in d["logins"]:
-        if lo["state"] == "no reading":
-            out.append(f"  {lo['key']}: no reading")
-            continue
-        parts = [f"{lo['used']:.0f} of {lo['of']}"]
-        if lo["points"] is not None:
-            p, b = lo["points"], lo["budgets"] or {}
-            fam = ", ".join(f"{f} {_whole(p.get(f, 0.0))} of {_whole(b[f])}"
-                            for f in ("fable", "opus") if f in b)
-            parts.append(fam + (f", {_gap_word(lo['gap'])}" if lo["gap"] is not None else ""))
-        else:
-            parts.append(lo["split"])
-        if lo["rate"] is None:
-            parts.append("no rate")
-        else:
-            parts.append(f"{lo['rate']:.1f} an hour, " + ("the week resets first"
-                                                          if lo["after_reset"] else
-                                                          f"ends {_hm(lo['end'])}"))
-        out.append(f"  {lo['key']}: " + "; ".join(parts))
+        try:
+            out.append(f"  {lo['key']}: " + _login_line(lo))
+        except Exception:  # noqa: BLE001 - a line it cannot draw says so (S2)
+            out.append(f"  {lo.get('key')}: unread")
     b = d["balance"]
     out.append(f"  balance: {b['word'] or 'no reading'}"
                + (f" ({_gap_word(b['gap'])} on {b['login']})" if b["gap"] is not None else ""))
@@ -531,7 +602,7 @@ def lines(d: dict) -> list:
     q = d["queue"]
     out.append("queue" + (f": unread, {q['unread']}" if q.get("unread") else ""))
     for r in q["repos"]:
-        drain = (f"{r['drain_min']:.0f} min to drain" if r["drain_min"] is not None
+        drain = (f"{_whole(r['drain_min'])} min to drain" if r["drain_min"] is not None
                  else "no median")
         out.append(f"  {r['repo']}: {r['running']} running, {r['queued']} queued, {drain}")
     for h in q["holds"]:

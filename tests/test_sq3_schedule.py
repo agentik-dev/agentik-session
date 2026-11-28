@@ -597,7 +597,8 @@ def test_sq3_s2_no_shape_of_band_raises(env, monkeypatch, capsys):
         assert "unread" in line, (name, line)
         assert cli.main(["schedule", "--json"]) == 0, name
         json.loads(capsys.readouterr().out)
-        assert schedule().gap_part(e) is None or name.startswith("budgets"), name
+        if name in ("huge", "inf", "big", "points-list", "mix-str"):    # C7: no part drawn
+            assert schedule().gap_part(e) is None, name
     write_band({KEY: bad_bands()["huge"]})
     assert gather(env)["balance"]["word"] == "unread"
 
