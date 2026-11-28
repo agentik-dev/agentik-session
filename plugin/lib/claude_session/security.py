@@ -6,9 +6,11 @@ repo. The task is said plainly in the first prompt: nothing here words a request
 classifier or hides what the task is (design/38 §1, §4)."""
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
+import stat
 import time
 from pathlib import Path
 
@@ -51,15 +53,36 @@ def top(cwd) -> str:
     return out.strip()
 
 
+def _main_name(repo: str) -> str:
+    """G3: the main worktree's basename, the folder that holds `--git-common-dir`, so a repo
+    and its worktrees share one name; a bare repo, or a common dir git cannot name, the top's
+    basename."""
+    import subprocess
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    try:
+        p = subprocess.run(["git", "-C", repo, "rev-parse", "--git-common-dir"], env=env,
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           timeout=10)
+        out = p.stdout.rstrip("\n") if p.returncode == 0 else ""
+    except (OSError, ValueError, subprocess.SubprocessError):
+        out = ""
+    common = Path(os.path.normpath(os.path.join(repo, out))) if out else None
+    if common is not None and common.name == ".git" and common.parent.name:
+        return common.parent.name
+    return Path(repo).name
+
+
 def folder_name(repo: str) -> str:
-    """Ruling 2: `<the repo top's basename>-<dev>-<ino>`, `gate.repo_key`'s ':' as '-', cut
-    to a file name's alphabet."""
+    """Ruling 2: `<the main worktree's basename>-<dev>-<ino>`, `gate.repo_key`'s ':' as '-'.
+    The basename alone is cut to a file name's alphabet and 80 characters; the key is
+    appended whole, so two repos never share a folder (G2)."""
     from . import gate
-    raw = f"{Path(repo).name}-{gate.repo_key(repo).replace(':', '-')}"
-    return re.sub(r"[^A-Za-z0-9._-]", "-", raw)[:120]
+    base = re.sub(r"[^A-Za-z0-9._-]", "-", _main_name(repo))[:80]
+    key = re.sub(r"[^A-Za-z0-9._-]", "-", gate.repo_key(repo))
+    return f"{base}-{key}"
 
 
-def _day_numbers(parent: Path, day: str) -> list:
+def _day_numbers(parent, day: str) -> list:
     try:
         names = os.listdir(parent)
     except OSError:
@@ -76,39 +99,74 @@ def planned(state, repo: str, day: str | None = None) -> Path:
     return parent / f"{day}-{max(_day_numbers(parent, day), default=0) + 1}"
 
 
-def _private_dir(path: Path) -> None:
+def _no_folder(path) -> Refused:
+    return Refused(f"{path} is a symbolic link or not a folder; the review's folders are made "
+                   "under the state root and never through a link; remove it")
+
+
+def _hold(parent_fd: int, name: str, path: Path) -> int:
+    """G1: the folder `name` under `parent_fd`, opened without following a link and set to
+    0700; a descriptor. Raises Refused at a link or anything that is no folder, before any
+    mode is changed."""
     try:
-        os.mkdir(path, 0o700)
+        fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+    except OSError as e:
+        if e.errno in (errno.ELOOP, errno.ENOTDIR):
+            raise _no_folder(path) from None
+        raise Refused(f"{path} cannot be opened: {e.strerror}") from None
+    os.fchmod(fd, 0o700)
+    return fd
+
+
+def _private_dir(parent_fd: int, name: str, path: Path) -> int:
+    try:
+        os.mkdir(name, 0o700, dir_fd=parent_fd)
     except FileExistsError:
         pass
-    os.chmod(path, 0o700)
+    except OSError as e:
+        raise Refused(f"{path} cannot be made: {e.strerror}") from None
+    return _hold(parent_fd, name, path)
 
 
 def make(state, repo: str, key: str, picked: list, harden: bool, helpers_model: str,
          day: str | None = None) -> Path:
     """A6: make the run's folder, each of its three folders 0700, `n` one past the day's
-    highest (one that exists takes the next), and its `run.json`, 0600."""
+    highest (a folder that exists takes the next), and its `run.json`, 0600. G1: below the
+    state root (which may be a link, the owner's choice) each folder is made and held by
+    descriptor, never through a link; a link or a file at one of them is Refused."""
     day = day or time.strftime("%Y-%m-%d")
     Path(state).mkdir(parents=True, exist_ok=True)
     sec = Path(state) / "security"
-    _private_dir(sec)
     parent = sec / folder_name(repo)
-    _private_dir(parent)
-    n = max(_day_numbers(parent, day), default=0) + 1
-    while True:
-        run = parent / f"{day}-{n}"
-        try:
-            os.mkdir(run, 0o700)
-            break
-        except FileExistsError:
-            n += 1
-    os.chmod(run, 0o700)
-    doc = {"repo": repo, "key": key, "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
-           "areas": picked, "harden": bool(harden), "helpers_model": helpers_model}
-    fd = os.open(run / "run.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(json.dumps(doc, indent=2) + "\n")
-    os.chmod(run / "run.json", 0o600)
+    fds = [os.open(state, os.O_RDONLY | os.O_DIRECTORY)]
+    try:
+        fds.append(_private_dir(fds[-1], "security", sec))
+        fds.append(_private_dir(fds[-1], parent.name, parent))
+        n = max(_day_numbers(fds[-1], day), default=0) + 1
+        while True:
+            run = parent / f"{day}-{n}"
+            try:
+                os.mkdir(run.name, 0o700, dir_fd=fds[-1])
+                break
+            except FileExistsError:
+                try:
+                    st = os.stat(run.name, dir_fd=fds[-1], follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if not stat.S_ISDIR(st.st_mode):
+                    raise _no_folder(run) from None
+                n += 1
+        fds.append(_hold(fds[-1], run.name, run))
+        doc = {"repo": repo, "key": key, "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+               "areas": picked, "harden": bool(harden), "helpers_model": helpers_model}
+        fd = os.open("run.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600,
+                     dir_fd=fds[-1])
+        with os.fdopen(fd, "w") as f:
+            os.fchmod(f.fileno(), 0o600)
+            f.write(json.dumps(doc, indent=2) + "\n")
+    finally:
+        for fd in fds:
+            os.close(fd)
     return run
 
 
