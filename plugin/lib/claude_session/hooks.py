@@ -456,6 +456,7 @@ HEAVY_CAP = 2 * 1024 * 1024             # hw9 H2: a log this long takes no more 
 HEAVY_LINE = 300                        # hw9 H2: a telling keeps the command's first 300 chars
 HEAVY_KEYS = ("at", "tree", "session", "agent", "entries", "line", "cwd", "act")
 HEAVY_AFTER = 40                        # hw9 H6: the lines after the read `heavy` prints
+HEAVY_ACTS = ("told", "refused")        # hw9 H2: the acts the writer writes
 HELPER_LAST = (                         # bs3 H1: said, never read (H3): no hook looks at it
     "Your last message is at most six lines: where your record is, the head, the gate job and "
     "its state, how many blocks, and one line for each block or thing not done. If you could "
@@ -549,13 +550,42 @@ def _heavy_tree(payload: dict, env) -> tuple | None:
     return real, resolver.state_dir(env) / HEAVY_DIR / f"{key}.jsonl"
 
 
+def _heavy_dir(path: Path, make: bool = False) -> int:
+    """hw9 review 1 G3: the fd of the log's folder, `<state>/heavy`, opened `O_DIRECTORY |
+    O_NOFOLLOW`; made 0700 first where `make`. OSError where it is a symlink, no folder or
+    resolves outside the state root, FileNotFoundError where it is absent."""
+    folder = path.parent
+    if make:
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.mkdir(folder, 0o700)
+        except FileExistsError:
+            pass
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    if os.path.dirname(os.path.realpath(folder)) != os.path.realpath(folder.parent):
+        os.close(fd)
+        raise OSError(f"{folder} resolves outside the state root")
+    return fd
+
+
 def _heavy_lines(path: Path) -> list | None:
-    """hw9 H3: the log's lines, a line's number its place in the file; None where the log is
-    no regular file or unreadable. The read never blocks and stops past the cap's lines."""
+    """hw9 H3: the log's lines, a line's number its place in the file; [] where the log or its
+    folder is absent; None where the log is no regular file, its folder is no folder of the
+    state root, or it is unreadable. The read never blocks and stops past the cap's lines."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        dfd = _heavy_dir(path)
+    except FileNotFoundError:
+        return []
     except (OSError, ValueError):
         return None
+    try:
+        fd = os.open(path.name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=dfd)
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError):
+        return None
+    finally:
+        os.close(dfd)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             return None
@@ -575,35 +605,49 @@ def _heavy_lines(path: Path) -> list | None:
     return lines[:-1] if lines and lines[-1] == "" else lines
 
 
-def _heavy_entry(text: str) -> list | None:
-    """hw9 H3: a log line's `entries`, where it parses with H2's keys; None otherwise."""
+def _heavy_telling(text: str, tree: str, patterns: list) -> dict | None:
+    """hw9 H3, review 1 G1: a log line as a telling, where it is this tree's own and whole: it
+    parses with H2's keys, its `tree` is `tree`, its `act` is one the writer writes, each key has
+    the writer's type, and its `entries`, one or more, are entries of `patterns`, the list as it
+    stands. None for any other line: another tree's, a foreign act, a wrong type, a torn line.
+    A key it does not know is left alone."""
     try:
         d = json.loads(text)
     except (ValueError, RecursionError):
         return None
     if not isinstance(d, dict) or any(k not in d for k in HEAVY_KEYS):
         return None
-    e = d.get("entries")
-    return e if isinstance(e, list) and all(isinstance(x, str) for x in e) else None
+    at, e = d["at"], d["entries"]
+    whole = (isinstance(at, (int, float)) and not isinstance(at, bool)
+             and isinstance(d["tree"], str) and d["tree"] == tree
+             and isinstance(d["session"], str) and isinstance(d["agent"], str)
+             and isinstance(d["line"], str) and (d["cwd"] is None or isinstance(d["cwd"], str))
+             and isinstance(d["act"], str) and d["act"] in HEAVY_ACTS
+             and isinstance(e, list) and bool(e)
+             and all(isinstance(x, str) and x in patterns for x in e))
+    return d if whole else None
 
 
-def heavy_judged(lines: list | None, read: int, patterns: list) -> str | None:
+def heavy_judged(lines: list | None, read: int, patterns: list, tree: str) -> str | None:
     """hw9 H3: None where a tree's list is judged: `read` is HEAVY_TELLINGS or more, the log
-    holds `read` lines or more, each of its first `read` lines parses with H2's keys, and each
-    pattern of the list is in one of those lines' `entries`; else the first reason it is not.
-    No line after `read` is looked at."""
+    holds `read` lines or more, its first `read` lines hold HEAVY_TELLINGS tellings or more
+    (`_heavy_telling`: a line that is none is not counted and brings no hit), and each pattern
+    of the list is in one of those tellings' `entries`; else the first reason it is not. No line
+    after `read` is looked at."""
     if lines is None:
         return "the log is unreadable"
     if read < HEAVY_TELLINGS:
         return f"helpers.heavy_read is {read}, under {HEAVY_TELLINGS}"
     if len(lines) < read:
         return f"the log holds {len(lines)} lines, under {read}"
-    hit = set()
-    for k, text in enumerate(lines[:read], 1):
-        e = _heavy_entry(text)
-        if e is None:
-            return f"line {k} does not parse"
-        hit.update(e)
+    hit, told = set(), 0
+    for text in lines[:read]:
+        d = _heavy_telling(text, tree, patterns)
+        if d is not None:
+            told += 1
+            hit.update(d["entries"])
+    if told < HEAVY_TELLINGS:
+        return f"the first {read} lines hold {told} tellings, under {HEAVY_TELLINGS}"
     for p in patterns:
         if p not in hit:
             return f"{p} is hit in none of the first {read} lines"
@@ -621,9 +665,12 @@ def _heavy_log(tree: tuple, payload: dict, entries: list, command: str, act: str
                 "agent": _token(payload.get("agent_id")), "entries": entries,
                 "line": command[:HEAVY_LINE], "cwd": cwd if isinstance(cwd, str) else None,
                 "act": act}
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
-                     | os.O_NONBLOCK, 0o600)
+        dfd = _heavy_dir(path, make=True)                # review 1 G3: the root's own folder
+        try:
+            fd = os.open(path.name, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
+                         | os.O_NONBLOCK, 0o600, dir_fd=dfd)
+        finally:
+            os.close(dfd)
         try:
             st = os.fstat(fd)
             if stat.S_ISREG(st.st_mode) and st.st_size < HEAVY_CAP:
@@ -648,20 +695,17 @@ def heavy_report(sid, env) -> dict | str:
     patterns = list(dict.fromkeys(_helper_heavy(payload, env)))
     read = _heavy_read(payload, env)
     lines = _heavy_lines(tree[1])
-    why = heavy_judged(lines, read, patterns) if patterns else "helpers.heavy is empty"
+    why = heavy_judged(lines, read, patterns, tree[0]) if patterns else "helpers.heavy is empty"
     rows = lines or []
-    entries = [_heavy_entry(t) for t in rows]
-    after = []
-    for k, t in enumerate(rows[read:read + HEAVY_AFTER], read + 1):
-        try:
-            d = json.loads(t)
-        except (ValueError, RecursionError):
-            d = None
-        e = entries[k - 1]
-        after.append({"n": k, "act": d.get("act") if e is not None else None,
-                      "entries": e, "line": d.get("line") if e is not None else t[:HEAVY_LINE]})
+    told = [_heavy_telling(t, tree[0], patterns) for t in rows]
+    entries = [d["entries"] if d else None for d in told]
+    after = [{"n": k, "counted": d is not None, "act": d["act"] if d else None,
+              "entries": entries[k - 1], "line": (d["line"] if d else t)[:HEAVY_LINE]}
+             for k, (t, d) in enumerate(zip(rows[read:read + HEAVY_AFTER],
+                                            told[read:read + HEAVY_AFTER]), read + 1)]
     return {"schema": "agentik.session.heavy/1", "tree": tree[0], "log": str(tree[1]),
             "lines": len(rows), "read": read, "judged": why is None, "why": why,
+            "not_counted": [k for k, d in enumerate(told[:read], 1) if d is None],
             "entries": [{"pattern": p,
                          "read": sum(1 for e in entries[:read] if e and p in e),
                          "all": sum(1 for e in entries if e and p in e)} for p in patterns],
@@ -669,17 +713,19 @@ def heavy_report(sid, env) -> dict | str:
 
 
 def heavy_report_lines(d: dict) -> list:
-    """hw9 H6: `heavy_report`'s text form."""
+    """hw9 H6: `heavy_report`'s text form, every line with `?` for a character that does not
+    print (review 1 F4)."""
     out = [f"tree: {d['tree']}", f"log: {d['log']}, {d['lines']} lines",
            f"read: {d['read']}, " + ("judged" if d["judged"] else f"not judged: {d['why']}")]
+    if d["not_counted"]:
+        out.append("not counted: " + ", ".join(f"line {k}" for k in d["not_counted"]))
     out += [f"{e['pattern']}: {e['read']} in the first {d['read']}, {e['all']} in all"
             for e in d["entries"]]
     if d["after"]:
         out.append(f"after {d['read']}:")
-        out += ["".join(ch if ch.isprintable() else "?" for ch in
-                        f"  {a['n']} {a['act'] or '?'} {', '.join(a['entries'] or ['?'])}: "
-                        f"{a['line']}") for a in d["after"]]
-    return out
+        out += [f"  {a['n']} " + (f"{a['act']} {', '.join(a['entries'])}: " if a["counted"]
+                                  else "not counted: ") + a["line"] for a in d["after"]]
+    return ["".join(ch if ch.isprintable() else "?" for ch in x) for x in out]
 
 
 def _tool_args(c) -> list | None:
@@ -971,7 +1017,7 @@ def _helper_wait(payload: dict, env) -> dict | None:
         entries = list(dict.fromkeys(p for p in patterns if p in hit))
         if (tree and value == "refuse" and not clause
                 and heavy_judged(_heavy_lines(tree[1]), _heavy_read(payload, env),
-                                 patterns) is None):
+                                 patterns, tree[0]) is None):
             _heavy_log(tree, payload, entries, command, "refused")      # hw9 H5
             return _deny(f"agentik-session: a helper's heavy run is refused ({entries[0]}). "
                          + HELPER_WAIT_RULE, HELPER_HEAVY_DENY)

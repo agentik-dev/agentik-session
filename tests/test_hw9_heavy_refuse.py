@@ -78,16 +78,18 @@ def call(command, agent=HELPER, background=None, sid=SID, cwd="/tmp"):
     return hooks.pre_tool_use(p, _env())
 
 
-def _line(entries, act="told"):
-    return json.dumps({"at": 1.0, "tree": "/t", "session": SID, "agent": HELPER,
-                       "entries": entries, "line": "make check", "cwd": "/t", "act": act})
+def _line(entries, act="told", tree="/t", **over):
+    return json.dumps(dict({"at": 1.0, "tree": tree, "session": SID, "agent": HELPER,
+                            "entries": entries, "line": "make check", "cwd": "/t", "act": act},
+                           **over))
 
 
 def _fill(tree, rows):
     """The tree's log holding `rows`, each a list of entries or a raw text."""
     p = _log(tree)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text("".join((r if isinstance(r, str) else _line(r)) + "\n" for r in rows))
+    real = os.path.realpath(tree)
+    p.write_text("".join((r if isinstance(r, str) else _line(r, tree=real)) + "\n" for r in rows))
     return p
 
 
@@ -209,6 +211,9 @@ NEAR = {
     "added after": (20, [["make *"]] * 19 + [["go test ./..."]], LIST + ["cargo test*"]),
     "line 7 spoilt": (20, [["make *"]] * 6 + ["{not json"] + [["make *"]] * 12
                       + [["go test ./..."]], LIST),
+    # review 1 F7: a JSON line without H2's keys, or with entries that are no strings, at 20
+    "line 20 keyless": (20, [["make *"]] * 19 + ['{"entries": ["go test ./..."]}'], LIST),
+    "line 20 not strings": (20, [["make *"]] * 19 + [_line([1, "go test ./..."])], LIST),
 }
 
 
@@ -224,12 +229,69 @@ def test_h3_near_is_told_and_logged(tree, case):
 
 def test_h3_near_the_judgment_is_pure():
     good = [_line(["make *"])] * 19 + [_line(["go test ./..."])]
-    assert hooks.heavy_judged(good, 20, LIST) is None
-    assert hooks.heavy_judged(good, 25, LIST) == "the log holds 20 lines, under 25"
-    assert hooks.heavy_judged(good, 19, LIST) == "helpers.heavy_read is 19, under 20"
-    assert hooks.heavy_judged(good[:6] + ["x"] + good[7:], 20, LIST) == "line 7 does not parse"
-    assert hooks.heavy_judged(good, 20, LIST + ["b*"]) == "b* is hit in none of the first 20 lines"
-    assert hooks.heavy_judged(None, 20, LIST) == "the log is unreadable"
+    assert hooks.heavy_judged(good, 20, LIST, "/t") is None
+    assert hooks.heavy_judged(good, 25, LIST, "/t") == "the log holds 20 lines, under 25"
+    assert hooks.heavy_judged(good, 19, LIST, "/t") == "helpers.heavy_read is 19, under 20"
+    assert hooks.heavy_judged(good[:6] + ["x"] + good[7:], 20, LIST, "/t") == (
+        "the first 20 lines hold 19 tellings, under 20")
+    assert hooks.heavy_judged(good, 20, LIST + ["b*"], "/t") == (
+        "b* is hit in none of the first 20 lines")
+    assert hooks.heavy_judged(None, 20, LIST, "/t") == "the log is unreadable"
+    assert hooks.heavy_judged([], 20, LIST, "/t") == "the log holds 0 lines, under 20"
+    assert hooks.heavy_judged(good, 20, LIST, "/elsewhere") == (
+        "the first 20 lines hold 0 tellings, under 20")
+
+
+# ---- review 1 G1: a line is a telling only where it is this tree's own and whole -----------
+
+FOREIGN = {
+    "the review's probe": json.dumps({"at": "x", "tree": "/elsewhere", "session": 7, "agent": None,
+                                      "entries": ["go test ./..."], "line": None, "cwd": 3,
+                                      "act": "bogus"}),
+    "another tree": {"tree": "/elsewhere"},
+    "a foreign act": {"act": "bogus"},
+    "at a string": {"at": "x"},
+    "at a bool": {"at": True},
+    "session a number": {"session": 7},
+    "agent null": {"agent": None},
+    "line null": {"line": None},
+    "cwd a number": {"cwd": 3},
+    "entries not in the list": {"entries": ["go test ./...", "cargo *"]},
+    "entries empty": {"entries": []},
+    "torn": "TORN",
+}
+
+
+def _foreign(tree, case):
+    v = FOREIGN[case]
+    if isinstance(v, str):
+        whole = _line(["go test ./..."], tree=os.path.realpath(tree))
+        return whole[:len(whole) // 2] if v == "TORN" else v
+    over = dict(v)
+    entries = over.pop("entries", ["go test ./..."])
+    return _line(entries, tree=over.pop("tree", os.path.realpath(tree)), **over)
+
+
+@pytest.mark.parametrize("case", sorted(FOREIGN))
+def test_g1_a_foreign_line_brings_no_refusal(tree, case):
+    _session("refuse", tree, read=20)
+    p = _fill(tree, [["make *"]] * 19 + [_foreign(tree, case)])
+    assert call("make check") == TOLD
+    assert json.loads(p.read_text().splitlines()[-1])["act"] == "told"
+
+
+@pytest.mark.parametrize("case", sorted(FOREIGN))
+def test_g1_a_foreign_line_is_not_counted(tree, case, monkeypatch):
+    """A line that is no telling is skipped, not counted: twenty tellings around it in the
+    first 21 lines still judge the tree, and `heavy` names it."""
+    _session("refuse", tree, read=21)
+    _fill(tree, [["make *"]] * 4 + [_foreign(tree, case)] + [["make *"]] * 15
+          + [["go test ./..."]])
+    assert call("make check") == refused("make *")
+    rc, out, _ = _cli(["heavy"], SID, monkeypatch)
+    assert rc == 0 and "read: 21, judged" in out.splitlines()
+    assert "not counted: line 5" in out.splitlines()
+    assert "make *: 19 in the first 21, 20 in all" in out.splitlines()
 
 
 # ---- lines 7 and 8: `say`, and a wait clause first -------------------------------------------
@@ -266,15 +328,20 @@ def test_h5_gate_line_passes_untold(tree, cmd):
 
 # ---- line 10: a fault passes -----------------------------------------------------------------
 
-@pytest.mark.parametrize("kind", ["folder", "fifo", "unreadable"])
-def test_h5_fault_passes(tree, kind):
+@pytest.mark.parametrize("kind", ["folder", "fifo", "unreadable", "symlink"])
+def test_h5_fault_passes(tree, kind, tmp_path):
     _session("refuse", tree, read=20)
     p = _log(tree)
     p.parent.mkdir(parents=True, exist_ok=True)
+    outside = tmp_path / "outside.jsonl"
     if kind == "folder":
         p.mkdir()
     elif kind == "fifo":
         os.mkfifo(p)
+    elif kind == "symlink":                 # review 1 F8: a judged log behind a symlink
+        _judged(tree).rename(outside)
+        p.symlink_to(outside)
+        before = outside.read_text()
     else:
         _judged(tree)
         p.chmod(0)
@@ -283,18 +350,49 @@ def test_h5_fault_passes(tree, kind):
     finally:
         if kind == "unreadable":
             p.chmod(0o600)
+    if kind == "symlink":
+        assert outside.read_text() == before
+
+
+# ---- review 1 G3: a telling is never written outside the state root -------------------------
+
+@pytest.mark.parametrize("kind", ["symlink", "file"])
+def test_g3_the_folder_is_the_state_roots(tree, kind, tmp_path):
+    """`<state>/heavy` a symlink to a folder outside the root that holds a judged log: no line
+    is written there and nothing is refused on it; a regular file there: told, never raised."""
+    _session("refuse", tree, read=20)
+    folder = resolver.state_dir(os.environ) / "heavy"
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    outside = tmp_path / "outside-heavy"
+    if kind == "symlink":
+        p = _judged(tree)
+        p.parent.rename(outside)
+        folder.symlink_to(outside)
+        before = {f.name: f.read_text() for f in outside.iterdir()}
+    else:
+        folder.write_text("")
+    assert call("make check") == TOLD
+    if kind == "symlink":
+        assert {f.name: f.read_text() for f in outside.iterdir()} == before
+    else:
+        assert folder.read_text() == ""
 
 
 # ---- line 11, H2: the cap --------------------------------------------------------------------
 
-def test_h2_cap_appends_nothing(tree):
+@pytest.mark.parametrize("size,grows", [(2 * 1024 * 1024 - 1, True), (2 * 1024 * 1024, False),
+                                        (2 * 1024 * 1024 + 1, False)])
+def test_h2_cap_appends_nothing(tree, size, grows):
+    """review 1 F2: a log at exactly 2 MiB takes nothing, and at one byte each side."""
     _session("refuse", tree)
     p = _log(tree)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_bytes(b"x" * (2 * 1024 * 1024 - 1))
-    assert call("make check") == TOLD and p.stat().st_size > 2 * 1024 * 1024
-    size = p.stat().st_size
-    assert call("make check") == TOLD and p.stat().st_size == size
+    p.write_bytes(b"x" * size)
+    assert call("make check") == TOLD and (p.stat().st_size > size) is grows
+    after = p.stat().st_size
+    if grows:
+        assert after > 2 * 1024 * 1024
+        assert call("make check") == TOLD and p.stat().st_size == after
 
 
 # ---- line 12, H6: the read -------------------------------------------------------------------
@@ -312,22 +410,59 @@ def _cli(argv, env_sid=None, monkeypatch=None):
 
 def test_h6_read_prints_the_log(tree, monkeypatch):
     _session("refuse", tree, read=20)
-    p = _fill(tree, [["make *"]] * 19 + [["go test ./..."]] + [["make *"]] * 3)
+    real = os.path.realpath(tree)
+    p = _fill(tree, [["make *"]] * 19 + [["go test ./..."]] + [["make *"]] * 3
+              + [_line(["make *"], tree=real, line="make \x1b[2Jcheck\x07"),   # review 1 F8
+                 _line(["make *"], tree=real, line="make " + "z" * 2000),      # review 1 F5
+                 "{torn \x1b" + "q" * 400])
     rc, out, _ = _cli(["heavy"], SID, monkeypatch)
     assert rc == 0
     lines = out.splitlines()
-    assert lines[0] == f"tree: {os.path.realpath(tree)}"
-    assert lines[1] == f"log: {p}, 23 lines"
+    assert lines[0] == f"tree: {real}"
+    assert lines[1] == f"log: {p}, 26 lines"
     assert lines[2] == "read: 20, judged"
-    assert "make *: 19 in the first 20, 22 in all" in lines
+    assert "make *: 19 in the first 20, 24 in all" in lines
     assert "go test ./...: 1 in the first 20, 1 in all" in lines
-    assert lines[-3:] == [f"  {k} told make *: make check" for k in (21, 22, 23)]
+    assert lines[-6:-3] == [f"  {k} told make *: make check" for k in (21, 22, 23)]
+    assert lines[-3] == "  24 told make *: make ?[2Jcheck?"
+    assert lines[-2] == "  25 told make *: make " + "z" * 295
+    assert lines[-1] == "  26 not counted: {torn ?" + "q" * 293
+    assert not any(ch in out for ch in "\x1b\x07")
     rc, out, _ = _cli(["heavy", "--json"], SID, monkeypatch)
     d = json.loads(out)
     assert rc == 0 and d["schema"] == "agentik.session.heavy/1" and d["judged"] is True
-    assert d["lines"] == 23 and d["read"] == 20 and len(d["after"]) == 3
-    assert d["entries"] == [{"pattern": "make *", "read": 19, "all": 22},
+    assert d["lines"] == 26 and d["read"] == 20 and len(d["after"]) == 6
+    assert d["entries"] == [{"pattern": "make *", "read": 19, "all": 24},
                             {"pattern": "go test ./...", "read": 1, "all": 1}]
+    assert len(d["after"][4]["line"]) == 300 and d["after"][5]["counted"] is False
+
+
+def test_h6_read_every_line_is_printable(tree, tmp_path, monkeypatch):
+    """review 1 F4: a control character in the tree's path, or in an entry, is printed as `?`."""
+    odd = tmp_path / "trees" / "be\x1bta"
+    odd.mkdir()
+    _session("refuse", odd, heavy=["make \x07*"], read=20)
+    rc, out, _ = _cli(["heavy"], SID, monkeypatch)
+    assert rc == 0 and out.startswith(f"tree: {os.path.realpath(tmp_path)}/trees/be?ta\n")
+    assert "\x1b" not in out and "\x07" not in out and "make ?*: 0 in the first 20" in out
+
+
+def test_h6_no_log_yet_and_unreadable_differ(tree, monkeypatch):
+    """review 1 F6: a tree with no log yet holds 0 lines; a log that cannot be read is unreadable."""
+    _session("refuse", tree, read=20)
+    for made in (False, True):              # no folder yet, then a folder with no log in it
+        if made:
+            _log(tree).parent.mkdir(parents=True)
+        rc, out, _ = _cli(["heavy"], SID, monkeypatch)
+        assert rc == 0 and "read: 20, not judged: the log holds 0 lines, under 20" in (
+            out.splitlines())
+    p = _judged(tree)
+    p.chmod(0)
+    try:
+        rc, out, _ = _cli(["heavy"], SID, monkeypatch)
+    finally:
+        p.chmod(0o600)
+    assert rc == 0 and "read: 20, not judged: the log is unreadable" in out.splitlines()
 
 
 def test_h6_read_not_judged_says_why(tree, monkeypatch):
