@@ -81,6 +81,7 @@ of each ceiling. `agentik-session status` prints it in one line
 stamped in the last 30 minutes, newest first, each with its zone, percents and profile
 (`agentik.session.sittings/1`, a read: it writes nothing); `agentik-session report` lists
 ended sessions from the ledger (`/session:report`).
+`agentik-session heavy [--json]` reads the tree's heavy telling log, read-only: each entry's hits, judged or why not.
 
 The used share, the larger of the two, sets the **zone**:
 

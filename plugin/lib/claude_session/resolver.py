@@ -80,7 +80,9 @@ GATE_DEFAULTS = {"ntfy_url": None, "ntfy_topic": None, "wall": 5400,
                                 "CLAUDE_PID", "CLAUDE_EFFORT", "CLAUDECODE", "AI_AGENT",
                                 "*_SESSION_ID", "SSH_AUTH_SOCK", "OLDPWD", "SHLVL", "_"],
                  "check_links": [".venv", ".venv-floor"],
-                 "check_age": 21600}
+                 "check_age": 21600,
+                 # hw8 C3: the cleanups the owner unlocks to run unattended, none as shipped
+                 "reclaim_unattended": []}
 DEPENDENT = ("respeak", "relay")
 # agentik-r1 §6.3 c6: the relay's section before the rename. A layer's old key is read as
 # `relay`, and `relay` wins over it in one layer, with a warning; the resolved file carries
@@ -105,8 +107,12 @@ POSTURES = ("off", "signal", "ask", "deny")
 # Packet nw3-helper-wait R1: `helpers` is a mapping whose one key is `wait`, one of these; the
 # PreToolUse hook reads it from the resolved `session` section (hooks.HELPER_WAIT).
 # hw2 H4: `heavy`, a list of command patterns, none where unset (hooks.HELPER_HEAVY).
-HELPERS_KEYS = ("wait", "heavy")
+# hw9 H4: `heavy_read`, the tellings of its tree's log a sitting read clean, 0 where unset.
+HELPERS_KEYS = ("wait", "heavy", "heavy_read")
 HELPER_WAITS = ("allow", "say", "refuse")
+# Packet sr1a-review-profile A2: `model`, the full model id every helper is pinned to (the
+# `security-review` verb exports it as the engine's own variables); none where unset.
+HELPERS_KEYS += ("model",)
 # Packet nw4-launch-room R12: `launch` is a mapping of these; `narrow` of NARROW_KEYS; `kinds`
 # maps each kind to {median, p90}, minutes, the ninth decile at least the median (room.py).
 LAUNCH_KEYS = ("back", "narrow", "kinds")
@@ -208,11 +214,14 @@ class Resolved:
     unknown: list = field(default_factory=list)      # "layer: key", for doctor
     renamed: list = field(default_factory=list)      # "layer: agent-relay ...", for doctor
     tier_origins: dict = field(default_factory=dict)  # {role: the layer its model is from}
+    warning: str | None = None                       # pf1 F2: `profile_warning`'s words
 
     def as_dict(self) -> dict:
         """The resolved file's document: `relay` alone (packet hk1 R4; the relay reads it), no
-        `agent-relay` copy; a layer that still names the old key is read by `_relay_key`."""
-        return {"provider": self.provider, **self.sections}
+        `agent-relay` copy; a layer that still names the old key is read by `_relay_key`. A
+        top-level `profile_warning` only where the user's default fell back (pf1 F2)."""
+        return {"provider": self.provider, **self.sections,
+                **({"profile_warning": self.warning} if self.warning else {})}
 
 
 def repo_dir(cwd) -> Path:
@@ -582,7 +591,21 @@ def gate_config(env, log=None) -> dict:
         log("gate: max_running is no positive whole number; the default stands")
     _check_keys(g, out, log)
     _budget_keys(g, out, log)
+    _reclaim_keys(g, out, log)
     return out
+
+
+def _reclaim_keys(g: dict, out: dict, log) -> None:
+    """hw8 C3: `reclaim_unattended`, a list of `machine.CLEANUPS` names, duplicates dropped
+    and the order kept; any other value reads as the default, `[]`, one line through `log`."""
+    from .machine import CLEANUPS
+    if "reclaim_unattended" not in g:
+        return
+    v = g["reclaim_unattended"]
+    if isinstance(v, list) and all(isinstance(x, str) and x in CLEANUPS for x in v):
+        out["reclaim_unattended"] = list(dict.fromkeys(v))
+    elif log:
+        log(f"gate: reclaim_unattended is no list of {', '.join(CLEANUPS)}; the default stands")
 
 
 GATE_BUDGETS = ("hold", "observe")      # hw6 B7: `gate.budget`; the gate holds the default
@@ -653,9 +676,17 @@ def _validate(s: dict) -> None:
         raise ResolveError("helpers must be a mapping of " + ", ".join(HELPERS_KEYS))
     if hp.get("wait") not in HELPER_WAITS:
         raise ResolveError(f"helpers.wait must be one of {', '.join(HELPER_WAITS)}")
+    hm = hp.get("model")                  # sr1a A2: a full id, never an alias or a marker
+    if hm is not None and not (isinstance(hm, str) and hm.startswith("claude-")
+                               and "[" not in hm and tiermod.family(hm) is not None
+                               and re.fullmatch(r"claude-[a-z0-9.-]+", hm)):
+        raise ResolveError("helpers.model must be a full model id, such as claude-opus-4-8")
     hv = hp.get("heavy", [])              # hw2 H4
     if not isinstance(hv, list) or not all(isinstance(x, str) for x in hv):
         raise ResolveError("helpers.heavy must be a list of strings")
+    hr = hp.get("heavy_read", 0)          # hw9 H4
+    if not isinstance(hr, int) or isinstance(hr, bool) or hr < 0:
+        raise ResolveError("helpers.heavy_read must be a whole number of 0 or more")
     _validate_launch(s.get("launch"))     # packet nw4-launch-room R12
     cp = s.get("checkpoint_at")
     if not isinstance(cp, (int, float)) or isinstance(cp, bool) or not 0 < cp <= 1:
@@ -761,6 +792,13 @@ def fallback_profile(env, chain: bool | None = None) -> str:
     return FULL_PROFILE if chain else DEFAULT_PROFILE
 
 
+def profile_warning(env, ran: str, known: str) -> str:
+    """Packet pf1 F2: the one sentence a session, `status`, `profile` and doctor say when the
+    user file's `defaults.profile` names no profile; the bad value is never printed."""
+    return (f"agentik-session: defaults.profile in {_user_file(env)} names no profile; "
+            f"this session runs '{ran}'. Known: {known}")
+
+
 def resolve(cwd, session_id: str, env, profile: str | None = None,
             overlay: dict | None = None, transcript_path=None,
             session_model: str | None = None,
@@ -810,9 +848,12 @@ def resolve(cwd, session_id: str, env, profile: str | None = None,
 
     ud = user.get("defaults") if isinstance(user.get("defaults"), dict) else {}
     name = (profile or (local_s.get("session") or {}).get("profile")
-            or (repo_s.get("session") or {}).get("profile")
-            or (ud.get("profile") if isinstance(ud.get("profile"), str) else None)
-            or fallback_profile(env, chain))
+            or (repo_s.get("session") or {}).get("profile"))
+    up, warning = ud.get("profile"), None
+    if not name and up is not None and not (isinstance(up, str) and up in profiles):
+        name = fallback_profile(env, chain)       # pf1 F1: the user's default alone falls back
+        warning = profile_warning(env, name, known(profiles, env))
+    name = name or up or fallback_profile(env, chain)
     if name not in profiles:
         # row ss2: a name read from a layer file (session.profile) is its text, so it is
         # withheld; a name the caller gave (the launch's CLAUDE_SESSION_PROFILE, an
@@ -912,7 +953,7 @@ def resolve(cwd, session_id: str, env, profile: str | None = None,
                 "inputs": [{"path": p, "sha256": h} for p, h in inputs]}
     return Resolved(session_id=str(session_id), sections=sections,
                     provider=provider, inputs=inputs, unknown=unknown, renamed=renamed,
-                    tier_origins=origins)
+                    tier_origins=origins, warning=warning)
 
 
 def session_dir(state: Path, session_id: str) -> Path:

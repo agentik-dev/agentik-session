@@ -336,6 +336,16 @@ def _path_lines(bin_dir, env) -> list:
             "this line adds it:", mend]
 
 
+def cmd_schedule(args) -> int:
+    """`agentik session schedule [--json]` (packet sq3-schedule): advice, a read that exits 0;
+    the gathering and the drawing are `schedule.py`'s."""
+    from datetime import datetime
+    from . import schedule
+    d = schedule.gather(os.environ, schedule.now(), datetime.now().astimezone().tzinfo)
+    print(plug.dumps(d) if args.json else "\n".join(schedule.lines(d)))
+    return 0
+
+
 def cmd_status(args) -> int:
     """The session's meter: one line, or meter.json with --json; then the band, the spend mix
     and the admission's mode, which the prompt line no longer says (pl1 R3), and last, in a
@@ -343,6 +353,10 @@ def cmd_status(args) -> int:
     each helper out with its expected end (nw4 R10). `--all` (packet su4, R3): every open
     sitting, one line each, or `agentik.session.sittings/1`."""
     env = os.environ
+
+    def warned(sdir) -> dict:              # pf1 F3: the resolved file's warning, where set
+        w = hooks._regular_json(sdir / "resolved.json").get("profile_warning")   # in READERS
+        return {"profile_warning": w} if isinstance(w, str) and w else {}
     if getattr(args, "all", False):        # packet su4, R3: every open sitting, a read
         rows = hooks.sittings(env, time.time())
         print(plug.dumps(plug.envelope("sittings", {"sittings": rows})) if args.json
@@ -356,7 +370,7 @@ def cmd_status(args) -> int:
         m = meter.parse(args.transcript, {}, limits)
         if m is None:
             _die(f"transcript unreadable: {args.transcript}", 2)
-        d = {**m.as_dict(), "launched": _launched(sdir, env)}
+        d = {**m.as_dict(), "launched": _launched(sdir, env), **warned(sdir)}
     else:
         sid = sessionconfig.session_id() or resolver.newest_session(state)
         sdir = resolver.session_dir(state, sid) if sid else None
@@ -365,7 +379,7 @@ def cmd_status(args) -> int:
             print("no meter for this session: PostToolUse has not run (see "
                   "`agentik session doctor`)", file=sys.stderr)
             return 2
-        d = {**d, "launched": _launched(sdir, env)}         # ss3 R2: its one new key
+        d = {**d, "launched": _launched(sdir, env), **warned(sdir)}   # ss3 R2; pf1 F3
         band = admission.session_band(admission.read_band(env), sid)   # S44: the band, from band.json
         if args.json and admission.draws_week(band):   # pl1 review 1 F1: S51's week line too
             dem = band.get("demand")           # under `band`: the meter's own `window` is its context
@@ -379,6 +393,8 @@ def cmd_status(args) -> int:
         if args.json and hb:                    # nw6 R2: the helpers' hold, as fields
             d = {**d, "respawn_held": {**hb, "line": chain.held_words(hb, now=now)}}
         if not args.json:
+            if d.get("profile_warning"):        # pf1 F3: first on the plain road
+                print(d["profile_warning"])
             print(_role_line(d))
             print(f"measure: {measure.line(sdir)}")   # the engine's figure beside it (mod-r1 S2)
             print(f"model: {mod.model_line(d, measure.load(sdir))}")   # S41: the band's facts
@@ -403,6 +419,8 @@ def cmd_status(args) -> int:
             if told:
                 print(told)
             return 0
+    if d.get("profile_warning") and not args.json:     # pf1 F3: the transcript's road too
+        print(d["profile_warning"])
     print(json.dumps(plug.envelope("meter", d), indent=2) if args.json else _role_line(d))
     return 0
 
@@ -875,13 +893,33 @@ def _show_resolved() -> int:
 FALLBACK_MARK = " (the default)"
 
 
+def _runs_here(profiles) -> tuple:
+    """Under a user `defaults.profile` that names no profile: the name a session resolved at
+    the cwd runs, and the warning only where `resolve` gives one (a launch, local or repo name
+    never reaches the user's, pf1 review 1 F1); where the cwd resolves nothing, the fallback and
+    its warning, as where it cannot be read (review 2 F1: a file, a folder, no access, no cwd)."""
+    try:
+        r = resolver.resolve(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd(), "profile",
+                             os.environ, profile=hooks.launch_profile(os.environ), overlay={})
+        return r.sections["session"]["profile"], r.warning
+    except (resolver.ResolveError, OSError):
+        ran = resolver.fallback_profile(os.environ)
+        return ran, resolver.profile_warning(os.environ, ran, resolver.known(profiles, os.environ))
+
+
 def cmd_profile(args) -> int:
     try:
         defaults, profiles = resolver.load_profiles(os.environ)
     except resolver.ResolveError as e:
         _die(str(e), 2)
     if not args.name:
-        fallback = resolver.user_profile(os.environ) or resolver.DEFAULT_PROFILE
+        up = defaults.get("profile")       # the user's: the shipped defaults name none
+        if up is not None and not (isinstance(up, str) and up in profiles):
+            fallback, said = _runs_here(profiles)   # pf1 F3, review 1 F1: what runs here
+            if said:
+                print(said, file=sys.stderr)
+        else:
+            fallback = up or resolver.DEFAULT_PROFILE
         for name, body in profiles.items():
             eff = {**defaults, **(body or {})}
             build = tiers.merge(defaults.get("tiers") or {}, (body or {}).get("tiers"))
@@ -1855,9 +1893,11 @@ def run_defaults(cwd, env, claude_args) -> tuple:
     return out, added, swallow
 
 
-def cmd_run(args) -> int:
+def cmd_run(args, extra_env=None) -> int:
     """`agentik session run`: start claude, and restart it at each confirmed RESPAWN
-    close (respawn-r1 §3). Every refusal before the first start exits 2 with one line."""
+    close (respawn-r1 §3). Every refusal before the first start exits 2 with one line.
+    `extra_env` (packet sr1a-review-profile A4), names the dry line shows and the chain's
+    every start carries; None, as `run` itself passes, changes nothing."""
     from . import chain
     env = dict(os.environ)
     flags = {k: _respawn_flag(k, getattr(args, k)) for k in resolver.RESPAWN_KEYS
@@ -1899,12 +1939,72 @@ def cmd_run(args) -> int:
         for w in warnings:
             print(w, file=sys.stderr)
         program = shutil.which("claude", path=env.get("PATH")) or "claude"
-        print(f"{hooks.CHAIN_VAR}={shlex.quote(name)} "
+        names = "".join(f"{k}={shlex.quote(str(v))} " for k, v in (extra_env or {}).items())
+        print(f"{names}{hooks.CHAIN_VAR}={shlex.quote(name)} "
               + shlex.join([program, "--session-id", chain.Effects().uuid(), *claude_args]))
         return 0
+    for k, v in (extra_env or {}).items():      # sr1a A4: the chain's one copy carries them
+        os.environ[k] = str(v)
     return chain.Chain(name, claude_args, resolver.state_dir(env),
                        chain.Effects(), lambda: chain.run_guards(cwd, env, flags),
                        argv=["agentik", "session", *args.raw_argv], warnings=warnings).run()
+
+
+def cmd_security_review(args) -> int:
+    """`agentik session security-review` (packet sr1a-review-profile A3 to A7): a defensive
+    security review of this repo, started as `run` starts a chain, from the repo's top, under
+    the `security-review` profile, every helper pinned to `helpers.model`, its files in a
+    run's folder under the state root. Every refusal before the start exits 2 with one line."""
+    from . import chain, gate, security
+    name = "security-review"
+    dry = bool(args.dry_run)
+    try:
+        picked = security.areas(args.areas)
+        top = security.top(os.getcwd())
+        env = {**os.environ, "CLAUDE_SESSION_PROFILE": security.PROFILE}
+        try:
+            r = resolver.resolve(top, chain._GUARD_SESSION, env, profile=security.PROFILE,
+                                 overlay={}, chain=True)
+        except resolver.ResolveError as e:
+            raise security.Refused(str(e)) from None
+        s = r.sections["session"]
+        pin = (s.get("helpers") or {}).get("model")
+        if not pin:
+            raise security.Refused("the resolved profile sets no helpers.model, so no helper "
+                                   "would be pinned; set it to a full model id, such as "
+                                   "claude-opus-4-8")
+        state = resolver.state_dir(env)
+        folder = security.planned(state, top)
+        given = list(args.claude_args)
+        security.claude_args(given, folder, s.get("effort"), "")      # refusals first
+        if not dry:
+            if not chain.on_tty():
+                raise security.Refused("stdin or stdout is not a terminal; run it at a "
+                                       "terminal")
+            why = (chain.refusal(security.claude_args(given, folder, s.get("effort"), "x"), env)
+                   or security.held(state, chain.default_name(top, env)))
+            if why:
+                raise security.Refused(why)
+            folder = security.make(state, top, gate.repo_key(top), picked, args.harden, pin)
+    except security.Refused as e:
+        _die(f"{name}: {e}", 2)
+    if args.harden:
+        print(security.HARDEN_LINE, file=sys.stderr)
+    first = security.prompt(folder, picked, args.harden)
+    os.chdir(top)                       # A3: the chain starts from the repo's top
+    os.environ["CLAUDE_SESSION_PROFILE"] = security.PROFILE
+    run = argparse.Namespace(claude_args=security.claude_args(given, folder, s.get("effort"),
+                                                              first),
+                             dry_run=dry, chain=None, raw_argv=args.raw_argv)
+    try:
+        rc = cmd_run(run, extra_env=security.names(pin, folder))
+    except SystemExit:                  # G4: a refusal after the make leaves no run folder
+        if not dry:
+            security.unmake(folder)
+        raise
+    if rc == 2 and not dry:
+        security.unmake(folder)
+    return rc
 
 
 def cmd_line(args) -> int:
@@ -2695,6 +2795,12 @@ def build_parser() -> argparse.ArgumentParser:
                           "percents and profile, newest first; --json the sittings read")
     sm.set_defaults(func=cmd_status)
 
+    sd = sub.add_parser("schedule", help="advice, a read: each login's balance of Fable and "
+                        "Opus and its rate, who spent it by tree, the gate's queue by repo, "
+                        "and a word for each tree that ran a coordinator this week")
+    sd.add_argument("--json", action="store_true", help="print agentik.session.schedule/1")
+    sd.set_defaults(func=cmd_schedule)
+
     md = sub.add_parser("mod", help="the session plugin's hooks module's verb: start")
     msub = md.add_subparsers(dest="mod_verb", required=True, metavar="start")
     ms = msub.add_parser("start", help="write mod.json in the session's directory and print "
@@ -2759,6 +2865,21 @@ def build_parser() -> argparse.ArgumentParser:
 
     b = sub.add_parser("budget", help="the budget zone and checkpoint cadence")
     b.set_defaults(func=cmd_budget)
+
+    sr = sub.add_parser("security-review", help="start a defensive, read-only security review "
+                                                 "of this repo as `run` starts a chain: the "
+                                                 "security-review profile, every helper on its "
+                                                 "pinned model, the findings outside the repo")
+    sr.add_argument("--harden", action="store_true",
+                    help="record that the review's critical and high findings are to be fixed "
+                         "(the fixes are not built by this version)")
+    sr.add_argument("--areas", metavar="A,B",
+                    help="the areas to review, comma-separated (default: all)")
+    sr.add_argument("-n", "--dry-run", action="store_true",
+                    help="print the first start's command and the run's folder; make nothing")
+    sr.add_argument("claude_args", nargs="*",
+                    help="claude's options after --, sent the same at every start; no prompt")
+    sr.set_defaults(func=cmd_security_review)
 
     rn = sub.add_parser("run", help="start claude, and restart it at each RESPAWN "
                                      "close (the chain); `akt` is `run` with its words as "
@@ -2993,10 +3114,22 @@ def build_parser() -> argparse.ArgumentParser:
     mft.add_argument("--mem", type=_positive_int, required=True, metavar="MB")
     mrc = msub.add_parser("reclaim", help="with --dry-run, the disk's known consumers by kind "
                                           "and what auto and idle would free; it removes "
-                                          "nothing")
+                                          "nothing",
+                          description="With --dry-run, the disk's known consumers by kind and "
+                                      "what auto and idle would free; it removes nothing. "
+                                      "Each row names its cleanup and the exact command it "
+                                      "would run, and gate.reclaim_unattended lists the "
+                                      "cleanups the owner unlocks to run unattended, none as "
+                                      "shipped.")
     mrc.add_argument("--dry-run", action="store_true")
     mrc.add_argument("--json", action="store_true")
     mc.set_defaults(func=cmd_machine)
+
+    hv = sub.add_parser("heavy", help="the session's tree, its heavy telling log and whether "
+                                      "its `helpers.heavy` list is judged: each entry's hits, "
+                                      "the lines after `helpers.heavy_read` (packet hw9)")
+    hv.add_argument("--json", action="store_true")
+    hv.set_defaults(func=cmd_heavy)
     return p
 
 
@@ -3140,17 +3273,29 @@ def cmd_machine(args) -> int:
     if args.machine_verb == "reclaim":
         roots.setdefault("gocache", machine.gocache(machine.default_probe()))
         faults: list = []
-        rows = machine.consumers(roots, faults=faults)
+        unlocked = resolver.gate_config(env, log=lambda text: print(
+            f"agentik-session: {text}", file=sys.stderr))["reclaim_unattended"]
+        rows = machine.consumers(roots, faults=faults, cleanups=True)
+        for r in rows:                                  # hw8 C4, C6: asked, never run
+            r["unattended"] = machine.unattended(r, unlocked)
         sums = machine.reclaimable(rows)
         if args.json:
             print(json.dumps({"schema": MACHINE_SCHEMA, "consumers": rows, "kinds": sums,
-                              "faults": faults}, indent=2))
+                              "unlocked": unlocked, "faults": faults}, indent=2))
             return 0
         for kind in machine.KINDS:
             print(f"{kind}: {sums[kind]['count']}, {sums[kind]['gb']:g} GB")
             for r in (x for x in rows if x["kind"] == kind):
                 gb = "unknown" if r["gb"] is None else f"{r['gb']:g} GB"
                 print(f"  {_home_short(r['path'], roots['home'])} {gb}: {r['what']}")
+                if r["cleanup"] is None:                # hw8 C5
+                    print("    cleanup: none; never removed")
+                    continue
+                print(f"    cleanup: {r['cleanup']}; unattended: "
+                      f"{'yes' if r['unattended'] else 'no'}")
+                for argv in r["commands"]:
+                    print(f"    run: {shlex.join(argv)}")
+        print(f"unlocked to run unattended: {', '.join(unlocked) or 'none'}")
         free = round(sums["auto"]["gb"] + sums["idle"]["gb"], 1)
         print(f"would free: {free:g} GB (auto and idle); a dry run, nothing removed")
         for f in faults:
@@ -3188,6 +3333,20 @@ def cmd_machine(args) -> int:
            "faults": faults}
     print(json.dumps(doc, indent=2) if args.json
           else "\n".join(_machine_lines(doc, roots["home"])))
+    return 0
+
+
+def cmd_heavy(args) -> int:
+    """hw9 H6: the session `status` reads, its tree's heavy log, read-only; one line and exit 1
+    with no session or no tree."""
+    env = os.environ
+    sid = sessionconfig.session_id() or resolver.newest_session(resolver.state_dir(env))
+    d = hooks.heavy_report(sid, env)
+    if isinstance(d, str):
+        print(d, file=sys.stderr)
+        return 1
+    print(plug.dumps(plug.envelope("heavy", d)) if args.json
+          else "\n".join(hooks.heavy_report_lines(d)))
     return 0
 
 
