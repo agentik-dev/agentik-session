@@ -99,7 +99,7 @@ def test_s53_a_mix_off_band_json_and_line_unchanged():
     on = admission.band(rows, NOW, settings(shares={"fable": 1, "opus": 1}), tz=UTC)
     assert {k: v for k, v in on.items() if k != "mix"} == off       # the mix only adds
     assert admission.band_line(on, NOW) == GOLDEN_LINE     # pl1 R1: the shares are status's; pl2 R2: no resets 0
-    assert admission.mix_status(on["mix"], NOW) == "mix: fable 30/50 · opus 10/50 · next opus · resets 0"
+    assert admission.mix_status(on["mix"], NOW) == "mix: fable 35/50 · opus 5/50 · next opus · resets 0"
     assert "spend mix" not in rules.render({})
     assert "spend mix" in rules.render({"admission": {"mix": {"shares": {"opus": 1}}}})
 
@@ -128,11 +128,11 @@ def test_s53_b_points_follow_spend_and_next_follows_shares():
     rows = [reading(at(9), 30, A, {"fable": 1.0}), reading(at(9, 5), 31, B, {"opus": 0.5}),
             reading(at(11), 40, A, {"fable": 3.0}), reading(at(11, 30), 40, B, {"opus": 1.0})]
     m = admission.mix(rows, NOW, settings(shares={"fable": 1, "opus": 1})["mix"], tz=UTC)
-    assert m["points"] == {"fable": 30.0, "opus": 10.0}
+    assert m["points"] == {"fable": 35.21, "opus": 4.79}            # mix1 W1: 2.45 x 3 to 1
     assert (m["budgets"], m["next"], m["reset"], m["resets_left"]) == (
         {"fable": 50, "opus": 50.0}, "opus", False, 0)
     m = admission.mix(rows, NOW, settings(shares={"fable": 4, "opus": 1})["mix"], tz=UTC)
-    assert m["next"] == "fable"                     # 30 / 4 under 10 / 1
+    assert m["next"] == "opus"                      # 4.79 / 1 under 35.21 / 4
     m = admission.mix(rows[:0], NOW, settings(shares={"fable": 1})["mix"], tz=UTC)
     assert m["points"] is None and m["next"] is None
     assert admission._mix_part(m) == [] and admission.mix_status(m) == "mix: no reading"   # pl1
@@ -144,9 +144,9 @@ def test_s53_c_fable_at_its_cap_says_reset_now():
     rows = [reading(at(10), 60, A, {"fable": 4.9}), reading(at(10, 1), 60, B, {"opus": 1.1})]
     s = settings(shares={"fable": 3, "opus": 1}, resets=2, until="2026-11-13T18:00:00+00:00")
     m = admission.mix(rows, NOW, s["mix"], tz=UTC)
-    assert (m["points"]["fable"], m["reset"], m["resets_left"]) == (49.0, True, 2)
+    assert (m["points"]["fable"], m["reset"], m["resets_left"]) == (54.96, True, 2)
     assert admission._mix_part(m) == ["reset now", "resets 2 by Fri 18:00"]     # pl1 R1
-    assert admission.mix_status(m, NOW) == "mix: fable 49/50 · opus 11/50 · reset now · resets 2 by Fri 18:00"
+    assert admission.mix_status(m, NOW) == "mix: fable 55/50 · opus 5/50 · reset now · resets 2 by Fri 18:00"
     b = {"P7": 60, "mix": m}
     assert admission.band_line(b, NOW).endswith("7d 60% · reset now · resets 2 by Fri 18:00")
 
@@ -160,11 +160,11 @@ def test_s53_d_a_fable_reset_is_detected_and_starts_a_phase():
     m = admission.mix(rows, NOW, s, tz=UTC)
     assert (m["phase"]["n"], m["resets_left"]) == (1, 1)
     assert m["phase"]["drops"] == [{"at": "2026-11-12T09:00:00+00:00", "from": 75, "to": 26,
-                                    "fable_est": 49.0}]
+                                    "fable_est": 61.65}]
     assert m["points"] == {"fable": 0.0, "opus": 26.0}
     rows.append(reading(at(11), 36, A, {"fable": 5.9}))     # one more USD of Fable, this phase
     m = admission.mix(rows, NOW, s, tz=UTC)
-    assert m["points"] == {"fable": 10.0, "opus": 26.0}      # Fable restarted, Opus stays
+    assert m["points"] == {"fable": 17.47, "opus": 18.53}    # Fable restarted, weighted
     assert (m["phase"]["since"], m["next"]) == ("2026-11-12T09:00:00+00:00", "fable")
 
 
@@ -218,8 +218,8 @@ def test_s53_f_a_helper_s_opus_turns_count_as_opus(tmp_path):
     assert (line["kind"], line["account"]) == ("spend", "2026-11-16T23:00Z")
     assert line["spend"] == {"fable": round(fable, 6), "opus": round(opus, 6)}
     band = json.loads((d / "band.json").read_text())
-    total = fable + opus
-    assert band["mix"]["points"] == {"fable": round(40 * fable / total, 2),
+    total = 2.45 * fable + opus                                        # mix1 W1
+    assert band["mix"]["points"] == {"fable": round(40 * 2.45 * fable / total, 2),
                                      "opus": round(40 * opus / total, 2)}
 
 
@@ -248,7 +248,7 @@ def test_s53_f2_the_week_survives_the_ledger_s_rotation():
         rec(A, 26 + h // 30, t + timedelta(hours=h))
         m = band_file()["mix"]
         assert (m["phase"]["n"], m["resets_left"]) == (1, 1), h
-        assert 25 < m["points"]["opus"] <= 26, h                 # B's spend kept past rotation
+        assert 21 < m["points"]["opus"] <= 26, h                 # B's spend kept past rotation
     assert not any(r["session"] == B for r in ledger_lines())   # B's lines are gone
     p = admission.directory(os.environ) / "mix.json"
     assert oct(p.stat().st_mode & 0o777) == "0o600"
@@ -275,7 +275,7 @@ def test_s53_f4_spend_counts_from_the_last_reading_on_another_login():
             rd(NOW - timedelta(hours=3), 5, "sess-x", w2, {"fable": 10.5}),
             rd(NOW - timedelta(hours=2), 5, "sess-z", w2, {"opus": 0.5})]
     b = admission.bands(rows, NOW, settings(shares={"fable": 1, "opus": 1}), tz=UTC)
-    assert b["accounts"]["2026-11-17T09:00Z"]["mix"]["points"] == {"fable": 2.5, "opus": 2.5}
+    assert b["accounts"]["2026-11-17T09:00Z"]["mix"]["points"] == {"fable": 3.55, "opus": 1.45}
 
 
 def test_s53_f5_the_mix_comes_from_the_user_layer():
@@ -319,3 +319,15 @@ def test_s53_f8_an_until_past_is_not_drawn():
     assert m["until"] is None
     m["until"] = "2026-11-12T11:00:00+00:00"
     assert " by " not in " · ".join(admission._mix_part(m, NOW))
+
+
+def test_mix1_a_fable_dollar_weighs_2_45_unless_admission_mix_weights_says():
+    rows, s = [reading(at(11), 40, A, {"fable": 100.0, "opus": 245.0})], lambda **w: settings(shares={"fable": 1, "opus": 1}, **w)["mix"]
+    assert admission.mix(rows, NOW, s(), tz=UTC)["points"] == {"fable": 20.0, "opus": 20.0}
+    assert admission.mix(rows, NOW, s(weights={"fable": 1}), tz=UTC)["points"] == {"fable": 11.59, "opus": 28.41}
+
+
+def test_mix1_an_m_with_no_weights_splits_as_at_the_pin():
+    m = {k: v for k, v in settings(shares={"fable": 1, "opus": 1})["mix"].items() if k != "weights"}
+    rows = [reading(at(11), 40, A, {"fable": 100.0, "opus": 245.0})]
+    assert admission.mix_state(rows, NOW, m, tz=UTC)[0]["points"] == {"fable": 11.59, "opus": 28.41}
