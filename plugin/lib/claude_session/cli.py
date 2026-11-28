@@ -1855,9 +1855,11 @@ def run_defaults(cwd, env, claude_args) -> tuple:
     return out, added, swallow
 
 
-def cmd_run(args) -> int:
+def cmd_run(args, extra_env=None) -> int:
     """`agentik session run`: start claude, and restart it at each confirmed RESPAWN
-    close (respawn-r1 §3). Every refusal before the first start exits 2 with one line."""
+    close (respawn-r1 §3). Every refusal before the first start exits 2 with one line.
+    `extra_env` (packet sr1a-review-profile A4), names the dry line shows and the chain's
+    every start carries; None, as `run` itself passes, changes nothing."""
     from . import chain
     env = dict(os.environ)
     flags = {k: _respawn_flag(k, getattr(args, k)) for k in resolver.RESPAWN_KEYS
@@ -1899,12 +1901,63 @@ def cmd_run(args) -> int:
         for w in warnings:
             print(w, file=sys.stderr)
         program = shutil.which("claude", path=env.get("PATH")) or "claude"
-        print(f"{hooks.CHAIN_VAR}={shlex.quote(name)} "
+        names = "".join(f"{k}={shlex.quote(str(v))} " for k, v in (extra_env or {}).items())
+        print(f"{names}{hooks.CHAIN_VAR}={shlex.quote(name)} "
               + shlex.join([program, "--session-id", chain.Effects().uuid(), *claude_args]))
         return 0
+    for k, v in (extra_env or {}).items():      # sr1a A4: the chain's one copy carries them
+        os.environ[k] = str(v)
     return chain.Chain(name, claude_args, resolver.state_dir(env),
                        chain.Effects(), lambda: chain.run_guards(cwd, env, flags),
                        argv=["agentik", "session", *args.raw_argv], warnings=warnings).run()
+
+
+def cmd_security_review(args) -> int:
+    """`agentik session security-review` (packet sr1a-review-profile A3 to A7): a defensive
+    security review of this repo, started as `run` starts a chain, from the repo's top, under
+    the `security-review` profile, every helper pinned to `helpers.model`, its files in a
+    run's folder under the state root. Every refusal before the start exits 2 with one line."""
+    from . import chain, gate, security
+    name = "security-review"
+    dry = bool(args.dry_run)
+    try:
+        picked = security.areas(args.areas)
+        top = security.top(os.getcwd())
+        env = {**os.environ, "CLAUDE_SESSION_PROFILE": security.PROFILE}
+        try:
+            r = resolver.resolve(top, chain._GUARD_SESSION, env, profile=security.PROFILE,
+                                 overlay={}, chain=True)
+        except resolver.ResolveError as e:
+            raise security.Refused(str(e)) from None
+        s = r.sections["session"]
+        pin = (s.get("helpers") or {}).get("model")
+        if not pin:
+            raise security.Refused("the resolved profile sets no helpers.model, so no helper "
+                                   "would be pinned; set it to a full model id, such as "
+                                   "claude-opus-4-8")
+        state = resolver.state_dir(env)
+        folder = security.planned(state, top)
+        given = list(args.claude_args)
+        security.claude_args(given, folder, s.get("effort"), "")      # refusals first
+        if not dry:
+            if not chain.on_tty():
+                raise security.Refused("stdin or stdout is not a terminal; run it at a "
+                                       "terminal")
+            why = chain.refusal(security.claude_args(given, folder, s.get("effort"), "x"), env)
+            if why:
+                raise security.Refused(why)
+            folder = security.make(state, top, gate.repo_key(top), picked, args.harden, pin)
+    except security.Refused as e:
+        _die(f"{name}: {e}", 2)
+    if args.harden:
+        print(security.HARDEN_LINE, file=sys.stderr)
+    first = security.prompt(folder, picked, args.harden)
+    os.chdir(top)                       # A3: the chain starts from the repo's top
+    os.environ["CLAUDE_SESSION_PROFILE"] = security.PROFILE
+    run = argparse.Namespace(claude_args=security.claude_args(given, folder, s.get("effort"),
+                                                              first),
+                             dry_run=dry, chain=None, raw_argv=args.raw_argv)
+    return cmd_run(run, extra_env=security.names(pin, folder))
 
 
 def cmd_line(args) -> int:
@@ -2668,6 +2721,21 @@ def build_parser() -> argparse.ArgumentParser:
 
     b = sub.add_parser("budget", help="the budget zone and checkpoint cadence")
     b.set_defaults(func=cmd_budget)
+
+    sr = sub.add_parser("security-review", help="start a defensive, read-only security review "
+                                                 "of this repo as `run` starts a chain: the "
+                                                 "security-review profile, every helper on its "
+                                                 "pinned model, the findings outside the repo")
+    sr.add_argument("--harden", action="store_true",
+                    help="record that the review's critical and high findings are to be fixed "
+                         "(the fixes are not built by this version)")
+    sr.add_argument("--areas", metavar="A,B",
+                    help="the areas to review, comma-separated (default: all)")
+    sr.add_argument("-n", "--dry-run", action="store_true",
+                    help="print the first start's command and the run's folder; make nothing")
+    sr.add_argument("claude_args", nargs="*",
+                    help="claude's options after --, sent the same at every start; no prompt")
+    sr.set_defaults(func=cmd_security_review)
 
     rn = sub.add_parser("run", help="start claude, and restart it at each RESPAWN "
                                      "close (the chain); `akt` is `run` with its words as "

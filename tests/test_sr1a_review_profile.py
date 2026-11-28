@@ -163,7 +163,10 @@ def test_a4_refuse_bad_areas(box):
 
 
 def test_a4_refuse_no_helpers_model(box):
-    _layer(box["crate"], "session:\n  helpers:\n    model: null\n")
+    # the user's layer of the profile: a launch profile sits above the repo's files
+    user = box["home"] / ".claude" / "agentik" / "profiles.yaml"
+    user.parent.mkdir(parents=True)
+    user.write_text("profiles:\n  security-review:\n    helpers:\n      model: null\n")
     line = _one_refusal(*_run(box, box["crate"], "security-review", "-n"))
     assert "helpers.model" in line
 
