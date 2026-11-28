@@ -449,6 +449,13 @@ HELPER_WAIT_DENY = "agentik-session: denied a helper's wait."
 HELPER_WAIT_SAY = "agentik-session: a helper is never the wait."
 HELPER_HEAVY = ("agentik-session: this run is listed as heavy for this repo: queue it with "
                 "agentik session gate run")
+HELPER_HEAVY_DENY = "agentik-session: denied a helper's heavy run."      # hw9 H5
+HEAVY_TELLINGS = 20                     # hw9 H3: the tellings a tree's read covers at least
+HEAVY_DIR = "heavy"                     # hw9 H1: <state>/heavy/<tree's hash>.jsonl
+HEAVY_CAP = 2 * 1024 * 1024             # hw9 H2: a log this long takes no more lines
+HEAVY_LINE = 300                        # hw9 H2: a telling keeps the command's first 300 chars
+HEAVY_KEYS = ("at", "tree", "session", "agent", "entries", "line", "cwd", "act")
+HEAVY_AFTER = 40                        # hw9 H6: the lines after the read `heavy` prints
 HELPER_LAST = (                         # bs3 H1: said, never read (H3): no hook looks at it
     "Your last message is at most six lines: where your record is, the head, the gate job and "
     "its state, how many blocks, and one line for each block or thing not done. If you could "
@@ -517,6 +524,114 @@ def _helper_heavy(payload: dict, env) -> list:
     h = s.get("helpers") if isinstance(s, dict) else None
     v = h.get("heavy") if isinstance(h, dict) else None
     return v if isinstance(v, list) and all(isinstance(x, str) for x in v) else []
+
+
+def _heavy_read(payload: dict, env) -> int:
+    """hw9 H4: the resolved `helpers.heavy_read` of the payload's session, 0 where it is unset
+    or no whole number of 0 or more."""
+    sdir = _session_dir(payload.get("session_id"), env, fallback=False)
+    s = _regular_json(sdir / "resolved.json").get("session") if sdir else None
+    h = s.get("helpers") if isinstance(s, dict) else None
+    v = h.get("heavy_read") if isinstance(h, dict) else None
+    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
+
+
+def _heavy_tree(payload: dict, env) -> tuple | None:
+    """hw9 H1: the tree, the real path of the `cwd` in the session's `request.json`, and its
+    log, `<state>/heavy/<the first 16 hex of its sha256>.jsonl`; None with no request, no
+    absolute `cwd` or no id-shaped session. The request is read as a regular file alone."""
+    sdir = _session_dir(payload.get("session_id"), env, fallback=False)
+    cwd = _regular_json(sdir / "request.json").get("cwd") if sdir else None
+    if not isinstance(cwd, str) or not os.path.isabs(cwd) or "\0" in cwd:
+        return None
+    real = os.path.realpath(cwd)
+    key = hashlib.sha256(real.encode("utf-8", "surrogateescape")).hexdigest()[:16]
+    return real, resolver.state_dir(env) / HEAVY_DIR / f"{key}.jsonl"
+
+
+def _heavy_lines(path: Path) -> list | None:
+    """hw9 H3: the log's lines, a line's number its place in the file; None where the log is
+    no regular file or unreadable. The read never blocks and stops past the cap's lines."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    except (OSError, ValueError):
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        chunks, size = [], 0
+        while size <= HEAVY_CAP + 65536:
+            b = os.read(fd, 1 << 20)
+            if not b:
+                break
+            chunks.append(b)
+            size += len(b)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    text = b"".join(chunks).decode("utf-8", "replace")
+    lines = text.split("\n")
+    return lines[:-1] if lines and lines[-1] == "" else lines
+
+
+def _heavy_entry(text: str) -> list | None:
+    """hw9 H3: a log line's `entries`, where it parses with H2's keys; None otherwise."""
+    try:
+        d = json.loads(text)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(d, dict) or any(k not in d for k in HEAVY_KEYS):
+        return None
+    e = d.get("entries")
+    return e if isinstance(e, list) and all(isinstance(x, str) for x in e) else None
+
+
+def heavy_judged(lines: list | None, read: int, patterns: list) -> str | None:
+    """hw9 H3: None where a tree's list is judged: `read` is HEAVY_TELLINGS or more, the log
+    holds `read` lines or more, each of its first `read` lines parses with H2's keys, and each
+    pattern of the list is in one of those lines' `entries`; else the first reason it is not.
+    No line after `read` is looked at."""
+    if lines is None:
+        return "the log is unreadable"
+    if read < HEAVY_TELLINGS:
+        return f"helpers.heavy_read is {read}, under {HEAVY_TELLINGS}"
+    if len(lines) < read:
+        return f"the log holds {len(lines)} lines, under {read}"
+    hit = set()
+    for k, text in enumerate(lines[:read], 1):
+        e = _heavy_entry(text)
+        if e is None:
+            return f"line {k} does not parse"
+        hit.update(e)
+    for p in patterns:
+        if p not in hit:
+            return f"{p} is hit in none of the first {read} lines"
+    return None
+
+
+def _heavy_log(tree: tuple, payload: dict, entries: list, command: str, act: str) -> None:
+    """hw9 H2: one JSON line appended to the tree's log in one `O_APPEND | O_NOFOLLOW` write,
+    the folder 0700 and the file 0600; a log of HEAVY_CAP bytes or more, or no regular file,
+    takes nothing. It never raises."""
+    try:
+        real, path = tree
+        cwd = payload.get("cwd")
+        line = {"at": time.time(), "tree": real, "session": _token(payload.get("session_id"), 128),
+                "agent": _token(payload.get("agent_id")), "entries": entries,
+                "line": command[:HEAVY_LINE], "cwd": cwd if isinstance(cwd, str) else None,
+                "act": act}
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
+                     | os.O_NONBLOCK, 0o600)
+        try:
+            st = os.fstat(fd)
+            if stat.S_ISREG(st.st_mode) and st.st_size < HEAVY_CAP:
+                os.write(fd, (json.dumps(line) + "\n").encode())
+        finally:
+            os.close(fd)
+    except Exception:                                   # noqa: BLE001 - a log never fails a hook
+        pass
 
 
 def _tool_args(c) -> list | None:
@@ -739,7 +854,9 @@ def _helper_wait(payload: dict, env) -> dict | None:
     order: a background shell, `gate run --wait`, a `gate wait` with no bound of WAIT_BOUND s or
     less, the line's sleeps adding to a minute, a sleep on a line whose masked text holds a loop
     word; one clause is said, the first. hw2 H4: a command `helpers.heavy` lists is told as
-    context on the passing call, never refused."""
+    context on the passing call. hw9 H2, H5: each telling is logged in its tree's log; under
+    `refuse`, where no wait clause stands and `heavy_judged` judges the tree, the run is refused
+    and logged `refused`; a wait clause's denial logs nothing."""
     if not payload.get("agent_id") or payload.get("tool_name") != "Bash":
         return None
     try:
@@ -765,10 +882,14 @@ def _helper_wait(payload: dict, env) -> dict | None:
         tokens = [t.strip("'\"" + "".join(_TICKS[1:] + _PAREN_OPEN[1:] + _PAREN_SHUT[1:]))
                   for t in _WORD.findall(_masked(command))] if patterns else []
         typed = _typed_names(tokens)
+        hit = set()                                          # hw9 H2: the patterns matched
         for c in cmds:
-            if patterns and any(fnmatch.fnmatchcase(f, p) for f in _heavy_forms(c, typed)
-                                for p in patterns):
-                heavy = True                                 # hw2 H4: told, never refused
+            if patterns:
+                forms = _heavy_forms(c, typed)
+                m = {p for p in patterns if any(fnmatch.fnmatchcase(f, p) for f in forms)}
+                if m:
+                    heavy = True                             # hw2 H4: told
+                    hit |= m
             if c.name == "sleep":
                 sleeps = True
                 n = _sleep_seconds(c.args)
@@ -798,6 +919,16 @@ def _helper_wait(payload: dict, env) -> dict | None:
         if clause and value == "refuse":
             return _deny(f"agentik-session: an agent is never the wait ({clause}). "
                          + HELPER_WAIT_RULE, HELPER_WAIT_DENY)
+        tree = _heavy_tree(payload, env) if heavy else None
+        entries = list(dict.fromkeys(p for p in patterns if p in hit))
+        if (tree and value == "refuse" and not clause
+                and heavy_judged(_heavy_lines(tree[1]), _heavy_read(payload, env),
+                                 patterns) is None):
+            _heavy_log(tree, payload, entries, command, "refused")      # hw9 H5
+            return _deny(f"agentik-session: a helper's heavy run is refused ({entries[0]}). "
+                         + HELPER_WAIT_RULE, HELPER_HEAVY_DENY)
+        if tree:
+            _heavy_log(tree, payload, entries, command, "told")         # hw9 H2
         if new:
             store._write_private(sdir / HELPER_WAITS,
                                  json.dumps({"waits": (waits + new)[-HELPER_WAITS_MAX:]}))
@@ -1162,7 +1293,9 @@ def pre_tool_use(payload: dict, env=None) -> dict:
     the session's `helpers.wait` (nw3), a helper's second wait on one gate job or its sleep of
     a minute or more, and (hw2) its background shell, `gate run --wait`, an unbounded
     `gate wait`, sleeps adding to a minute and a sleep in a loop: denied under `refuse`, said as
-    context on a passing call under `say`, untouched under `allow`, the shipped default.
+    context on a passing call under `say`, untouched under `allow`, the shipped default; and
+    (hw9) under `refuse` a helper's run of a `helpers.heavy` command, once its tree's log is
+    judged (`heavy_judged`), each telling logged in that log.
     A spawn goes through the family rule (wfd, wfg, h6), then the role check (mt1 R6), then, at
     a main thread's Agent or Task call alone, the launch check (nw4): in a session that keeps
     the sitting discipline and under `signal`, `ask` or `deny`, the room left to the line and
