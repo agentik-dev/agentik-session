@@ -46,7 +46,8 @@ the derived kinds (NICE rows moved whole to the overflow aside) `red stamp exit 
 named, as is a head that moves during `make stamp` (the branch reset to the head read before, the
 note naming the commits' subjects); any red or cut between `make stamp` and its commit restores
 the stamp's paths, the index too, and removes a file it added. Then
-`scripts/plugin-version-check` where it is there: `red version exit <code>`, before the check.
+`scripts/plugin-version-check` where the tree holds it and `plugin/.claude-plugin/plugin.json`
+(the script alone is the note `version: skipped`): `red version exit <code>`, before the check.
 The job's commits are `<branch>: merge main` and `<branch>: plugin <version>`, each closing with
 `Gate-Land: <the sha given, whole>`; a stamp that wrote nothing makes none. A head past the sha
 given is taken (R8) only when every commit between is the job's by that trailer, on the
@@ -174,6 +175,7 @@ READIED = ""        # the head ready gave, whole, once it differs from the sha g
 PLUGIN = ""         # that head's plugin version, for the ok line
 TRAILER = "Gate-Land: "
 MANIFEST = "plugin/.claude-plugin/plugin.json"
+VERSION_CHECK = "scripts/plugin-version-check"
 STATUS_FILES = ("README.md", "design/readme/source.md")
 STATUS_LINE = "Status: version "
 SIDECAR = "design/readme/rendered.sha256"
@@ -1351,6 +1353,9 @@ def ready(repo, tree, branch, full, head, dry=False):
             print("ready: would merge main %s into %s, %d derived hunks: %s"
                   % (ours[:7], branch, plan["hunks"], ", ".join(plan["paths"])), flush=True)
         print("ready: would run make stamp and commit its lines", flush=True)
+        script, plugin = (os.path.lexists(os.path.join(tree, p)) for p in (VERSION_CHECK, MANIFEST))
+        print("version: " + ("would run " + VERSION_CHECK if script and plugin else "would skip, no "
+                             + MANIFEST if script else "no " + VERSION_CHECK), flush=True)
         return head
     if head != full:
         READIED = head
@@ -1368,7 +1373,9 @@ def ready(repo, tree, branch, full, head, dry=False):
         raise
     at("version")
     script = os.path.join(tree, "scripts", "plugin-version-check")
-    if os.path.lexists(script):
+    if os.path.lexists(script) and not os.path.lexists(os.path.join(tree, MANIFEST)):
+        note("version: skipped, no %s in %s" % (MANIFEST, tree))     # V1: no manifest, no check
+    elif os.path.lexists(script):
         note("version: scripts/plugin-version-check in " + tree)
         code = run(tree, script)
         if code != 0:
