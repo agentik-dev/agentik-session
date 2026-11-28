@@ -171,4 +171,6 @@ tests/test_hw6_budget.py: email
 # sq3-schedule: the verb's one bounded call names the sibling rows tool's command, as lineguard.py does, two lines each since 85de7566 (the coordinator's ruling D2).
 plugin/lib/claude_session/schedule.py: sibling
 tests/test_sq3_schedule.py: sibling
+# op3b-asks-scheduled: the test's stub is named for the sibling rows tool's command, as sq3's test is, one line since 1947a37f (the coordinator's ruling U1).
+tests/test_op3b_asks_scheduled.py: sibling
 records: out

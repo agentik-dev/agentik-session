@@ -274,3 +274,37 @@ def test_op3b_6_q4_json(env, tmp_path):
     assert under(d) == ["    " + " ".join(p for p in ("tree-a", "ask", r["level"], r["kind"],
                                                        r["row"], r["file"]) if p) for r in got]
     assert under(d)[1] == f"    tree-a ask {asks[1]['file']}"
+
+
+# ---- build 2, U2 (review 1 F4): an ask with no file is no ask --------------------------------
+
+@pytest.mark.parametrize("bad", [{}, {"kind": "rule", "level": "S3"}, {"file": "", "level": "S3"},
+                                 {"kind": "design", "level": "S3", "row": "w-x", "file": None}])
+def test_op3b_u2_an_ask_with_no_file_is_no_ask(env, tmp_path, bad):
+    mac(5.0)                                             # opus next: an S3 ask would be later
+    t = tree(tmp_path, "tree-a", [], [bad])
+    trees(t)
+    d = gather(env)
+    tr = by_name(d)["tree-a"]
+    assert tr["asks"] == [] and tr["word"] == "idle" and tr["top_level"] is None
+    mac(-5.0)
+    d = gather(env)
+    assert d["balance"]["rows"] == [] and " ask " not in text(d)
+
+
+# ---- build 2, U3 (review 1 F3): the type check on an ask's four keys --------------------------
+
+@pytest.mark.parametrize("key", ["kind", "level", "row", "file"])
+@pytest.mark.parametrize("bad", [["x"], 3])
+def test_op3b_u3_an_ask_key_that_is_a_list_or_a_number_is_left_out(env, tmp_path, key, bad):
+    mac(-5.0)
+    t = tree(tmp_path, "tree-a", [row("w-open")])
+    good = ask(t, "good", "rule", "S2", "w-open")
+    (t / "rows.json").write_text(json.dumps({"rows": [row("w-open")], "asks": [good]}))
+    trees(t)
+    want = gather(env)
+    want_text = text(want)
+    (t / "rows.json").write_text(json.dumps({"rows": [row("w-open")],
+                                             "asks": [good, {**ask(t, "odd", "design", "S3"), key: bad}]}))
+    d = gather(env)
+    assert text(d) == want_text and d == want

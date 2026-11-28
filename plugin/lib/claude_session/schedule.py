@@ -411,8 +411,8 @@ def _queue(root, at: datetime, tz) -> dict:
 def _rows(tree: str, which, got: dict | None = None):
     """(open rows or None, word or None): `agentik-decisions rows --json` in the tree. Into
     `got`, where given, `asks`: the same JSON's `asks` list (op3b Q1), None where it has no
-    list or the rows are unread; an item that is no object, or whose four keys are not text or
-    null, is left out."""
+    list or the rows are unread; an item that is no object, whose four keys are not text or
+    null, or whose `file` is null or empty (review 1 F4), is left out."""
     got = {} if got is None else got
     got["asks"] = None
     exe = which(ROWS_TOOL)
@@ -430,7 +430,8 @@ def _rows(tree: str, which, got: dict | None = None):
         return None, "rows unread"                    # a row that is no object too (S5)
     asks = d.get("asks")
     got["asks"] = [a for a in asks if isinstance(a, dict) and all(isinstance(
-        a.get(f), (str, type(None))) for f in ASK_KEYS)] if isinstance(asks, list) else None
+        a.get(f), (str, type(None))) for f in ASK_KEYS)
+        and a.get("file")] if isinstance(asks, list) else None
     return [r for r in rows if r.get("state") not in CLOSED_STATES], None
 
 
