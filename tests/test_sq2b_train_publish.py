@@ -220,6 +220,17 @@ def test_r1_push_trains_then_pushes_once(lt):
     assert lt.bare_main() == s
 
 
+def test_r1_push_a_train_of_one_is_land_with_push(lt):
+    """Review 1 G3: one car stays `gate land`, `--push` passed to it."""
+    argv = [sys.executable, str(RUNNER), "gate", "train", "--push", str(lt.repo),
+            "b1", lt.heads[0], str(lt.tmp / "msg-b1")]
+    rc, out, err = run(lt, argv)
+    s, lines = lt.sha("main"), out.splitlines()
+    assert rc == 0 and lines[0].startswith("land crate: ok "), (out, err)
+    assert lines[-1] == "publish crate: ok %s, pushed to origin" % s, (out, err)
+    assert lt.bare_main() == s
+
+
 def test_r1_install_after_the_push_and_alone(lt):
     env = Box(lt).env
     before = lt.bare_main()
