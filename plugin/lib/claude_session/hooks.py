@@ -1457,6 +1457,9 @@ def user_prompt_submit(payload: dict) -> dict:
     cache = _cache_line(payload)            # the prompt cache's lifetime (S30)
     if cache:
         bits.append(cache)
+    burst = None if plain else _burst_line(payload, os.environ)    # bs4a L2: after _jobs_notice
+    if burst:
+        bits.append(burst)
 
     if cadence and count >= cadence and not plain:
         bits.append(
@@ -2583,12 +2586,90 @@ def stop(payload: dict, env=None) -> dict:
     nw4b R3, R4) each helper's stamp under `backs/` is read, and with at least one the
     coordinator's occupancy is read once, one `back` line a stamp is appended to the admission
     ledger and each stamp read is removed. A helper's payload (agent_id) writes nothing and
-    reads no stamp. It never blocks and never raises: dispatch prints nothing for it."""
+    reads no stamp. Packet bs4a L5: then it holds the turn once a burst to say ALL IN
+    (`_burst_stop`), the one answer dispatch prints; else `{}`. It never raises."""
     if not payload.get("agent_id"):
         env = os.environ if env is None else env
         _stamp(payload, env, TURN_ENDED, {"at": time.time()})
         _backs(payload, env)
+        return _burst_stop(payload, env)
     return {}
+
+
+# ---- a burst's last hand-back (packet bs4a-burst-line; hq design/35 item 11) -----------------
+
+BURST = "burst.json"    # bs4a L4: `burst.json` {at}: the last ALL IN said, at a prompt or a Stop
+
+
+def _jobs_clause(sdir: Path) -> str:
+    """bs4a L3: `; <j> background job(s) not known to have ended (started <HH:MM>, ...)` for
+    the `jobs/` records that are no watcher, in `_jobs_out_line`'s time form; "" with none."""
+    recs = [rec for _, rec in _jobs_open(sdir) if rec.get("watcher") is not True]
+    if not recs:
+        return ""
+    ats = sorted((rec.get("at") for rec in recs),
+                 key=lambda a: (0, a) if _num(a) and a == a else (1, 0))
+    n = len(ats)
+    times = ", ".join(_hhmm(a) for a in ats[:JOBS_NAMED])
+    if n > JOBS_NAMED:
+        times += f" and {n - JOBS_NAMED} more"
+    return f"; {n} background {'job' if n == 1 else 'jobs'} not known to have ended (started {times})"
+
+
+def _all_in(sdir: Path) -> str:
+    """bs4a L4: `burst.json` stamped, then the ALL IN line with L3's clause."""
+    store._write_private(sdir / BURST, json.dumps({"at": time.time()}))
+    return "ALL IN: none out" + _jobs_clause(sdir)
+
+
+def _burst_line(payload: dict, env) -> str | None:
+    """bs4a L2: on a main-thread prompt holding a notice block, in a session `room` reads (the
+    discipline kept, a meter there): `burst: <n> out (<label>, ...); not the last`, at most
+    JOBS_NAMED labels then `and <k> more`, or ALL IN (`_all_in`); L3's clause on either. The
+    caller asks it only off the waiver and posture `off`. None on any fault."""
+    from . import room              # as the launch line's, a local import
+    try:
+        prompt = payload.get("prompt")
+        if not (isinstance(prompt, str) and NOTICE_OPEN in prompt) or payload.get("agent_id"):
+            return None
+        sid = payload.get("session_id")
+        out = room.burst_out(sid, env)
+        sdir = _session_dir(sid, env, fallback=False)
+        if out is None or sdir is None:
+            return None
+        if not out:
+            return _all_in(sdir)
+        names = ", ".join(out[:JOBS_NAMED])
+        if len(out) > JOBS_NAMED:
+            names += f" and {len(out) - JOBS_NAMED} more"
+        return f"burst: {len(out)} out ({names}); not the last" + _jobs_clause(sdir)
+    except Exception:                                   # noqa: BLE001
+        return None
+
+
+def _burst_stop(payload: dict, env) -> dict:
+    """bs4a L5: the main thread's Stop with `stop_hook_active` false, posture not `off`, none
+    out by `room.burst_out` and an `ended/` record whose `at` is after `burst.json`'s (or with
+    no `burst.json`): the stamp, then the block that says ALL IN. Else, and on any fault, {}.
+    The stamp bounds it: one burst holds one turn end."""
+    from . import room
+    try:
+        if payload.get("stop_hook_active") is not False:
+            return {}
+        sid = payload.get("session_id")
+        if state(sid, env)[0].posture == "off" or room.burst_out(sid, env) != []:
+            return {}
+        sdir = _session_dir(sid, env, fallback=False)
+        d = sdir / ENDED if sdir is not None else None
+        ats = [_state_json(d / n).get("at") for n in sorted(os.listdir(d))
+               if not n.startswith(".")] if d is not None and d.is_dir() else []
+        ats = [a for a in ats if _num(a)]
+        last = _state_json(sdir / BURST).get("at") if ats else None
+        if not ats or (_num(last) and max(ats) <= last):
+            return {}
+        return {"decision": "block", "reason": _all_in(sdir)}
+    except Exception:                                   # noqa: BLE001
+        return {}
 
 
 # ---- a hand-back's cost (packet nw4b-back-measure; hq design/31 item 19) --------------------
@@ -3085,7 +3166,8 @@ HANDLERS.update({"PreToolUse": pre_tool_use, "PostToolUse": post_tool_use,
                  "PreCompact": pre_compact, "PostModelSwitch": post_model_switch,
                  "InstructionsLoaded": instructions_loaded, "SubagentStop": subagent_stop,
                  "SubagentStart": subagent_start})
-# Stop's stdout is read as a decision, so it gets none: exit 0, empty stdout, always.
+# Stop's stdout is read as a decision, so it gets none but its one block (bs4a L5, as
+# SubagentStop's at a park, hw4b K1): exit 0, empty stdout otherwise, always.
 SILENT = frozenset({"stop", "Stop", "stop-failure", "StopFailure",
                     "post-model-switch", "PostModelSwitch",    # StopFailure: fire-and-forget
                     "instructions-loaded", "InstructionsLoaded",    # g1 R1: a log, no output
@@ -3166,7 +3248,7 @@ def dispatch(event: str) -> int:
 
     Always exits 0 with valid JSON: a hook that crashes or stalls blocks the
     tool call it was inspecting, and a budget advisor is never worth breaking a
-    session over. Stop (SILENT) exits 0 with nothing on stdout, even when it fails;
+    session over. Stop (SILENT) exits 0 with nothing on stdout but its block, even when it fails;
     PreCompact (QUIET_PASS) prints only a block, and nothing when it passes or fails.
     Every call first bounds hooks.jsonl: one lstat (S49).
     """
@@ -3190,8 +3272,8 @@ def dispatch(event: str) -> int:
         out = HANDLERS[event](payload)
     except Exception:
         out = {}
-    if (event in SILENT and not (event in ("subagent-stop", "SubagentStop") and out.get(
-            "decision") == "block")) or (event in QUIET_PASS and not out):   # hw4b K1
+    if (event in SILENT and not (event in ("subagent-stop", "SubagentStop", "stop", "Stop")
+            and out.get("decision") == "block")) or (event in QUIET_PASS and not out):  # hw4b K1, bs4a L5
         return 0
     print(json.dumps(out or {}))
     return 0
