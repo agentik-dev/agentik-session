@@ -295,6 +295,38 @@ def test_v4_a_link_among_the_helpers_denies(world, target):
         security.helper_models(str(world.tp))
 
 
+@pytest.mark.parametrize("model", [PIN + "-1a", PIN + "-", PIN + "-١", PIN + "-2026x"])
+def test_v6_a_tail_of_anything_but_ascii_digits_differs(world, model):
+    assert not security.matches(model, PIN)
+    pinned()
+    engine(world)
+    helper(world, "a1b2", model)
+    assert "a1b2" in reason(spawn(world))
+
+
+@pytest.mark.parametrize("case", ["folder", "no_access"])
+def test_v6_an_unreadable_helper_file_denies(world, case):
+    pinned()
+    engine(world)
+    f = subagents(world) / "agent-x9.jsonl"
+    if case == "folder":
+        f.mkdir()
+    else:
+        f.write_text(json.dumps(OFF) + "\n")
+        f.chmod(0)
+        if os.access(f, os.R_OK):                       # a root run reads it regardless
+            pytest.skip("this user reads a file of mode 000")
+    assert "agent-x9.jsonl" in reason(spawn(world))
+
+
+def test_v6_an_escape_in_an_agent_id_never_reaches_the_engine(world):
+    pinned()
+    engine(world)
+    helper(world, "a\x1bb7", "claude-opus-5-5")
+    r = reason(spawn(world))
+    assert "\x1b" not in r and "ab7" in r, r
+
+
 # --- lines 6 and 7: the verb ----------------------------------------------------------------
 
 def _main(*argv):
@@ -346,6 +378,16 @@ def _two(rc, capsys, said):
 
 def test_p4_exit_no_session_id(world, capsys, monkeypatch):
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
+    _two(_main("security-review", "models"), capsys, "no session")
+
+
+def test_v6_no_session_id_never_falls_back_to_the_newest(world, capsys, monkeypatch):
+    pinned()
+    (sdir() / "meter.json").write_text(json.dumps({"transcript": {"path": str(world.tp)}}))
+    helper(world, "a1b2", PIN)
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
+    from claude_session import resolver
+    assert resolver.newest_session(resolver.state_dir(os.environ)) == SID
     _two(_main("security-review", "models"), capsys, "no session")
 
 
