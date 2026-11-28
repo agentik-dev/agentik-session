@@ -51,7 +51,20 @@ of the wrong type, is no proof and no error:
   F2, so a result older than the key proves no check), and
   `command` `make check` alone, or `sh -c` (or `/bin/sh -c`) of the one simple command `make
   check` with redirections (`>`, `>>`, `>|`, `<`, each to a plain word, `N>&M`) and nothing else.
-With neither, the note gives the line that makes one, `agentik session gate run <repo> -- make
+Where no result proves S, a check record (packet sq4-tree-proof, P1 to P5): the newest
+`check.json` of this repo's key (`gate.repo_key`) whose `tree` is S's, that one alone, so a
+newer record of the tree, red or with no exit yet, decides. It proves S where its `exit` is 0,
+`cut` null, `clean` true, `ended` inside `check_age` of now (`land.check_config`), and S is its
+`head` or has exactly two parents, its `main` and then its `head`; its job's result holds
+`make_env` empty; its `env` equals, name for name, `land.env_digest(land.check_env(<its
+worktree>, drop))` in this process; and no newer red voids it: `land.newer_red` with its id,
+its key, its worktree, S's tree and that worktree's branch, as a kept check reads it, nor a
+newer result whose exit is not 0 of a `make check` (the form above) or a `--check` job in this
+checkout on S or on a head of S's tree. `run_check` alone writes that record, so no command is
+compared; its `worktree` and `links` are not, since the tree is what is proved. The note is
+`the check record <id> of main's tree, main's head its checked head`, or `... its head's merge
+onto its main`. A read that fails is no proof.
+With none, the note gives the line that makes one, `agentik session gate run <repo> -- make
 check` on a clean main, none of those four names set; this verb never queues it.
 
 `main` again: a tracked file of the working tree that differs from S, read before the scans and
@@ -197,6 +210,62 @@ def results(root):
             yield n, doc
 
 
+def main_red(root, gid, repo, s, want):
+    """P2's last voiding (packet sq4-tree-proof): a result newer than `gid` whose exit is not
+    0, of a `make check` in this main checkout or of a `--check` job of it, on S or on a head
+    whose tree is S's; its id, or None."""
+    for n, doc in results(root):
+        if not land._newer(n, gid):
+            break
+        if land._green(doc.get("exit")):
+            continue
+        command, head = doc.get("command"), doc.get("head")
+        mine = (gate.repo_path(doc.get("repo")) == repo and is_check_command(command)) \
+            or gate.repo_path(gate.check_worktree(command)) == repo
+        if mine and isinstance(head, str) and head \
+                and (head == s or _tree(repo, head) == want):
+            return n
+    return None
+
+
+def record_proves(root, repo, s, parents):
+    """A check record of S's tree proves S: see the docstring's `proof`. Its note's text, or
+    None; a read that fails is no proof."""
+    import time
+    try:
+        want = _tree(repo, s)
+        key = gate.repo_key(repo)
+        found = next(((n, r) for n, r in land.check_records(root)
+                      if want and r.get("key") == key and r.get("tree") == want), None)
+        if found is None:
+            return None
+        gid, rec = found
+        drop, _, age = land.check_config()
+        head, ended, where, env = (rec.get(k) for k in ("head", "ended", "worktree", "env"))
+        if not (_zero(rec.get("exit")) and rec.get("cut") is None and rec.get("clean") is True
+                and isinstance(ended, (int, float)) and not isinstance(ended, bool)
+                and time.time() - ended <= age and isinstance(head, str) and head
+                and isinstance(where, str) and where and isinstance(env, dict)):
+            return None
+        if head == s:
+            form = "its checked head"
+        elif len(parents) == 2 and parents == [rec.get("main"), head]:
+            form = "its head's merge onto its main"
+        else:
+            return None
+        doc = gate._load(gate.result_path(root, gid))
+        if doc is None or doc.get("make_env") != []:
+            return None
+        if land.env_differs(env, land.env_digest(land.check_env(where, drop))) is not None:
+            return None
+        if land.newer_red(root, gid, key, where, want, gate._branch(where) or "") \
+                or main_red(root, gid, repo, s, want):
+            return None
+        return "the check record %s of main's tree, main's head %s" % (gid, form)
+    except Exception:                                   # noqa: BLE001 - then no proof
+        return None
+
+
 def proof(root, repo, name, s):
     """What proves S, as a note's text, or None."""
     code, out = land.read(repo, "rev-list", "--parents", "-n", "1", s)
@@ -206,7 +275,7 @@ def proof(root, repo, name, s):
             return "the landing %s, main's head its merge" % gid
         if check_proves(doc, repo, s):
             return "the check %s on %s" % (gid, s)
-    return None
+    return record_proves(root, repo, s, parents)
 
 
 def require_tree(repo, s):
