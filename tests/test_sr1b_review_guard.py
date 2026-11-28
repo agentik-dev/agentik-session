@@ -273,3 +273,11 @@ def test_p4_exit_transcript_without_models(world, capsys):
     rc = _main("security-review", "--transcript", str(world.tp))
     err = capsys.readouterr().err
     assert rc == 2 and "--transcript" in err and "models" in err, err
+
+
+def test_p1_models_only_as_the_first_word_after_the_verb(world, capsys, monkeypatch):
+    pinned()
+    monkeypatch.chdir(world.tmp)                        # no repo: the start path refuses
+    rc = _main("security-review", "--", "models")
+    err = capsys.readouterr().err
+    assert rc == 2 and "security-review models:" not in err, err
