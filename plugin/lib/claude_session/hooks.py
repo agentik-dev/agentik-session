@@ -634,6 +634,54 @@ def _heavy_log(tree: tuple, payload: dict, entries: list, command: str, act: str
         pass
 
 
+def heavy_report(sid, env) -> dict | str:
+    """hw9 H6, `agentik session heavy`, read-only: the session's tree, its log's path and line
+    count, `helpers.heavy_read` (N), whether the list is judged or the first reason not, each
+    entry's hits in the first N lines and in all, and up to HEAVY_AFTER lines after N; the one
+    line to say where there is no session or no tree."""
+    if not sid or not _SID.match(str(sid)):
+        return "no session: no `helpers.heavy` to read"
+    payload = {"session_id": str(sid)}
+    tree = _heavy_tree(payload, env)
+    if tree is None:
+        return f"no tree: session {sid} has no request.json with an absolute cwd"
+    patterns = list(dict.fromkeys(_helper_heavy(payload, env)))
+    read = _heavy_read(payload, env)
+    lines = _heavy_lines(tree[1])
+    why = heavy_judged(lines, read, patterns) if patterns else "helpers.heavy is empty"
+    rows = lines or []
+    entries = [_heavy_entry(t) for t in rows]
+    after = []
+    for k, t in enumerate(rows[read:read + HEAVY_AFTER], read + 1):
+        try:
+            d = json.loads(t)
+        except (ValueError, RecursionError):
+            d = None
+        e = entries[k - 1]
+        after.append({"n": k, "act": d.get("act") if e is not None else None,
+                      "entries": e, "line": d.get("line") if e is not None else t[:HEAVY_LINE]})
+    return {"schema": "agentik.session.heavy/1", "tree": tree[0], "log": str(tree[1]),
+            "lines": len(rows), "read": read, "judged": why is None, "why": why,
+            "entries": [{"pattern": p,
+                         "read": sum(1 for e in entries[:read] if e and p in e),
+                         "all": sum(1 for e in entries if e and p in e)} for p in patterns],
+            "after": after}
+
+
+def heavy_report_lines(d: dict) -> list:
+    """hw9 H6: `heavy_report`'s text form."""
+    out = [f"tree: {d['tree']}", f"log: {d['log']}, {d['lines']} lines",
+           f"read: {d['read']}, " + ("judged" if d["judged"] else f"not judged: {d['why']}")]
+    out += [f"{e['pattern']}: {e['read']} in the first {d['read']}, {e['all']} in all"
+            for e in d["entries"]]
+    if d["after"]:
+        out.append(f"after {d['read']}:")
+        out += ["".join(ch if ch.isprintable() else "?" for ch in
+                        f"  {a['n']} {a['act'] or '?'} {', '.join(a['entries'] or ['?'])}: "
+                        f"{a['line']}") for a in d["after"]]
+    return out
+
+
 def _tool_args(c) -> list | None:
     """The words after this tool's name (`agentik session`, the launcher, its old name), None
     for another command."""

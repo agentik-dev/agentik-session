@@ -2888,6 +2888,12 @@ def build_parser() -> argparse.ArgumentParser:
     mrc.add_argument("--dry-run", action="store_true")
     mrc.add_argument("--json", action="store_true")
     mc.set_defaults(func=cmd_machine)
+
+    hv = sub.add_parser("heavy", help="the session's tree, its heavy telling log and whether "
+                                      "its `helpers.heavy` list is judged: each entry's hits, "
+                                      "the lines after `helpers.heavy_read` (packet hw9)")
+    hv.add_argument("--json", action="store_true")
+    hv.set_defaults(func=cmd_heavy)
     return p
 
 
@@ -3079,6 +3085,20 @@ def cmd_machine(args) -> int:
            "faults": faults}
     print(json.dumps(doc, indent=2) if args.json
           else "\n".join(_machine_lines(doc, roots["home"])))
+    return 0
+
+
+def cmd_heavy(args) -> int:
+    """hw9 H6: the session `status` reads, its tree's heavy log, read-only; one line and exit 1
+    with no session or no tree."""
+    env = os.environ
+    sid = sessionconfig.session_id() or resolver.newest_session(resolver.state_dir(env))
+    d = hooks.heavy_report(sid, env)
+    if isinstance(d, str):
+        print(d, file=sys.stderr)
+        return 1
+    print(plug.dumps(plug.envelope("heavy", d)) if args.json
+          else "\n".join(hooks.heavy_report_lines(d)))
     return 0
 
 
