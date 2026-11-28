@@ -2381,22 +2381,36 @@ def _gate_land(root, args, env) -> int:
 def _gate_train(root, args, env) -> int:
     """`gate train <repo> <branch> <sha> <merge-file> <branch> <sha> <merge-file>...` (packet
     sq2a-train): two or more cars landed as one gate job, `gate train --in-job` with the repo
-    and the triples, absolute; the job is train.py's. One car is `gate land` of it (R2). A
-    count other than 1 + 3n, a branch twice, `--push` or `--install` is `red usage exit 2`,
-    nothing queued. Stdout is the log's land and train lines of this repo, in order; a log
-    with no train line reads `red gate` last; the exit is the job's."""
-    from . import gate, land, train
+    and the triples, absolute; the job is train.py's. One car is `gate land` of it (R2), its
+    flags passed. A count other than 1 + 3n or a branch twice is `red usage exit 2`, nothing
+    queued. Stdout is the log's land and train lines of this repo, in order; a log with no
+    train line reads `red gate` last; the exit is the job's. `--push` and `--install` (packet
+    sq2b-train-publish, R1) refuse as `gate land`'s do, `train ?: red usage exit 2` with
+    `--in-job` and `train ?: red caller exit 1` for a caller that may not push, before it
+    queues; after an ok train line `--push` runs publish.py's turn once, `--install` alone
+    deliver.py's install line once; the exit is the train's when red, else theirs."""
+    from . import deliver, gate, land, publish, train
     words = list(args.args)
-    if len(words) == 4 and not (args.push or args.install):
+    if len(words) == 4:
         one = argparse.Namespace(**{**vars(args), "args": words, "dry_run": False,
                                     "fresh": False})
         return _gate_land(root, one, env)
+    if args.push or args.install:
+        if args.in_job:
+            print("train-step: --push and --install run in the caller's own process, never in "
+                  "the job; " + train.USAGE, file=sys.stderr)
+            print("train ?: red usage exit 2", flush=True)
+            return 2
+        why = publish.refusal(env)
+        if why:
+            print("train-step: " + why, file=sys.stderr)
+            print("train ?: red caller exit 1", flush=True)
+            return 1
     try:
         name = os.path.basename(land.resolve_repo(words[0])) if words else "?"
     except land.Red:
         name = "?"
-    why = "--push and --install are not a train's" if args.push or args.install \
-        else train.shape(words)
+    why = train.shape(words)
     if why:
         print(f"train-step: {why}; {train.USAGE}", file=sys.stderr)
         print(f"train {name}: red usage exit 2", flush=True)
@@ -2445,6 +2459,11 @@ def _gate_train(root, args, env) -> int:
     if not lines or not lines[-1].startswith(f"train {name}: "):
         code = code or 1
         print(f"train {name}: red gate exit {code}", flush=True)
+    elif lines[-1].startswith(f"train {name}: ok ") and (args.push or args.install):
+        if args.push:
+            return publish.after_land(repo, root, install=args.install, env=env)
+        if args.install:
+            return _install_line(deliver, repo, root, env)
     return code
 
 
@@ -2846,8 +2865,12 @@ def build_parser() -> argparse.ArgumentParser:
                     help="the session told of the result (default: $CLAUDE_CODE_SESSION_ID)")
     gn.add_argument("--wall", type=_positive_int, metavar="SECONDS",
                     help="cut the train after SECONDS (default: gate.wall, 5400)")
-    gn.add_argument("--push", action="store_true", help="refused: not a train's, yet")
-    gn.add_argument("--install", action="store_true", help="refused: not a train's, yet")
+    gn.add_argument("--push", action="store_true",
+                    help="after an ok train line, push main's head as gate publish does; a "
+                         "main sitting alone")
+    gn.add_argument("--install", action="store_true",
+                    help="after the push, or an ok train line with no --push, install the "
+                         "plugin as gate land --install does")
     gn.add_argument("--in-job", action="store_true", help=argparse.SUPPRESS)
     gp = gsub.add_parser("publish", help="prove main's head checked green by a gate result, run "
                                           "the repo's hygiene on it and its range, and push that "

@@ -574,10 +574,10 @@ def _takes(w: str) -> bool:
 
 
 def _pushing_verb(words: list, veil: bool = True):
-    """R3: the repo operands of `gate publish`, or of `gate land` with `--push` (or an
-    abbreviation argparse takes) before a `--`, each at the verb's position as the tool's parser
-    places it; None for any other verb. Without `veil` (review 2 F2), a word the shell expands is
-    never the verb's or the flag's."""
+    """R3: the repo operands of `gate publish`, or of `gate land` or `gate train` (sq2b) with
+    `--push` (or an abbreviation argparse takes) before a `--`, each at the verb's position as
+    the tool's parser places it; None for any other verb. Without `veil` (review 2 F2), a word
+    the shell expands is never the verb's or the flag's."""
     i = 0
     for want in ("gate", None):
         while i < len(words) and words[i].startswith("-"):
@@ -590,7 +590,7 @@ def _pushing_verb(words: list, veil: bool = True):
             return None
         i += 1
     verb, rest = words[i - 1], words[i:]
-    if verb not in ("publish", "land"):
+    if verb not in ("publish", "land", "train"):
         return None
     ops, push, done, j = [], False, False, 0
     while j < len(rest):
@@ -603,7 +603,7 @@ def _pushing_verb(words: list, veil: bool = True):
             push = True
         if veil and not done and _veiled(w) and (w.startswith("-") or len(ops) > 4):
             push = True             # review 1 fix 2, review 2 F1: a flag, or past land's 4 operands
-        elif verb == "land" and _takes(w):
+        elif verb in ("land", "train") and _takes(w):
             j += 1
         j += 1
     if verb == "publish":
@@ -910,7 +910,7 @@ _LOOSE_GIT = re.compile(_W + r"(?i:git)\s")
 _LOOSE_GIT_PUSH = re.compile(r"(?<![\w-])(?i:push|send-pack|http-push)(?![\w-])")
 _LOOSE_TOOL = re.compile(_W + r"(?i:agentik(?:-|\s+)session|claude[-_]session(?:\.\w+)*)\s")
 _LOOSE_PUBLISH = re.compile(r"(?<![\w-])gate\s+(?:-\S*\s+)*publish(?![\w-])")
-_LOOSE_LAND = re.compile(r"(?<![\w-])gate\s+(?:-\S*\s+)*land\s")
+_LOOSE_LAND = re.compile(r"(?<![\w-])gate\s+(?:-\S*\s+)*(?:land|train)\s")   # sq2b R3
 _LOOSE_FLAG = re.compile(r"(?<=\s)--p(?:u(?:sh?)?)?(?=[\s'\"]|\Z)")
 _SEP = re.compile(r"[;&|\n]")
 
