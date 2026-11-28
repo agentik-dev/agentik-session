@@ -384,6 +384,32 @@ def test_g4_refusal_after_the_make_removes_the_run(live, capsys, monkeypatch, ho
     assert parent.is_dir() and list(parent.iterdir()) == []      # the folders above it stay
 
 
+@pytest.mark.parametrize("at", ["security", "repo"])
+def test_g4_unmake_never_follows_a_link_swapped_in(live, capsys, monkeypatch, tmp_path, at):
+    """Review 2 F1: a link put in place of `security/` or of the repo's folder after the make
+    leaves the folder it points to as it was; the refusal still exits 2."""
+    root = config.state_dir(dict(os.environ))
+    outside = tmp_path / "elsewhere"
+
+    class Swap(_Rec):
+        def run(self):
+            run = Path(os.environ["AGENTIK_SECURITY_RUN"])
+            above = root / "security" if at == "security" else run.parent
+            theirs = outside / run.relative_to(above)
+            theirs.mkdir(parents=True)
+            (theirs / "run.json").write_text("{\"theirs\": 1}\n")
+            os.rename(above, f"{above}.moved")
+            above.symlink_to(outside)
+            Swap.left = Path(f"{above}.moved") / run.relative_to(above) / "run.json"
+            return 2
+    monkeypatch.setattr(chain, "Chain", Swap)
+    assert _main("security-review") == 2
+    files = sorted(str(p.relative_to(outside)) for p in outside.rglob("*"))
+    assert files and files[-1].endswith("run.json"), files
+    assert (outside / files[-1]).read_text() == "{\"theirs\": 1}\n"
+    assert Swap.left.is_file()                          # the run itself is left where it went
+
+
 def test_g4_areas_twice_refused(box):
     _one_refusal(*_run(box, box["crate"], "security-review", "-n", "--areas", "a,a"))
 

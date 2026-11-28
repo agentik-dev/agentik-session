@@ -30,6 +30,11 @@ HARDEN_LINE = ("security-review: --harden is recorded in the run (its run.json a
                "prompt); the fixes it asks for are not built by this version")
 
 
+# Review 2 F1: each run folder this process made, by its path: the (device, inode) of its
+# `security/`, its repo's folder and its own, read from make's descriptors, for `unmake`.
+_MADE: dict = {}
+
+
 class Refused(Exception):
     """One line the verb prints before exit 2."""
 
@@ -159,7 +164,8 @@ def make(state, repo: str, key: str, picked: list, harden: bool, helpers_model: 
                     raise _no_folder(run) from None
                 n += 1
         fds.append(_hold(fds[-1], run.name, run))
-        doc = {"repo": repo, "key": key, "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        _MADE[str(run)] = [(st.st_dev, st.st_ino) for st in map(os.fstat, fds[1:])]
+        doc ={"repo": repo, "key": key, "started": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                "areas": picked, "harden": bool(harden), "helpers_model": helpers_model}
         fd = os.open("run.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600,
                      dir_fd=fds[-1])
@@ -195,16 +201,39 @@ def held(state, name: str) -> str | None:
         os.close(fd)
 
 
+def _same(fd: int, made) -> bool:
+    st = os.fstat(fd)
+    return (st.st_dev, st.st_ino) == made
+
+
 def unmake(run) -> None:
     """G4: a start refused after the make removes a run folder that holds its `run.json`
-    alone; the folders above it stay. Never raises."""
+    alone; the folders above it stay. Never raises. Review 2 F1: it removes by descriptor,
+    each folder opened without following a link from the state root down, and removes
+    nothing where a folder on the way is a link or is not the folder the make made."""
+    run = Path(run)
+    made = _MADE.pop(str(run), None)
+    if made is None:
+        return
+    fds = []
     try:
-        run = Path(run)
-        if not run.is_symlink() and os.listdir(run) == ["run.json"]:
-            os.unlink(run / "run.json")
-            os.rmdir(run)
+        fds.append(os.open(run.parent.parent.parent, os.O_RDONLY | os.O_DIRECTORY))
+        for name, ident in zip(("security", run.parent.name, run.name), made):
+            fds.append(os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                               dir_fd=fds[-1]))
+            if not _same(fds[-1], ident):
+                return
+        if os.listdir(fds[-1]) != ["run.json"]:
+            return
+        os.unlink("run.json", dir_fd=fds[-1])
+        st = os.stat(run.name, dir_fd=fds[-2], follow_symlinks=False)
+        if (st.st_dev, st.st_ino) == made[-1]:
+            os.rmdir(run.name, dir_fd=fds[-2])
     except OSError:
         pass
+    finally:
+        for fd in fds:
+            os.close(fd)
 
 
 def prompt(folder, picked: list, harden: bool) -> str:
