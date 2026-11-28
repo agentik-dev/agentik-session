@@ -336,6 +336,16 @@ def _path_lines(bin_dir, env) -> list:
             "this line adds it:", mend]
 
 
+def cmd_schedule(args) -> int:
+    """`agentik session schedule [--json]` (packet sq3-schedule): advice, a read that exits 0;
+    the gathering and the drawing are `schedule.py`'s."""
+    from datetime import datetime
+    from . import schedule
+    d = schedule.gather(os.environ, schedule.now(), datetime.now().astimezone().tzinfo)
+    print(plug.dumps(d) if args.json else "\n".join(schedule.lines(d)))
+    return 0
+
+
 def cmd_status(args) -> int:
     """The session's meter: one line, or meter.json with --json; then the band, the spend mix
     and the admission's mode, which the prompt line no longer says (pl1 R3), and last, in a
@@ -2675,6 +2685,12 @@ def build_parser() -> argparse.ArgumentParser:
                      help="every sitting a hook stamped in the last 30 min: its id, zone, "
                           "percents and profile, newest first; --json the sittings read")
     sm.set_defaults(func=cmd_status)
+
+    sd = sub.add_parser("schedule", help="advice, a read: each login's balance of Fable and "
+                        "Opus and its rate, who spent it by tree, the gate's queue by repo, "
+                        "and a word for each tree that ran a coordinator this week")
+    sd.add_argument("--json", action="store_true", help="print agentik.session.schedule/1")
+    sd.set_defaults(func=cmd_schedule)
 
     md = sub.add_parser("mod", help="the session plugin's hooks module's verb: start")
     msub = md.add_subparsers(dest="mod_verb", required=True, metavar="start")
