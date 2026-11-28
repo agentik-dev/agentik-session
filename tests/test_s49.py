@@ -80,7 +80,8 @@ def _rows(box, app=config.APP):
 # bs4a L5, L7: Stop and SubagentStop moved to PreCompact's case, stdout kept, exit dropped.
 MAIN_FLOW = '''case "$1" in
   StopFailure|InstructionsLoaded|PostToolUseFailure|PostToolBatch|PostModelSwitch) "$tool" hook "$1" >/dev/null 2>&1; exit 0 ;;
-  Stop|SubagentStop|PreCompact|SubagentStart) "$tool" hook "$1"; exit 0 ;;
+  Stop|SubagentStop) "$tool" hook "$1" 2>/dev/null; exit 0 ;;
+  PreCompact|SubagentStart) "$tool" hook "$1"; exit 0 ;;
 esac
 exec "$tool" hook "$1"
 '''
@@ -147,7 +148,7 @@ def test_s49_f3_a_tool_killed_by_a_signal_moves_neither_status_nor_stderr(box):
 def test_s49_the_hooks_exit_and_stdout_do_not_move(box, event, code, out):
     r = _shim(box, event)
     assert (r.returncode, r.stdout) == (code, out)
-    assert r.stderr == ("" if code == 0 and not out else "said\n")
+    assert r.stderr == ("" if code == 0 and (not out or event == "Stop") else "said\n")  # bs4a B1
 
 
 def test_s49_stdin_still_reaches_the_tool(box):

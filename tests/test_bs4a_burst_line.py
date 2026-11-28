@@ -292,15 +292,17 @@ def _shim(tmp_path, event, body):
 
 
 @pytest.mark.parametrize("event", ["Stop"])
-def test_l5_shim_passes_stop_s_stdout_and_drops_its_exit(tmp_path, event):
+def test_l5_shim_passes_stop_s_stdout_and_drops_its_exit_and_stderr(tmp_path, event):
     r = _shim(tmp_path, event, f"cat >/dev/null; echo '{BLOCK}'\n")
     assert (r.returncode, r.stdout) == (0, BLOCK + "\n")
     r = _shim(tmp_path, event, 'cat >/dev/null; echo "invalid choice: $2" >&2; exit 2\n')
-    assert (r.returncode, r.stdout) == (0, "")
+    assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
+    r = _shim(tmp_path, event, f"cat >/dev/null; echo '{BLOCK}'; echo \"invalid choice: $2\" >&2; exit 2\n")
+    assert (r.returncode, r.stdout, r.stderr) == (0, BLOCK + "\n", "")
 
 
-def test_l7_shim_passes_subagent_stop_s_stdout_and_drops_its_exit(tmp_path):
-    test_l5_shim_passes_stop_s_stdout_and_drops_its_exit(tmp_path, "SubagentStop")
+def test_l7_shim_passes_subagent_stop_s_stdout_and_drops_its_exit_and_stderr(tmp_path):
+    test_l5_shim_passes_stop_s_stdout_and_drops_its_exit_and_stderr(tmp_path, "SubagentStop")
 
 
 # ---- L6: the launch and status lines, unchanged -----------------------------------------------
