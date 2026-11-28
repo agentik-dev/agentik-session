@@ -284,10 +284,10 @@ def test_switch_on_a_marker_per_event_the_shims_exits_and_after_rm_none(box):
     for i, event in enumerate(EVENTS, 1):
         r = box.hook(event)
         assert box.marks()[-1:] == [event] and len(box.marks()) == i
-        if event in SWALLOWED:
-            assert (r.returncode, r.stdout) == (0, ""), event
-        elif event == "PreCompact":
+        if event in ("PreCompact", "Stop"):     # bs4a L5: the shim keeps Stop's stdout, as PreCompact's
             assert (r.returncode, r.stdout) == (0, "{}\n"), event
+        elif event in SWALLOWED:
+            assert (r.returncode, r.stdout) == (0, ""), event
         else:
             assert (r.returncode, r.stdout) == (2, "{}\n"), event
     box.switch.unlink()

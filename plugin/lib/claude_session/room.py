@@ -383,16 +383,44 @@ def _reading(sid: str, env, now: datetime) -> dict | None:
     own = admission.helper_runs([r for r in rows if r.get("session") == sid
                                  or r.get("kind") == "done"])
     parks = hooks.parks(sdir)                    # hw4 P5: a parked helper is out
-    out, shells = [], []
+    resumed: dict = {}                           # bs4a L1: a run's start is its last resume's
+    for r in rows:
+        t = admission._when(r.get("ts")) if r.get("kind") == "resume" else None
+        if t is not None and isinstance(r.get("to"), str):
+            resumed[r["to"]] = max(t, resumed.get(r["to"], t))
+    out, shells, ids = [], [], []
     for r in own:
         shell = parks.get(r["agentId"]) if r["agentId"] else None
         if r["end"] is None or shell is not None:
             k = kind_of(r)
             out.append((k, ends(r["start"], now, *minutes(tab, k))))
             shells.append(shell)
+            ids.append((r["agentId"], max(r["start"], resumed.get(r["agentId"], r["start"]))))
     return {"room": room(100.0 * hooks._checkpoint_k(m), used, [cost(costs, k, back) for k, _ in out]),
             "out": out, "shells": shells, "table": tab, "back": back, "costs": costs,
-            "points": points, "alone": alone}
+            "points": points, "alone": alone, "ids": ids}
+
+
+def burst_out(sid, env) -> list | None:
+    """Packet bs4a L1: the label of each helper `_reading` counts out, in its order, less any
+    whose `ended/` record's `at` is at or after its run's start (its last resume, where one
+    follows); a run with no agent id is out and named ANY. None where `_reading` is, and on
+    any fault, so the caller says no line."""
+    from . import hooks
+    try:
+        rd = _reading(sid, env, _now()) if isinstance(sid, str) and sid else None
+        if rd is None:
+            return None
+        sdir = hooks._session_dir(sid, env, fallback=False)
+        still = []
+        for aid, since in rd["ids"]:
+            at = hooks._state_json(sdir / hooks.ENDED / f"{aid}.json").get("at") if aid else None
+            if not (hooks._num(at) and at >= since.timestamp()):
+                still.append(aid)
+        named = labels(admission.directory(env), [a for a in still if a])
+        return [named.get(a, ANY) if a else ANY for a in still]
+    except Exception:                                   # noqa: BLE001  (a read, never a crash)
+        return None
 
 
 def told(payload: dict, env, posture) -> tuple | None:
