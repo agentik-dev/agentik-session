@@ -63,3 +63,27 @@ def test_sq5_a_root_with_its_own_gate_figures_keeps_them(tmp_path):
     g = tmp_path / "bare"
     quiet_gate(g)
     assert quiet_gate(g).read_text() == QUIET_GATE                  # once, however often called
+
+
+def test_sq5_the_bare_proof_home_carries_the_quiet_gate(tmp_path):
+    """Build 2, T5 and T7: `scripts/bare-proof` gives its children a HOME no test reaches, so
+    its HOME-making step writes the same gate section `quiet_gate` writes. Its setup alone runs
+    here (`Proof.assemble`), never its two long runs."""
+    import argparse
+    import importlib.machinery
+    import shutil
+    from conftest import QUIET_GATE
+    root = Path(__file__).resolve().parent.parent
+    script = root / "scripts" / "bare-proof"
+    mod = importlib.machinery.SourceFileLoader("bare_proof_sq5", str(script)).load_module()
+    args = argparse.Namespace(transcript=str(root / "tests/fixtures/meter/under-80.jsonl"),
+                              runs=1, keep=False)
+    proof = mod.Proof(args)
+    try:
+        proof.assemble()
+        f = Path(proof.t) / ".claude" / "agentik" / "profiles.yaml"
+        assert f.is_file() and f.read_text() == QUIET_GATE, f
+        cfg = gate._config(dict(proof.env))
+        assert (cfg["load_ceiling"], cfg["disk_floor_gb"], cfg["budget"]) == (1000000, 0, "observe")
+    finally:
+        shutil.rmtree(proof.t, ignore_errors=True)

@@ -122,8 +122,9 @@ def temp_state_roots(tmp_path_factory, monkeypatch):
 
 
 # sq5-test-load T1: a load ceiling no machine reaches, a disk floor of 0, and the budget under
-# `observe`, where the memory pressure, the disk and the grant hold nothing (hw6 B7).
-QUIET_GATE = "gate:\n  load_ceiling: 1000000\n  disk_floor_gb: 0\n  budget: observe\n"
+# `observe`, where the memory pressure, the disk and the grant hold nothing (hw6 B7). One file,
+# which `scripts/bare-proof` also writes into the HOME it makes (build 2, T5).
+QUIET_GATE = (Path(__file__).resolve().parent / "fixtures" / "quiet-gate.yaml").read_text()
 
 
 def quiet_gate(home) -> Path:
