@@ -1,6 +1,7 @@
 """Packet sq4-tree-proof (hq design/36 item 12): `gate publish` takes a green check record of
-main's head tree where no result proves main's head, bound to the head it checked or that
-head's merge onto the main it ran with. Lines 1, 2 and line 3's last are red at 3ee0cf78
+main's head tree where no result proves main's head, bound to the head it checked; a merge of
+that head is no proof (build 3, S1: review 2's ruling withdrew the merge form). Line 2 and line
+3's last are red at 3ee0cf78
 (alpha.193), where nothing reads a record; lines 3 to 8 are red proof at both; lines 9 to 11
 are the pin's. Every record is a real `gate run <worktree> --check --fresh` job in the test's
 temp state root (`Box`), a field is set by rewriting `check.json`, and the push goes to a bare
@@ -69,17 +70,17 @@ def result(box, gid):
     return json.loads(gate.result_path(box.root, gid).read_text())
 
 
-# 1 and 2. A green record of main's tree proves main's head in its two head forms.
+# 1 and 2. A green record of main's tree proves main's head where it is the record's head,
+# and never that head's merge, though the tree is the same (build 3, S1; review 2, F1).
 
-def test_p1_merge_a_green_record_proves_its_heads_merge(pub):
-    gid = pub.check()
-    s = merge(pub)
+def test_p1_merge_a_green_record_never_proves_its_heads_merge(pub):
+    pub.check()
+    before, s = bare_main(pub), merge(pub)
+    assert s != pub.sha
     assert git(pub.path, "rev-parse", s + "^{tree}") == git(pub.path, "rev-parse",
                                                            pub.sha + "^{tree}")
     rc, out, err = publish_(pub)
-    assert rc == 0 and pushed(pub, s, out, err), err
-    assert ("publish-step: proof: the check record %s of main's tree, main's head its head's "
-            "merge onto its main\n" % gid) in err
+    assert rc == 1 and red_proof(pub, out, before), err
 
 
 def test_p1_head_a_green_record_proves_its_head(pub):
@@ -100,7 +101,7 @@ def test_p2_newest_a_newer_red_record_of_the_tree_in_another_worktree(pub):
     git(pub.path, "worktree", "add", "-q", "--detach", str(side), pub.sha)
     later = pub.check(side)
     pub.rewrite(later, exit=2)
-    before, _ = bare_main(pub), merge(pub)
+    before, _ = bare_main(pub), forward(pub)
     rc, out, err = publish_(pub)
     assert rc == 1 and red_proof(pub, out, before), err
 
@@ -108,14 +109,14 @@ def test_p2_newest_a_newer_red_record_of_the_tree_in_another_worktree(pub):
 def test_p2_newest_a_newer_red_result_of_its_worktree(pub):
     pub.check()
     rc, _, _ = run("gate", "run", str(pub.tree), "--", "/bin/sh", "-c", "exit 3")
-    before, _ = bare_main(pub), merge(pub)
+    before, _ = bare_main(pub), forward(pub)
     rc, out, err = publish_(pub)
     assert rc == 1 and red_proof(pub, out, before), err
 
 
 def test_p2_newest_a_newer_red_make_check_of_the_main_checkout_on_s(pub):
     pub.check()
-    before, s = bare_main(pub), merge(pub)
+    before, s = bare_main(pub), forward(pub)
     pub.flag("red")
     rc, qout, _ = run("gate", "run", str(pub.path), "--", "make", "check")
     pub.flag("red", False)
@@ -131,7 +132,7 @@ def test_p2_newest_an_older_red_before_the_newest_green_voids_nothing(pub):
     pub.flag("red", False)
     assert pub.record(old)["exit"] != 0
     gid = pub.check()
-    s = merge(pub)
+    s = forward(pub)
     rc, out, err = publish_(pub)
     assert rc == 0 and pushed(pub, s, out, err) and "the check record %s " % gid in err, err
 
@@ -156,12 +157,18 @@ def make_check(box, where, red=False):
 
 # Build 2, R5 (review 1, F2): a newer red `make check` of S's tree in a third worktree voids it.
 
+def twin(box):
+    """A commit of the branch head's tree on top of it: another head of S's tree."""
+    return git(box.path, "commit-tree", box.sha + "^{tree}", "-p", box.sha, "-m", "twin")
+
+
 def test_p2_newest_a_newer_red_make_check_of_the_tree_in_a_third_worktree(pub):
     pub.check()
-    red = make_check(pub, side_at(pub, pub.sha), red=True)
-    assert result(pub, red)["head"] == pub.sha
-    before, s = bare_main(pub), merge(pub)
-    assert s != pub.sha
+    other = twin(pub)
+    red = make_check(pub, side_at(pub, other), red=True)
+    assert result(pub, red)["head"] == other
+    before, s = bare_main(pub), forward(pub)
+    assert s == pub.sha != other
     rc, out, err = publish_(pub)
     assert rc == 1 and red_proof(pub, out, before), err
 
@@ -170,7 +177,7 @@ def test_p2_newest_a_newer_red_make_check_of_the_tree_in_a_third_worktree(pub):
 
 def test_p2_newest_a_newer_red_check_job_of_the_main_checkout_with_no_record(pub):
     pub.check()
-    before, s = bare_main(pub), merge(pub)
+    before, s = bare_main(pub), forward(pub)
     pub.flag("red")
     red = pub.check(pub.path)
     pub.flag("red", False)
@@ -184,7 +191,7 @@ def test_p2_newest_a_newer_red_check_job_of_the_main_checkout_with_no_record(pub
 @pytest.mark.parametrize("case", ["green_of_the_tree", "red_of_another_tree", "red_no_check"])
 def test_p2_newest_a_newer_result_that_voids_nothing(pub, case):
     gid = pub.check()
-    s = merge(pub)
+    s = forward(pub)
     if case == "green_of_the_tree":
         make_check(pub, side_at(pub, pub.sha))
     elif case == "red_of_another_tree":
@@ -199,7 +206,7 @@ def test_p2_newest_a_newer_result_that_voids_nothing(pub, case):
     assert rc == 0 and pushed(pub, s, out, err) and "the check record %s " % gid in err, err
 
 
-# Build 2, R1 (review 1, F1): the merge form needs the record's main inside its head.
+# Build 2, R1 (review 1, F1): a merge whose first parent is not inside the head, no proof.
 
 def test_r1_ancestor_a_record_whose_main_is_not_in_its_head(pub):
     (pub.path / "new.txt").write_text("new\n")                # the branch's file, main's commit
@@ -223,7 +230,7 @@ def test_r1_ancestor_a_record_whose_main_is_not_in_its_head(pub):
 def test_r2_future_a_record_that_ended_after_now(pub):
     gid = pub.check()
     pub.rewrite(gid, ended=time.time() + 10 ** 7)
-    before, _ = bare_main(pub), merge(pub)
+    before, _ = bare_main(pub), forward(pub)
     rc, out, err = publish_(pub)
     assert rc == 1 and red_proof(pub, out, before), err
 
@@ -232,7 +239,22 @@ def test_r3_result_a_green_record_whose_job_result_is_red(pub):
     gid = pub.check()
     assert pub.record(gid)["exit"] == 0
     gate.result_path(pub.root, gid).write_text(json.dumps({**result(pub, gid), "exit": 1}))
-    before, _ = bare_main(pub), merge(pub)
+    before, _ = bare_main(pub), forward(pub)
+    rc, out, err = publish_(pub)
+    assert rc == 1 and red_proof(pub, out, before), err
+
+
+# Build 3, S2 (review 2, F2): a newer red whose own `tree` is S's voids it, whatever its head.
+
+def test_r5_tree_a_newer_red_of_the_tree_whose_head_is_no_object_here(pub):
+    pub.check()
+    red = make_check(pub, side_at(pub, pub.sha), red=True)
+    gone = "1" * 40
+    gate.result_path(pub.root, red).write_text(json.dumps({**result(pub, red), "head": gone}))
+    assert subprocess.run(["git", "-C", str(pub.path), "cat-file", "-e", gone],
+                          capture_output=True).returncode != 0
+    before, s = bare_main(pub), forward(pub)
+    assert result(pub, red)["tree"] == git(pub.path, "rev-parse", s + "^{tree}")
     rc, out, err = publish_(pub)
     assert rc == 1 and red_proof(pub, out, before), err
 
@@ -249,7 +271,7 @@ def test_p1_form(pub, monkeypatch, case):
             {**result(pub, gid), "make_env": ["MAKEFLAGS"]}))
     else:
         monkeypatch.setenv("SQ4_SET_AFTER_THE_CHECK", "later")
-    before, _ = bare_main(pub), merge(pub)
+    before, _ = bare_main(pub), forward(pub)
     rc, out, err = publish_(pub)
     assert rc == 1 and red_proof(pub, out, before), err
 
@@ -258,7 +280,7 @@ def test_p1_cut(pub):
     gid = pub.check()
     pub.rewrite(gid, cut=gate.CUT_CALLER)
     assert pub.record(gid)["exit"] == 0
-    before, _ = bare_main(pub), merge(pub)
+    before, _ = bare_main(pub), forward(pub)
     rc, out, err = publish_(pub)
     assert rc == 1 and red_proof(pub, out, before), err
 
@@ -266,7 +288,7 @@ def test_p1_cut(pub):
 def test_p1_age(pub):
     gid = pub.check()
     pub.rewrite(gid, ended=time.time() - land.check_config()[2] - 60)
-    before, _ = bare_main(pub), merge(pub)
+    before, _ = bare_main(pub), forward(pub)
     rc, out, err = publish_(pub)
     assert rc == 1 and red_proof(pub, out, before), err
 

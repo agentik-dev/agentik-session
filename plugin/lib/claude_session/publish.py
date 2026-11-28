@@ -55,18 +55,19 @@ Where no result proves S, a check record (packet sq4-tree-proof, P1 to P5): the 
 `check.json` of this repo's key (`gate.repo_key`) whose `tree` is S's, that one alone, so a
 newer record of the tree, red or with no exit yet, decides. It proves S where its `exit` is 0,
 `cut` null, `clean` true, `ended` inside `check_age` of now (`land.check_config`), and S is its
-`head` or has exactly two parents, its `main` and then its `head`; its job's result holds
+`head`; its job's result holds
 `make_env` empty; its `env` equals, name for name, `land.env_digest(land.check_env(<its
 worktree>, drop))` in this process; and no newer red voids it: `land.newer_red` with its id,
 its key, its worktree, S's tree and that worktree's branch, as a kept check reads it, nor a
 newer result whose exit is not 0 of a `make check` (the form above) or a `--check` job in any
-folder on a head whose tree, read here, is S's. Build 2 (review 1) adds three: the merge form
-holds only where the record's `main` is an ancestor of its `head` (`git merge-base
---is-ancestor`, R1), an `ended` after now is no proof (R2), and the record's job result holds
-exit 0 (R3). `run_check` alone writes that record, so no command is
+folder whose own `tree` is S's or whose head's tree, read here, is. A merge of the record's
+`head` is no proof, though its tree is the same: `make check` reads the first-parent line, so
+its verdict is the commit's and never the tree's alone (review 2's ruling). Build 2 (review 1)
+adds two: an `ended` after now is no proof (R2), and the record's job result holds exit 0
+(R3). `run_check` alone writes that record, so no command is
 compared; its `worktree` and `links` are not, since the tree is what is proved. The note is
-`the check record <id> of main's tree, main's head its checked head`, or `... its head's merge
-onto its main`. A read that fails is no proof.
+`the check record <id> of main's tree, main's head its checked head`. A read that fails is no
+proof.
 With none, the note gives the line that makes one, `agentik session gate run <repo> -- make
 check` on a clean main, none of those four names set; this verb never queues it.
 
@@ -215,9 +216,10 @@ def results(root):
 
 def main_red(root, gid, repo, s, want):
     """P2's last voiding (packet sq4-tree-proof; build 2, R5): a result newer than `gid` whose
-    exit is not 0, of a `make check` or of a `--check` job in any folder, on a head whose tree,
-    read in this checkout, is S's (so S itself, or another head of its tree in a third
-    worktree); its id, or None."""
+    exit is not 0, of a `make check` or of a `--check` job in any folder, whose own `tree` is
+    S's (build 3, S2: so its head need be no object here) or on a head whose tree, read in this
+    checkout, is S's (so S itself, or another head of its tree in a third worktree); its id,
+    or None."""
     for n, doc in results(root):
         if not land._newer(n, gid):
             break
@@ -226,12 +228,13 @@ def main_red(root, gid, repo, s, want):
         command, head = doc.get("command"), doc.get("head")
         if not (is_check_command(command) or gate.check_worktree(command)):
             continue
-        if isinstance(head, str) and head and _tree(repo, head) == want:
+        if doc.get("tree") == want or (isinstance(head, str) and head
+                                        and _tree(repo, head) == want):
             return n
     return None
 
 
-def record_proves(root, repo, s, parents):
+def record_proves(root, repo, s):
     """A check record of S's tree proves S: see the docstring's `proof`. Its note's text, or
     None; a read that fails is no proof."""
     import time
@@ -252,15 +255,8 @@ def record_proves(root, repo, s, parents):
                 and 0 <= now - ended <= age and isinstance(head, str) and head
                 and isinstance(where, str) and where and isinstance(env, dict)):
             return None
-        main = rec.get("main")
-        if head == s:
-            form = "its checked head"
-        elif len(parents) == 2 and parents == [main, head] and isinstance(main, str) and main \
-                and land.read(repo, "merge-base", "--is-ancestor", main, head)[0] == 0:
-            # Build 2, R1: the checked head held that main, so the merge changed no file and
-            # no first-parent line the version check reads.
-            form = "its head's merge onto its main"
-        else:
+        # Build 3, S1 (review 2, F1): S is the record's head; a merge of it is no proof.
+        if head != s:
             return None
         # Build 2, R3: the record's own job result holds exit 0, and `make_env` empty (P5).
         doc = gate._load(gate.result_path(root, gid))
@@ -271,7 +267,7 @@ def record_proves(root, repo, s, parents):
         if land.newer_red(root, gid, key, where, want, gate._branch(where) or "") \
                 or main_red(root, gid, repo, s, want):
             return None
-        return "the check record %s of main's tree, main's head %s" % (gid, form)
+        return "the check record %s of main's tree, main's head its checked head" % gid
     except Exception:                                   # noqa: BLE001 - then no proof
         return None
 
@@ -285,7 +281,7 @@ def proof(root, repo, name, s):
             return "the landing %s, main's head its merge" % gid
         if check_proves(doc, repo, s):
             return "the check %s on %s" % (gid, s)
-    return record_proves(root, repo, s, parents)
+    return record_proves(root, repo, s)
 
 
 def require_tree(repo, s):
