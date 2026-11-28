@@ -168,10 +168,13 @@ def test_r1_shape_a_bad_count_or_a_branch_twice_is_usage(tmp_path, held, words):
 
 @pytest.mark.parametrize("flag", ["--push", "--install"])
 def test_r1_no_push_and_no_install(tmp_path, held, flag):
-    rc, out, err = cli_run("gate", "train", flag, str(tmp_path / "crate"), "b1", "a1", "m1",
+    # Amended by sq2b-train-publish R1: the flags are a train's now; with --in-job they are
+    # `train ?: red usage exit 2`, before any queue, as gate land's are.
+    rc, out, err = cli_run("gate", "train", "--in-job", flag, str(tmp_path / "crate"), "b1",
+                           "a1", "m1", "b2", "a2", "m2")
+    assert (rc, out) == (2, "train ?: red usage exit 2\n"), err
+    rc, out, err = cli_run("gate", "train", "--in-job", flag, "no-such-crate", "b1", "a1", "m1",
                            "b2", "a2", "m2")
-    assert (rc, out) == (2, "train crate: red usage exit 2\n"), err
-    rc, out, err = cli_run("gate", "train", flag, "no-such-crate", "b1", "a1", "m1")
     assert (rc, out) == (2, "train ?: red usage exit 2\n"), err
     assert gate.entries(held) == []
 

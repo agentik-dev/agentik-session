@@ -569,15 +569,76 @@ def _veiled(w: str) -> bool:
     return bool(_EXPANDS.search(w) or _BRACE_LIST.search(w)) or any(ch.isspace() for ch in w)
 
 
+def _bare_veil(text: str) -> bool:
+    """sq2b review 2 F1, review 3 F2: whether the line holds an expansion the shell may split into
+    words: a `$`, a backtick or a brace list outside quotes, a substitution's own text read as
+    bare even in double quotes. A comment is dropped to its newline first; a quote left open, or
+    a text the mask cannot read, reads as a split."""
+    out = []
+    if _scan(text, 0, "", out) != len(text):
+        return True
+    bare = "".join(out)
+    return bool(_EXPANDS.search(bare) or _BRACE_LIST.search(bare))
+
+
+def _line_splits(ctx) -> bool:
+    """`_bare_veil` of the call's line, read once a call."""
+    if getattr(ctx, "splits", None) is None:
+        ctx.splits = _bare_veil(ctx.command or "")
+    return ctx.splits
+
+
+def _scan(text: str, i: int, stop: str, out: list) -> int:
+    """`_bare_veil`'s mask from `i`: the bare text into `out`, quoted text as a space; the index
+    of the `stop` that ends the part (`"`, `)` of a `$(`, a backtick; "" the text's end), or -1."""
+    depth, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\":
+            out.append("  ")
+            i += 2
+            continue
+        if stop == '"':
+            if ch == '"':
+                return i
+            sub = "`" if ch == "`" else ")" if text.startswith("$(", i) else None
+            if sub:                         # a substitution's text is bare to its own shell
+                i = _scan(text, i + (1 if sub == "`" else 2), sub, out)
+                if i < 0:
+                    return -1
+            else:
+                out.append(" ")
+            i += 1
+            continue
+        if ch == stop == "`" or (ch == ")" and stop == ")" and depth == 0):
+            return i
+        if ch == "'" or ch == '"':
+            i = text.find("'", i + 1) if ch == "'" else _scan(text, i + 1, '"', out)
+            if i < 0:
+                return -1
+            out.append(" ")
+        elif ch == "#" and (i == 0 or text[i - 1] in " \t\n;&|()<>"):
+            j = text.find("\n", i)         # review 3 F2: a comment, to its newline
+            i = n if j < 0 else j
+            continue
+        else:
+            depth += stop == ")" and ((ch == "(") - (ch == ")"))
+            out.append(ch)
+        i += 1
+    return i if stop == "" else -1
+
+
 def _takes(w: str) -> bool:
     return len(w) > 2 and "=" not in w and any(o.startswith(w) for o in _LAND_TAKES)
 
 
-def _pushing_verb(words: list, veil: bool = True):
-    """R3: the repo operands of `gate publish`, or of `gate land` with `--push` (or an
-    abbreviation argparse takes) before a `--`, each at the verb's position as the tool's parser
-    places it; None for any other verb. Without `veil` (review 2 F2), a word the shell expands is
-    never the verb's or the flag's."""
+def _pushing_verb(words: list, veil: bool = True, split=None):
+    """R3: the repo operands of `gate publish`, or of `gate land` or `gate train` (sq2b) with
+    `--push` (or an abbreviation argparse takes) before a `--`, each at the verb's position as
+    the tool's parser places it; None for any other verb. Without `veil` (review 2 F2), a word
+    the shell expands is never the verb's or the flag's. Where `split()` holds (sq2b review 2 F1:
+    the line has an expansion outside quotes; no `split`, it holds), a train's veiled operand
+    may be several words."""
     i = 0
     for want in ("gate", None):
         while i < len(words) and words[i].startswith("-"):
@@ -590,9 +651,9 @@ def _pushing_verb(words: list, veil: bool = True):
             return None
         i += 1
     verb, rest = words[i - 1], words[i:]
-    if verb not in ("publish", "land"):
+    if verb not in ("publish", "land", "train"):
         return None
-    ops, push, done, j = [], False, False, 0
+    ops, push, done, j, hid = [], False, False, 0, False
     while j < len(rest):
         w = rest[j]
         if done or not w.startswith("-") or w == "-":
@@ -601,13 +662,18 @@ def _pushing_verb(words: list, veil: bool = True):
             done = True
         elif w in _LAND_PUSH:
             push = True
-        if veil and not done and _veiled(w) and (w.startswith("-") or len(ops) > 4):
+        if veil and not done and _veiled(w) and (
+                w.startswith("-") or (verb != "train" and len(ops) > 4)):
             push = True             # review 1 fix 2, review 2 F1: a flag, or past land's 4 operands
-        elif verb == "land" and _takes(w):
+        elif verb in ("land", "train") and _takes(w):
             j += 1
+        elif verb == "train" and veil and not done and _veiled(w):
+            hid = True              # sq2b review 1 G1: an operand, judged by the line's count below
         j += 1
     if verb == "publish":
         return ops
+    if hid and (len(ops) < 4 or (len(ops) - 1) % 3 or split is None or split()):
+        push = True                 # split, or not one repo and whole triples: it may hide one
     return ops[:1] if push else None
 
 
@@ -794,7 +860,8 @@ def _pushes(c, k, ctx, cell, veil: bool = True, extra=()):
             return _pushed(c, k, ctx, cell, g[0], extra)
         return None
     words = _tool_words(c, veil)
-    ops = _pushing_verb(words, veil) if words is not None else None
+    ops = _pushing_verb(words, veil, lambda: c.level > 0 or _line_splits(ctx)) \
+        if words is not None else None      # review 3 F1: a shell's `-c` text reads as bare
     if ops is None:
         return None
     starts = [s if s is not None else ctx.here for s in _starts_at(c, k, ctx)] + [ctx.here] + \
@@ -910,7 +977,7 @@ _LOOSE_GIT = re.compile(_W + r"(?i:git)\s")
 _LOOSE_GIT_PUSH = re.compile(r"(?<![\w-])(?i:push|send-pack|http-push)(?![\w-])")
 _LOOSE_TOOL = re.compile(_W + r"(?i:agentik(?:-|\s+)session|claude[-_]session(?:\.\w+)*)\s")
 _LOOSE_PUBLISH = re.compile(r"(?<![\w-])gate\s+(?:-\S*\s+)*publish(?![\w-])")
-_LOOSE_LAND = re.compile(r"(?<![\w-])gate\s+(?:-\S*\s+)*land\s")
+_LOOSE_LAND = re.compile(r"(?<![\w-])gate\s+(?:-\S*\s+)*(?:land|train)\s")   # sq2b R3
 _LOOSE_FLAG = re.compile(r"(?<=\s)--p(?:u(?:sh?)?)?(?=[\s'\"]|\Z)")
 _SEP = re.compile(r"[;&|\n]")
 
@@ -935,6 +1002,9 @@ def _loose_push(text: str) -> bool:
         land = _LOOSE_LAND.search(seg, m.end())
         if land and _LOOSE_FLAG.search(seg, land.end() - 1):
             return True
+        if land and land.group(0).rstrip().endswith("train") and (
+                _EXPANDS.search(seg, land.end()) or _BRACE_LIST.search(seg, land.end())):
+            return True             # review 3 F1: a train's veil in unread text reads as bare
     return False
 
 

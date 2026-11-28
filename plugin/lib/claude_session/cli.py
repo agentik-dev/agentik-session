@@ -353,6 +353,10 @@ def cmd_status(args) -> int:
     each helper out with its expected end (nw4 R10). `--all` (packet su4, R3): every open
     sitting, one line each, or `agentik.session.sittings/1`."""
     env = os.environ
+
+    def warned(sdir) -> dict:              # pf1 F3: the resolved file's warning, where set
+        w = hooks._regular_json(sdir / "resolved.json").get("profile_warning")   # in READERS
+        return {"profile_warning": w} if isinstance(w, str) and w else {}
     if getattr(args, "all", False):        # packet su4, R3: every open sitting, a read
         rows = hooks.sittings(env, time.time())
         print(plug.dumps(plug.envelope("sittings", {"sittings": rows})) if args.json
@@ -366,7 +370,7 @@ def cmd_status(args) -> int:
         m = meter.parse(args.transcript, {}, limits)
         if m is None:
             _die(f"transcript unreadable: {args.transcript}", 2)
-        d = {**m.as_dict(), "launched": _launched(sdir, env)}
+        d = {**m.as_dict(), "launched": _launched(sdir, env), **warned(sdir)}
     else:
         sid = sessionconfig.session_id() or resolver.newest_session(state)
         sdir = resolver.session_dir(state, sid) if sid else None
@@ -375,7 +379,7 @@ def cmd_status(args) -> int:
             print("no meter for this session: PostToolUse has not run (see "
                   "`agentik session doctor`)", file=sys.stderr)
             return 2
-        d = {**d, "launched": _launched(sdir, env)}         # ss3 R2: its one new key
+        d = {**d, "launched": _launched(sdir, env), **warned(sdir)}   # ss3 R2; pf1 F3
         band = admission.session_band(admission.read_band(env), sid)   # S44: the band, from band.json
         if args.json and admission.draws_week(band):   # pl1 review 1 F1: S51's week line too
             dem = band.get("demand")           # under `band`: the meter's own `window` is its context
@@ -389,6 +393,8 @@ def cmd_status(args) -> int:
         if args.json and hb:                    # nw6 R2: the helpers' hold, as fields
             d = {**d, "respawn_held": {**hb, "line": chain.held_words(hb, now=now)}}
         if not args.json:
+            if d.get("profile_warning"):        # pf1 F3: first on the plain road
+                print(d["profile_warning"])
             print(_role_line(d))
             print(f"measure: {measure.line(sdir)}")   # the engine's figure beside it (mod-r1 S2)
             print(f"model: {mod.model_line(d, measure.load(sdir))}")   # S41: the band's facts
@@ -413,6 +419,8 @@ def cmd_status(args) -> int:
             if told:
                 print(told)
             return 0
+    if d.get("profile_warning") and not args.json:     # pf1 F3: the transcript's road too
+        print(d["profile_warning"])
     print(json.dumps(plug.envelope("meter", d), indent=2) if args.json else _role_line(d))
     return 0
 
@@ -885,13 +893,33 @@ def _show_resolved() -> int:
 FALLBACK_MARK = " (the default)"
 
 
+def _runs_here(profiles) -> tuple:
+    """Under a user `defaults.profile` that names no profile: the name a session resolved at
+    the cwd runs, and the warning only where `resolve` gives one (a launch, local or repo name
+    never reaches the user's, pf1 review 1 F1); where the cwd resolves nothing, the fallback and
+    its warning, as where it cannot be read (review 2 F1: a file, a folder, no access, no cwd)."""
+    try:
+        r = resolver.resolve(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd(), "profile",
+                             os.environ, profile=hooks.launch_profile(os.environ), overlay={})
+        return r.sections["session"]["profile"], r.warning
+    except (resolver.ResolveError, OSError):
+        ran = resolver.fallback_profile(os.environ)
+        return ran, resolver.profile_warning(os.environ, ran, resolver.known(profiles, os.environ))
+
+
 def cmd_profile(args) -> int:
     try:
         defaults, profiles = resolver.load_profiles(os.environ)
     except resolver.ResolveError as e:
         _die(str(e), 2)
     if not args.name:
-        fallback = resolver.user_profile(os.environ) or resolver.DEFAULT_PROFILE
+        up = defaults.get("profile")       # the user's: the shipped defaults name none
+        if up is not None and not (isinstance(up, str) and up in profiles):
+            fallback, said = _runs_here(profiles)   # pf1 F3, review 1 F1: what runs here
+            if said:
+                print(said, file=sys.stderr)
+        else:
+            fallback = up or resolver.DEFAULT_PROFILE
         for name, body in profiles.items():
             eff = {**defaults, **(body or {})}
             build = tiers.merge(defaults.get("tiers") or {}, (body or {}).get("tiers"))
@@ -1865,9 +1893,11 @@ def run_defaults(cwd, env, claude_args) -> tuple:
     return out, added, swallow
 
 
-def cmd_run(args) -> int:
+def cmd_run(args, extra_env=None) -> int:
     """`agentik session run`: start claude, and restart it at each confirmed RESPAWN
-    close (respawn-r1 §3). Every refusal before the first start exits 2 with one line."""
+    close (respawn-r1 §3). Every refusal before the first start exits 2 with one line.
+    `extra_env` (packet sr1a-review-profile A4), names the dry line shows and the chain's
+    every start carries; None, as `run` itself passes, changes nothing."""
     from . import chain
     env = dict(os.environ)
     flags = {k: _respawn_flag(k, getattr(args, k)) for k in resolver.RESPAWN_KEYS
@@ -1909,12 +1939,72 @@ def cmd_run(args) -> int:
         for w in warnings:
             print(w, file=sys.stderr)
         program = shutil.which("claude", path=env.get("PATH")) or "claude"
-        print(f"{hooks.CHAIN_VAR}={shlex.quote(name)} "
+        names = "".join(f"{k}={shlex.quote(str(v))} " for k, v in (extra_env or {}).items())
+        print(f"{names}{hooks.CHAIN_VAR}={shlex.quote(name)} "
               + shlex.join([program, "--session-id", chain.Effects().uuid(), *claude_args]))
         return 0
+    for k, v in (extra_env or {}).items():      # sr1a A4: the chain's one copy carries them
+        os.environ[k] = str(v)
     return chain.Chain(name, claude_args, resolver.state_dir(env),
                        chain.Effects(), lambda: chain.run_guards(cwd, env, flags),
                        argv=["agentik", "session", *args.raw_argv], warnings=warnings).run()
+
+
+def cmd_security_review(args) -> int:
+    """`agentik session security-review` (packet sr1a-review-profile A3 to A7): a defensive
+    security review of this repo, started as `run` starts a chain, from the repo's top, under
+    the `security-review` profile, every helper pinned to `helpers.model`, its files in a
+    run's folder under the state root. Every refusal before the start exits 2 with one line."""
+    from . import chain, gate, security
+    name = "security-review"
+    dry = bool(args.dry_run)
+    try:
+        picked = security.areas(args.areas)
+        top = security.top(os.getcwd())
+        env = {**os.environ, "CLAUDE_SESSION_PROFILE": security.PROFILE}
+        try:
+            r = resolver.resolve(top, chain._GUARD_SESSION, env, profile=security.PROFILE,
+                                 overlay={}, chain=True)
+        except resolver.ResolveError as e:
+            raise security.Refused(str(e)) from None
+        s = r.sections["session"]
+        pin = (s.get("helpers") or {}).get("model")
+        if not pin:
+            raise security.Refused("the resolved profile sets no helpers.model, so no helper "
+                                   "would be pinned; set it to a full model id, such as "
+                                   "claude-opus-4-8")
+        state = resolver.state_dir(env)
+        folder = security.planned(state, top)
+        given = list(args.claude_args)
+        security.claude_args(given, folder, s.get("effort"), "")      # refusals first
+        if not dry:
+            if not chain.on_tty():
+                raise security.Refused("stdin or stdout is not a terminal; run it at a "
+                                       "terminal")
+            why = (chain.refusal(security.claude_args(given, folder, s.get("effort"), "x"), env)
+                   or security.held(state, chain.default_name(top, env)))
+            if why:
+                raise security.Refused(why)
+            folder = security.make(state, top, gate.repo_key(top), picked, args.harden, pin)
+    except security.Refused as e:
+        _die(f"{name}: {e}", 2)
+    if args.harden:
+        print(security.HARDEN_LINE, file=sys.stderr)
+    first = security.prompt(folder, picked, args.harden)
+    os.chdir(top)                       # A3: the chain starts from the repo's top
+    os.environ["CLAUDE_SESSION_PROFILE"] = security.PROFILE
+    run = argparse.Namespace(claude_args=security.claude_args(given, folder, s.get("effort"),
+                                                              first),
+                             dry_run=dry, chain=None, raw_argv=args.raw_argv)
+    try:
+        rc = cmd_run(run, extra_env=security.names(pin, folder))
+    except SystemExit:                  # G4: a refusal after the make leaves no run folder
+        if not dry:
+            security.unmake(folder)
+        raise
+    if rc == 2 and not dry:
+        security.unmake(folder)
+    return rc
 
 
 def cmd_line(args) -> int:
@@ -2391,22 +2481,36 @@ def _gate_land(root, args, env) -> int:
 def _gate_train(root, args, env) -> int:
     """`gate train <repo> <branch> <sha> <merge-file> <branch> <sha> <merge-file>...` (packet
     sq2a-train): two or more cars landed as one gate job, `gate train --in-job` with the repo
-    and the triples, absolute; the job is train.py's. One car is `gate land` of it (R2). A
-    count other than 1 + 3n, a branch twice, `--push` or `--install` is `red usage exit 2`,
-    nothing queued. Stdout is the log's land and train lines of this repo, in order; a log
-    with no train line reads `red gate` last; the exit is the job's."""
-    from . import gate, land, train
+    and the triples, absolute; the job is train.py's. One car is `gate land` of it (R2), its
+    flags passed. A count other than 1 + 3n or a branch twice is `red usage exit 2`, nothing
+    queued. Stdout is the log's land and train lines of this repo, in order; a log with no
+    train line reads `red gate` last; the exit is the job's. `--push` and `--install` (packet
+    sq2b-train-publish, R1) refuse as `gate land`'s do, `train ?: red usage exit 2` with
+    `--in-job` and `train ?: red caller exit 1` for a caller that may not push, before it
+    queues; after an ok train line `--push` runs publish.py's turn once, `--install` alone
+    deliver.py's install line once; the exit is the train's when red, else theirs."""
+    from . import deliver, gate, land, publish, train
     words = list(args.args)
-    if len(words) == 4 and not (args.push or args.install):
+    if len(words) == 4:
         one = argparse.Namespace(**{**vars(args), "args": words, "dry_run": False,
                                     "fresh": False})
         return _gate_land(root, one, env)
+    if args.push or args.install:
+        if args.in_job:
+            print("train-step: --push and --install run in the caller's own process, never in "
+                  "the job; " + train.USAGE, file=sys.stderr)
+            print("train ?: red usage exit 2", flush=True)
+            return 2
+        why = publish.refusal(env)
+        if why:
+            print("train-step: " + why, file=sys.stderr)
+            print("train ?: red caller exit 1", flush=True)
+            return 1
     try:
         name = os.path.basename(land.resolve_repo(words[0])) if words else "?"
     except land.Red:
         name = "?"
-    why = "--push and --install are not a train's" if args.push or args.install \
-        else train.shape(words)
+    why = train.shape(words)
     if why:
         print(f"train-step: {why}; {train.USAGE}", file=sys.stderr)
         print(f"train {name}: red usage exit 2", flush=True)
@@ -2455,6 +2559,11 @@ def _gate_train(root, args, env) -> int:
     if not lines or not lines[-1].startswith(f"train {name}: "):
         code = code or 1
         print(f"train {name}: red gate exit {code}", flush=True)
+    elif lines[-1].startswith(f"train {name}: ok ") and (args.push or args.install):
+        if args.push:
+            return publish.after_land(repo, root, install=args.install, env=env)
+        if args.install:
+            return _install_line(deliver, repo, root, env)
     return code
 
 
@@ -2757,6 +2866,21 @@ def build_parser() -> argparse.ArgumentParser:
     b = sub.add_parser("budget", help="the budget zone and checkpoint cadence")
     b.set_defaults(func=cmd_budget)
 
+    sr = sub.add_parser("security-review", help="start a defensive, read-only security review "
+                                                 "of this repo as `run` starts a chain: the "
+                                                 "security-review profile, every helper on its "
+                                                 "pinned model, the findings outside the repo")
+    sr.add_argument("--harden", action="store_true",
+                    help="record that the review's critical and high findings are to be fixed "
+                         "(the fixes are not built by this version)")
+    sr.add_argument("--areas", metavar="A,B",
+                    help="the areas to review, comma-separated (default: all)")
+    sr.add_argument("-n", "--dry-run", action="store_true",
+                    help="print the first start's command and the run's folder; make nothing")
+    sr.add_argument("claude_args", nargs="*",
+                    help="claude's options after --, sent the same at every start; no prompt")
+    sr.set_defaults(func=cmd_security_review)
+
     rn = sub.add_parser("run", help="start claude, and restart it at each RESPAWN "
                                      "close (the chain); `akt` is `run` with its words as "
                                      "claude's")
@@ -2862,8 +2986,12 @@ def build_parser() -> argparse.ArgumentParser:
                     help="the session told of the result (default: $CLAUDE_CODE_SESSION_ID)")
     gn.add_argument("--wall", type=_positive_int, metavar="SECONDS",
                     help="cut the train after SECONDS (default: gate.wall, 5400)")
-    gn.add_argument("--push", action="store_true", help="refused: not a train's, yet")
-    gn.add_argument("--install", action="store_true", help="refused: not a train's, yet")
+    gn.add_argument("--push", action="store_true",
+                    help="after an ok train line, push main's head as gate publish does; a "
+                         "main sitting alone")
+    gn.add_argument("--install", action="store_true",
+                    help="after the push, or an ok train line with no --push, install the "
+                         "plugin as gate land --install does")
     gn.add_argument("--in-job", action="store_true", help=argparse.SUPPRESS)
     gp = gsub.add_parser("publish", help="prove main's head checked green by a gate result, run "
                                           "the repo's hygiene on it and its range, and push that "

@@ -168,6 +168,8 @@ tests/test_nw5_check_proof.py: sibling
 tests/test_s47.py: sibling
 # hw6-budget: a test's `git -c user.email` flag held a made-up address at the reserved `.invalid` name, one line in e9161c44; the head's file holds it split (the coordinator's ruling).
 tests/test_hw6_budget.py: email
+# sr1a-review-profile: a test's `git -c user.email` flag held a made-up address at the reserved `.invalid` name, one line in bd00a459; 257b5b7b splits it (the coordinator's ruling).
+tests/test_sr1a_review_profile.py: email
 # sq3-schedule: the verb's one bounded call names the sibling rows tool's command, as lineguard.py does, two lines each since 85de7566 (the coordinator's ruling D2).
 plugin/lib/claude_session/schedule.py: sibling
 tests/test_sq3_schedule.py: sibling
