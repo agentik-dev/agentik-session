@@ -824,12 +824,13 @@ def _check_config(env, cwd) -> tuple[Check, dict]:
         sections = r.sections
     except _UNREAD as e:
         return Check("config", False, _why(e, env, cwd)), sections
+    warned = f"; {r.warning}" if r.warning else ""      # pf1 F3: the check stays ok
     if not path.exists():
-        return Check("config", True, f"no {path}; the defaults"), sections
+        return Check("config", True, f"no {path}; the defaults{warned}"), sections
     detail = f"{path} parses, profile {sections['session']['profile']}"
     if r.unknown:
         detail += "; unknown keys, ignored: " + ", ".join(r.unknown)
-    return Check("config", True, detail), sections
+    return Check("config", True, detail + warned), sections
 
 
 def _renamed(env, cwd) -> list:

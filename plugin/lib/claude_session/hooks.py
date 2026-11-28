@@ -1402,6 +1402,92 @@ def _held(tool: str, told: tuple | None, posture) -> dict | None:
     return None
 
 
+# Packet sr2-reviewer: the `security-reviewer` type reads one area of the repo and writes one
+# report, `<slug>.md` directly in the folder AGENTIK_SECURITY_RUN names (sr1's verb sets it).
+REVIEWER = "security-reviewer"
+REVIEWER_RUN = "AGENTIK_SECURITY_RUN"
+REVIEWER_TOOLS = ("Read", "Grep", "Glob", "Write")
+REVIEWER_AREAS = ("trust", "secrets", "input", "supply", "automation")
+REVIEWER_WRITE_NOTE = "agentik-session: denied a security reviewer's write outside the run's folder."
+REVIEWER_WRITE_DENY = (
+    "agentik-session: a security reviewer writes only its report in the run's folder "
+    "(AGENTIK_SECURITY_RUN), as <folder>/<area>.md for one of the areas " + ", ".join(
+        REVIEWER_AREAS) + ", so a finding stays out of every repo and nothing else is "
+    "changed: {why}.")
+REVIEWER_TOOL_DENY = (
+    "agentik-session: a security reviewer uses only Read, Grep, Glob and Write, so it reaches "
+    "no shell, no network and no other helper: {tool} is denied.")
+REVIEWER_TOOL_NOTE = "agentik-session: denied a security reviewer's {tool} call."
+REVIEWER_ALLOW = "agentik-session: a security reviewer's report in the run's folder."
+HELPER_CLOSING = {                      # sr2 R4b: a type's own closing, in HELPER_LAST's place
+    REVIEWER: (
+        "Your last message is at most six lines: the report's path, its state, and its counts "
+        "by severity (critical, high, medium, low). It holds no line for a finding and no "
+        "finding's words: the findings are in the report alone."),
+}
+
+
+def _agent_is(payload: dict, name: str) -> bool:
+    """A helper's (agent_id) call whose `agent_type`, after its last `:`, is `name`: so
+    `session:security-reviewer` and a bare `security-reviewer` are one type."""
+    kind = payload.get("agent_type")
+    return bool(payload.get("agent_id")) and isinstance(kind, str) and \
+        kind.rsplit(":", 1)[-1] == name
+
+
+def _helper_start(payload: dict) -> str:
+    """SubagentStart's paragraph: HELPER_START, with HELPER_LAST swapped for the type's own
+    closing where HELPER_CLOSING has one; every other type's text is HELPER_START itself."""
+    for name, closing in HELPER_CLOSING.items():
+        if _agent_is(payload, name):
+            return HELPER_START[:-len(HELPER_LAST)] + closing
+    return HELPER_START
+
+
+def _reviewer_write(payload: dict, env) -> dict | None:
+    """Packet sr2-reviewer R4, in any posture: a `security-reviewer` helper's call of any tool
+    but Read, Grep, Glob and Write is denied; its Write is allowed (asking nobody) where
+    AGENTIK_SECURITY_RUN is an absolute, existing folder and the target's real path is
+    `<area>.md` directly in that folder's real path, and denied anywhere else, a symlink or
+    `..` out of the folder included, and so is a hard link or a folder at the report's name.
+    A fault denies. Any other call: None, reading nothing."""
+    if not _agent_is(payload, REVIEWER):
+        return None
+    tool = payload.get("tool_name") or ""
+    if tool not in REVIEWER_TOOLS:
+        name = tool if isinstance(tool, str) and tool else "this tool"
+        return _deny(REVIEWER_TOOL_DENY.format(tool=name), REVIEWER_TOOL_NOTE.format(tool=name))
+    if tool != "Write":
+        return None
+    try:
+        run = env.get(REVIEWER_RUN)
+        target = (payload.get("tool_input") or {}).get("file_path")
+        if not run:
+            why = f"{REVIEWER_RUN} is not set"
+        elif not os.path.isabs(run):
+            why = f"{REVIEWER_RUN} is not an absolute path"
+        elif not os.path.isdir(run):
+            why = f"{REVIEWER_RUN} names no folder"
+        elif not isinstance(target, str) or not os.path.isabs(target):
+            why = "the target is not an absolute path"
+        else:
+            real = Path(os.path.realpath(target))
+            if real.parent != Path(os.path.realpath(run)):
+                why = "the target is outside the run's folder"
+            elif real.suffix != ".md" or real.stem not in REVIEWER_AREAS:
+                why = "the target is not an area's report"
+            elif os.path.lexists(real) and not (os.path.isfile(real)
+                                                and os.lstat(real).st_nlink == 1):
+                why = "the target is not one file of its own (a folder, a device or a hard link)"
+            else:
+                return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                               "permissionDecision": "allow",
+                                               "permissionDecisionReason": REVIEWER_ALLOW}}
+    except Exception as e:                              # noqa: BLE001  (R4: a fault denies)
+        why = f"the rule's read failed ({type(e).__name__}) and fails closed"
+    return _deny(REVIEWER_WRITE_DENY.format(why=why), REVIEWER_WRITE_NOTE)
+
+
 def pre_tool_use(payload: dict, env=None) -> dict:
     """The spawn gate (§2.2): under `ask` or `deny`, a spawn in the late zones
     asks, and under `deny` one in the reserve is refused. A subagent's call: {}.
@@ -1432,6 +1518,9 @@ def pre_tool_use(payload: dict, env=None) -> dict:
             },
             "systemMessage": "agentik-session: denied a helper's charter open or close.",
         }
+    held = _reviewer_write(payload, os.environ if env is None else env)   # sr2 R4
+    if held is not None:
+        return held
     tool = payload.get("tool_name") or ""
     warn = None
     if tool in SPAWNING_TOOLS:       # wfd, wfg: any posture, a helper's too, no call opened
@@ -1697,6 +1786,9 @@ def user_prompt_submit(payload: dict) -> dict:
         bits[-1] += f"; {held}"
     elif held:
         bits.append(held)
+    warned = _load_json(sdir / "resolved.json").get("profile_warning") if shown else None
+    if isinstance(warned, str) and warned:  # pf1 F3: after the meter's line, on its turns
+        bits.append(warned)
 
     plain = not discipline(_session_section(sid))          # st1 C2: plain words, no cadence
     if plain:
@@ -2057,9 +2149,12 @@ def _start(payload: dict, env=None) -> dict:
                 "hookEventName": "SessionStart", "additionalContext": _unknown_line(e)}}, env)
         return _follow_said({}, env)
     s = r.sections["session"]
+    if r.warning:                                       # pf1 F3: once on stderr, first below
+        print(r.warning, file=sys.stderr)
     # Packet b1 R3: no ceiling, window or turn cap reaches the model; the band above the
     # prompt, which only the owner sees, keeps every figure.
-    line = (f"agentik-session: profile '{_token(s['profile'])}'"
+    line = (f"{r.warning} " if r.warning else "") + (
+            f"agentik-session: profile '{_token(s['profile'])}'"
             f"{'' if launched(env) else NOT_LAUNCHED}; "
             f"{START_METER if discipline(s) else START_METER_PLAIN}; "
             f"resolved config at {path}")
@@ -2665,7 +2760,7 @@ def _post_tool_use(payload: dict, env) -> dict:
         _park_stopped(payload, sdir)                     # hw4 P4: never raises
     line = _ran_unconfirmed(payload, env, sdir)          # rc3 R2: read first, it only reads
     return _with_respawn(_post_meter(payload, env, sdir,
-                                     room=UNCONFIRMED_SHORT if line else None), line)
+                                     room=UNCONFIRMED_SHORT if line else None, then=line), line)
 
 
 def _ran_unconfirmed(payload: dict, env, sdir: Path | None) -> str | None:
@@ -2708,9 +2803,11 @@ def _with_respawn(out: dict, line: str | None) -> dict:
     return out
 
 
-def _post_meter(payload: dict, env, sdir: Path | None, room: str | None = None) -> dict:
+def _post_meter(payload: dict, env, sdir: Path | None, room: str | None = None,
+                then: str | None = None) -> dict:
     """The main thread's meter at PostToolUse (§2.2), and the CHECKPOINT line by D13; under a
-    launcher its line leaves `room` where a spelling of the charter can (packet rc3 R2)."""
+    launcher its line leaves `room` where a spelling of the charter can (packet rc3 R2), and
+    `then`, the respawn line the caller adds after it, keeps its full form (pf1 review 1 F4)."""
     tp = payload.get("transcript_path")
     if sdir is None or not tp:
         return {}
@@ -2733,7 +2830,7 @@ def _post_meter(payload: dict, env, sdir: Path | None, room: str | None = None) 
         _meter_stamp(sdir, now, True)
         return {"hookSpecificOutput": {"hookEventName": "PostToolUse",
                                        "additionalContext": _meter_words(m.as_dict())}}
-    out = _speaking(payload, env, sdir, m, resolved, room)
+    out = _speaking(payload, env, sdir, m, resolved, room, then)
     n = _gate_open_count(env) if out and CHAIN_RE.match(str(env.get(CHAIN_VAR) or "")) else 0
     if n and len(json.dumps(_after(out, gate.gate_words(n)))) <= MAX_OUT:
         out = _after(out, gate.gate_words(n))           # nw2 R6: the jobs cross, unwaited
@@ -2741,7 +2838,21 @@ def _post_meter(payload: dict, env, sdir: Path | None, room: str | None = None) 
     return out
 
 
-def _speaking(payload: dict, env, sdir: Path, m, resolved: dict, room: str | None) -> dict:
+def _speaking(payload: dict, env, sdir: Path, m, resolved: dict, room: str | None,
+              then: str | None = None) -> dict:
+    """The CHECKPOINT or EXIT line of a PostToolUse that speaks, then the resolved file's
+    `profile_warning` (pf1 F3) where the whole, and after it `then` (the respawn line in its
+    full form, review 1 F4), else `room`, still fits MAX_OUT; else the line alone, as at the pin."""
+    out = _checkpoint_line(payload, env, sdir, m, resolved, room)
+    w = resolved.get("profile_warning")
+    if not (out and isinstance(w, str) and w):
+        return out
+    new, tail = _after(out, w), then or room
+    return new if len(json.dumps(_after(new, tail) if tail else new)) <= MAX_OUT else out
+
+
+def _checkpoint_line(payload: dict, env, sdir: Path, m, resolved: dict,
+                     room: str | None) -> dict:
     """The CHECKPOINT line of a PostToolUse that speaks (D13); rr5a R4, R5 and review 1's F1:
     a records read that got no answer costs the charter's path alone."""
     if not discipline(resolved.get("session")):                # st1 R5, C1
@@ -3468,7 +3579,7 @@ def subagent_start(payload: dict, env=None) -> dict:
     except Exception:                                   # noqa: BLE001  (H3: a fault is silent)
         return {}
     return {"hookSpecificOutput": {"hookEventName": "SubagentStart",
-                                   "additionalContext": HELPER_START}}
+                                   "additionalContext": _helper_start(payload)}}
 
 
 HANDLERS = {

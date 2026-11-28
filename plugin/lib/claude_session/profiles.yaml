@@ -231,6 +231,23 @@ profiles:
     ceilings: {context: 180000, turns: 400}
     ceilings_1m: {context: 400000, turns: 400}
     helpers: {wait: refuse}
+  # What `agentik session security-review` starts (packet sr1a-review-profile A1): a
+  # defensive, read-only review of the repo it runs in. The coordinator is Opus 5.5, named
+  # in full since the alias moves; every helper runs on `helpers.model`, which the verb pins
+  # by the engine's own variables, and `tiers.build` names it so doctor holds the pin. No
+  # charter: the review writes nothing in the repo, and its run's index is its page.
+  security-review:
+    description: A defensive security review of this repo, at its owner's request. The profile names the coordinator's model and pins every helper to one model; the findings stay in a private folder outside the repo.
+    model: claude-opus-5-5
+    effort: high
+    tiers:
+      build: {model: claude-opus-4-8}
+    posture: signal
+    charter: {required: false}
+    ceilings: {context: 180000, turns: 400}
+    ceilings_1m: {context: 400000, turns: 400}
+    helpers: {wait: refuse, model: claude-opus-4-8}
+    run: {model: claude-opus-5-5}
   # What runs when nothing names a profile, off a launcher (packet st1-starter, entry 10):
   # the shipped defaults with the meter on, and the fields that would ask more of a session
   # off. `charter.discipline` (the one new field; absent is true) is the waiver, set by this
