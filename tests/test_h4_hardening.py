@@ -92,7 +92,7 @@ def test_a5_the_shim_swallows_an_older_launchers_refusal(tmp_path):
     env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "CLAUDE_PLUGIN_ROOT": str(root)}
     r = subprocess.run([str(PLUGIN / "hooks" / "run"), "SubagentStop"], env=env,
                        input='{"session_id": "s"}', capture_output=True, text=True, timeout=60)
-    assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
+    assert (r.returncode, r.stdout, r.stderr) == (0, "{}\n", "")    # bs4a L5: stdout passes
 
 
 # ---- R2: the call file ------------------------------------------------------------------

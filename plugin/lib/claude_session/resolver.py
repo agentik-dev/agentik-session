@@ -80,7 +80,9 @@ GATE_DEFAULTS = {"ntfy_url": None, "ntfy_topic": None, "wall": 5400,
                                 "CLAUDE_PID", "CLAUDE_EFFORT", "CLAUDECODE", "AI_AGENT",
                                 "*_SESSION_ID", "SSH_AUTH_SOCK", "OLDPWD", "SHLVL", "_"],
                  "check_links": [".venv", ".venv-floor"],
-                 "check_age": 21600}
+                 "check_age": 21600,
+                 # hw8 C3: the cleanups the owner unlocks to run unattended, none as shipped
+                 "reclaim_unattended": []}
 DEPENDENT = ("respeak", "relay")
 # agentik-r1 §6.3 c6: the relay's section before the rename. A layer's old key is read as
 # `relay`, and `relay` wins over it in one layer, with a warning; the resolved file carries
@@ -105,8 +107,12 @@ POSTURES = ("off", "signal", "ask", "deny")
 # Packet nw3-helper-wait R1: `helpers` is a mapping whose one key is `wait`, one of these; the
 # PreToolUse hook reads it from the resolved `session` section (hooks.HELPER_WAIT).
 # hw2 H4: `heavy`, a list of command patterns, none where unset (hooks.HELPER_HEAVY).
-HELPERS_KEYS = ("wait", "heavy")
+# hw9 H4: `heavy_read`, the tellings of its tree's log a sitting read clean, 0 where unset.
+HELPERS_KEYS = ("wait", "heavy", "heavy_read")
 HELPER_WAITS = ("allow", "say", "refuse")
+# Packet sr1a-review-profile A2: `model`, the full model id every helper is pinned to (the
+# `security-review` verb exports it as the engine's own variables); none where unset.
+HELPERS_KEYS += ("model",)
 # Packet nw4-launch-room R12: `launch` is a mapping of these; `narrow` of NARROW_KEYS; `kinds`
 # maps each kind to {median, p90}, minutes, the ninth decile at least the median (room.py).
 LAUNCH_KEYS = ("back", "narrow", "kinds")
@@ -585,7 +591,21 @@ def gate_config(env, log=None) -> dict:
         log("gate: max_running is no positive whole number; the default stands")
     _check_keys(g, out, log)
     _budget_keys(g, out, log)
+    _reclaim_keys(g, out, log)
     return out
+
+
+def _reclaim_keys(g: dict, out: dict, log) -> None:
+    """hw8 C3: `reclaim_unattended`, a list of `machine.CLEANUPS` names, duplicates dropped
+    and the order kept; any other value reads as the default, `[]`, one line through `log`."""
+    from .machine import CLEANUPS
+    if "reclaim_unattended" not in g:
+        return
+    v = g["reclaim_unattended"]
+    if isinstance(v, list) and all(isinstance(x, str) and x in CLEANUPS for x in v):
+        out["reclaim_unattended"] = list(dict.fromkeys(v))
+    elif log:
+        log(f"gate: reclaim_unattended is no list of {', '.join(CLEANUPS)}; the default stands")
 
 
 GATE_BUDGETS = ("hold", "observe")      # hw6 B7: `gate.budget`; the gate holds the default
@@ -656,9 +676,17 @@ def _validate(s: dict) -> None:
         raise ResolveError("helpers must be a mapping of " + ", ".join(HELPERS_KEYS))
     if hp.get("wait") not in HELPER_WAITS:
         raise ResolveError(f"helpers.wait must be one of {', '.join(HELPER_WAITS)}")
+    hm = hp.get("model")                  # sr1a A2: a full id, never an alias or a marker
+    if hm is not None and not (isinstance(hm, str) and hm.startswith("claude-")
+                               and "[" not in hm and tiermod.family(hm) is not None
+                               and re.fullmatch(r"claude-[a-z0-9.-]+", hm)):
+        raise ResolveError("helpers.model must be a full model id, such as claude-opus-4-8")
     hv = hp.get("heavy", [])              # hw2 H4
     if not isinstance(hv, list) or not all(isinstance(x, str) for x in hv):
         raise ResolveError("helpers.heavy must be a list of strings")
+    hr = hp.get("heavy_read", 0)          # hw9 H4
+    if not isinstance(hr, int) or isinstance(hr, bool) or hr < 0:
+        raise ResolveError("helpers.heavy_read must be a whole number of 0 or more")
     _validate_launch(s.get("launch"))     # packet nw4-launch-room R12
     cp = s.get("checkpoint_at")
     if not isinstance(cp, (int, float)) or isinstance(cp, bool) or not 0 < cp <= 1:

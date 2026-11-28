@@ -284,10 +284,10 @@ def test_switch_on_a_marker_per_event_the_shims_exits_and_after_rm_none(box):
     for i, event in enumerate(EVENTS, 1):
         r = box.hook(event)
         assert box.marks()[-1:] == [event] and len(box.marks()) == i
-        if event in SWALLOWED:
-            assert (r.returncode, r.stdout) == (0, ""), event
-        elif event == "PreCompact":
+        if event in ("PreCompact", "Stop"):     # bs4a L5: the shim keeps Stop's stdout, as PreCompact's
             assert (r.returncode, r.stdout) == (0, "{}\n"), event
+        elif event in SWALLOWED:
+            assert (r.returncode, r.stdout) == (0, ""), event
         else:
             assert (r.returncode, r.stdout) == (2, "{}\n"), event
     box.switch.unlink()
@@ -562,6 +562,11 @@ READERS = {
                                lambda m, d: m["hooks"]._small_json(d / "activity.json")),
     ("hooks", "_regular_json"): ("resolved.json", RESOLVED,           # packet nw3, brief 2 R2
                                  lambda m, d: m["hooks"]._regular_json(d / "resolved.json")),
+    ("hooks", "_heavy_telling"): (                                    # packet hw9, review 1 G5
+        "l.jsonl", {"at": 1.0, "tree": "/t", "session": S, "agent": "a", "entries": ["make *"],
+                    "line": "make check", "cwd": "/t", "act": "told"},
+        lambda m, d: m["hooks"]._heavy_telling((d / "l.jsonl").read_text().strip(), "/t",
+                                               ["make *"])),
     ("hooks", "_unconfirmed_line"): (                                 # packet rc1, R2
         "state/agentik-session/sessions/%s/respawn.json" % S,
         {"session": S, "charter": "/w/c.md", "charter_sha256": "0" * 64, "written": 1.0,
@@ -632,7 +637,8 @@ NOT_STATE = {("__init__", "_pin"), ("admission", "decode"), ("chain", "_checks")
              ("doctor", "_suite_sources"),          # fk3 R1: the suite's answer, no state
              ("hooks", "_with_changed"),            # gc1 R3: a copy of the output, no state
              ("records", "_read"),                  # rr5a R2: the resolver child's answer, no state
-             ("admission", "api_part")}             # al5-band: the API lane's record, not this tool's
+             ("admission", "api_part"),             # al5-band: the API lane's record, not this tool's
+             ("schedule", "_rows")}                 # sq3 S5: another tool's printed rows, no state
 
 
 def test_the_table_names_every_reader():
