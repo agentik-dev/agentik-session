@@ -284,10 +284,10 @@ def test_switch_on_a_marker_per_event_the_shims_exits_and_after_rm_none(box):
     for i, event in enumerate(EVENTS, 1):
         r = box.hook(event)
         assert box.marks()[-1:] == [event] and len(box.marks()) == i
-        if event in SWALLOWED:
-            assert (r.returncode, r.stdout) == (0, ""), event
-        elif event == "PreCompact":
+        if event in ("PreCompact", "Stop"):     # bs4a L5: the shim keeps Stop's stdout, as PreCompact's
             assert (r.returncode, r.stdout) == (0, "{}\n"), event
+        elif event in SWALLOWED:
+            assert (r.returncode, r.stdout) == (0, ""), event
         else:
             assert (r.returncode, r.stdout) == (2, "{}\n"), event
     box.switch.unlink()
@@ -632,7 +632,8 @@ NOT_STATE = {("__init__", "_pin"), ("admission", "decode"), ("chain", "_checks")
              ("doctor", "_suite_sources"),          # fk3 R1: the suite's answer, no state
              ("hooks", "_with_changed"),            # gc1 R3: a copy of the output, no state
              ("records", "_read"),                  # rr5a R2: the resolver child's answer, no state
-             ("admission", "api_part")}             # al5-band: the API lane's record, not this tool's
+             ("admission", "api_part"),             # al5-band: the API lane's record, not this tool's
+             ("schedule", "_rows")}                 # sq3 S5: another tool's printed rows, no state
 
 
 def test_the_table_names_every_reader():
