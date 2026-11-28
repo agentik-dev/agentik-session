@@ -1401,6 +1401,92 @@ def _held(tool: str, told: tuple | None, posture) -> dict | None:
     return None
 
 
+# Packet sr2-reviewer: the `security-reviewer` type reads one area of the repo and writes one
+# report, `<slug>.md` directly in the folder AGENTIK_SECURITY_RUN names (sr1's verb sets it).
+REVIEWER = "security-reviewer"
+REVIEWER_RUN = "AGENTIK_SECURITY_RUN"
+REVIEWER_TOOLS = ("Read", "Grep", "Glob", "Write")
+REVIEWER_AREAS = ("trust", "secrets", "input", "supply", "automation")
+REVIEWER_WRITE_NOTE = "agentik-session: denied a security reviewer's write outside the run's folder."
+REVIEWER_WRITE_DENY = (
+    "agentik-session: a security reviewer writes only its report in the run's folder "
+    "(AGENTIK_SECURITY_RUN), as <folder>/<area>.md for one of the areas " + ", ".join(
+        REVIEWER_AREAS) + ", so a finding stays out of every repo and nothing else is "
+    "changed: {why}.")
+REVIEWER_TOOL_DENY = (
+    "agentik-session: a security reviewer uses only Read, Grep, Glob and Write, so it reaches "
+    "no shell, no network and no other helper: {tool} is denied.")
+REVIEWER_TOOL_NOTE = "agentik-session: denied a security reviewer's {tool} call."
+REVIEWER_ALLOW = "agentik-session: a security reviewer's report in the run's folder."
+HELPER_CLOSING = {                      # sr2 R4b: a type's own closing, in HELPER_LAST's place
+    REVIEWER: (
+        "Your last message is at most six lines: the report's path, its state, and its counts "
+        "by severity (critical, high, medium, low). It holds no line for a finding and no "
+        "finding's words: the findings are in the report alone."),
+}
+
+
+def _agent_is(payload: dict, name: str) -> bool:
+    """A helper's (agent_id) call whose `agent_type`, after its last `:`, is `name`: so
+    `session:security-reviewer` and a bare `security-reviewer` are one type."""
+    kind = payload.get("agent_type")
+    return bool(payload.get("agent_id")) and isinstance(kind, str) and \
+        kind.rsplit(":", 1)[-1] == name
+
+
+def _helper_start(payload: dict) -> str:
+    """SubagentStart's paragraph: HELPER_START, with HELPER_LAST swapped for the type's own
+    closing where HELPER_CLOSING has one; every other type's text is HELPER_START itself."""
+    for name, closing in HELPER_CLOSING.items():
+        if _agent_is(payload, name):
+            return HELPER_START[:-len(HELPER_LAST)] + closing
+    return HELPER_START
+
+
+def _reviewer_write(payload: dict, env) -> dict | None:
+    """Packet sr2-reviewer R4, in any posture: a `security-reviewer` helper's call of any tool
+    but Read, Grep, Glob and Write is denied; its Write is allowed (asking nobody) where
+    AGENTIK_SECURITY_RUN is an absolute, existing folder and the target's real path is
+    `<area>.md` directly in that folder's real path, and denied anywhere else, a symlink or
+    `..` out of the folder included, and so is a hard link or a folder at the report's name.
+    A fault denies. Any other call: None, reading nothing."""
+    if not _agent_is(payload, REVIEWER):
+        return None
+    tool = payload.get("tool_name") or ""
+    if tool not in REVIEWER_TOOLS:
+        name = tool if isinstance(tool, str) and tool else "this tool"
+        return _deny(REVIEWER_TOOL_DENY.format(tool=name), REVIEWER_TOOL_NOTE.format(tool=name))
+    if tool != "Write":
+        return None
+    try:
+        run = env.get(REVIEWER_RUN)
+        target = (payload.get("tool_input") or {}).get("file_path")
+        if not run:
+            why = f"{REVIEWER_RUN} is not set"
+        elif not os.path.isabs(run):
+            why = f"{REVIEWER_RUN} is not an absolute path"
+        elif not os.path.isdir(run):
+            why = f"{REVIEWER_RUN} names no folder"
+        elif not isinstance(target, str) or not os.path.isabs(target):
+            why = "the target is not an absolute path"
+        else:
+            real = Path(os.path.realpath(target))
+            if real.parent != Path(os.path.realpath(run)):
+                why = "the target is outside the run's folder"
+            elif real.suffix != ".md" or real.stem not in REVIEWER_AREAS:
+                why = "the target is not an area's report"
+            elif os.path.lexists(real) and not (os.path.isfile(real)
+                                                and os.lstat(real).st_nlink == 1):
+                why = "the target is not one file of its own (a folder, a device or a hard link)"
+            else:
+                return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                               "permissionDecision": "allow",
+                                               "permissionDecisionReason": REVIEWER_ALLOW}}
+    except Exception as e:                              # noqa: BLE001  (R4: a fault denies)
+        why = f"the rule's read failed ({type(e).__name__}) and fails closed"
+    return _deny(REVIEWER_WRITE_DENY.format(why=why), REVIEWER_WRITE_NOTE)
+
+
 def pre_tool_use(payload: dict, env=None) -> dict:
     """The spawn gate (§2.2): under `ask` or `deny`, a spawn in the late zones
     asks, and under `deny` one in the reserve is refused. A subagent's call: {}.
@@ -1431,6 +1517,9 @@ def pre_tool_use(payload: dict, env=None) -> dict:
             },
             "systemMessage": "agentik-session: denied a helper's charter open or close.",
         }
+    held = _reviewer_write(payload, os.environ if env is None else env)   # sr2 R4
+    if held is not None:
+        return held
     tool = payload.get("tool_name") or ""
     warn = None
     if tool in SPAWNING_TOOLS:       # wfd, wfg: any posture, a helper's too, no call opened
@@ -3436,7 +3525,7 @@ def subagent_start(payload: dict, env=None) -> dict:
     except Exception:                                   # noqa: BLE001  (H3: a fault is silent)
         return {}
     return {"hookSpecificOutput": {"hookEventName": "SubagentStart",
-                                   "additionalContext": HELPER_START}}
+                                   "additionalContext": _helper_start(payload)}}
 
 
 HANDLERS = {
