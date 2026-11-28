@@ -83,19 +83,43 @@ def test_r2_a_train_result_proves(c, tail):
     assert c.bare_main() == s
 
 
+def octopus(c):
+    """(M0, the cars' shas, S): b1 merged on main, then b2 with a third car in one merge."""
+    m0 = c.sha("main")
+    c.git(c.repo, "switch", "-q", "-c", "b1", m0)
+    shas = [c.commit("the work of b1", {"b1.txt": "b1\n"})]
+    c.git(c.repo, "switch", "-q", "main")
+    c.git(c.repo, "merge", "-q", "--no-ff", "-m", "Merge b1: made up", "b1")
+    cut = c.sha("main")
+    for b in ("b2", "b3"):
+        c.git(c.repo, "switch", "-q", "-c", b, cut)
+        shas.append(c.commit("the work of " + b, {b + ".txt": b + "\n"}))
+    c.git(c.repo, "switch", "-q", "main")
+    c.git(c.repo, "merge", "-q", "--no-ff", "-m", "Merge b2 and b3: made up", "b2", "b3")
+    return m0, shas[:2], c.sha("main")
+
+
 @pytest.mark.parametrize("case", ["past", "prefix", "count", "head", "car", "makefiles", "red",
-                                  "one"])
+                                  "one", "exit", "repo", "argv", "one car", "check id",
+                                  "three parents"])
 def test_r2_near_misses_prove_nothing(c, case):
-    m0, shas, s = trained(c)
+    m0, shas, s = octopus(c) if case == "three parents" else trained(c)
     text, over = "train crate: ok {s}, 2 cars, check {gid}", {}
     if case == "past":
         c.commit("past the tip", {"p.txt": "p\n"})
     text = {"prefix": "train crate: ok {p}, 2 cars, check {gid}",
             "count": "train crate: ok {s}, 3 cars, check {gid}",
-            "red": "train crate: red remove exit 1, at b1, main at {s}, check {gid}"}.get(case, text)
+            "red": "train crate: red remove exit 1, at b1, main at {s}, check {gid}",
+            "one car": "train crate: ok {s}, 1 cars, check {gid}",
+            "check id": "train crate: ok {s}, 2 cars, check 20261114-000000-9"}.get(case, text)
+    cmd = train_command(c, shas)
+    # Review 1 G2: each of the six below proves S on a head that skips its one condition.
     over = {"head": {"head": shas[0]}, "car": {"command": train_command(c, shas[::-1])},
             "makefiles": {"make_env": ["MAKEFILES"]},
-            "one": {"command": train_command(c, shas)[:-3]}}.get(case, over)
+            "one": {"command": cmd[:-3]}, "exit": {"exit": 1}, "repo": {"repo": str(c.tmp)},
+            "argv": {"command": ["/bin/made-up"] + cmd[1:]},
+            "one car": {"command": cmd[:-6] + cmd[-3:], "head": c.sha("main~1")},
+            }.get(case, over)
     train_result(c, m0, shas, s, text, **over)
     rc, out, err = c.publish(str(c.repo))
     assert (rc, out) == (1, line(c, "red proof exit 1")), err
