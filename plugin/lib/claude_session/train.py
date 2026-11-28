@@ -322,19 +322,25 @@ def main_at(repo):
 
 def land_cars(repo, cars, name, gid, first=None):
     """R8: each car's cleanup in order, whatever an earlier car's gave; the first red and its
-    car, or None."""
-    global CLEANING
+    car, or None. A cut in a car's cleanup (sq2b R5) is that car's red line; `on_cut` has set
+    SIGTERM aside, so every later car's cleanup still runs, and the cut is raised after the loop,
+    at its car, so the train's line is the last."""
+    global CLEANING, CAR
     CLEANING = True
+    cut = None
     for car in cars:
         try:
             cleanup(repo, car, name, gid)
         except land.Red as red:
-            if red.step == "cut":
-                raise
             if red.note:
                 note(red.note)
             print("land %s: red %s exit %d" % (name, red.step, red.code), flush=True)
             first = first or (red, car.branch)
+            if red.step == "cut" and not cut:
+                cut = (red, car.branch)
+    if cut:
+        CAR = cut[1]
+        raise cut[0]
     return first
 
 

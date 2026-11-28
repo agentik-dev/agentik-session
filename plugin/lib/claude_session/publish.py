@@ -93,6 +93,22 @@ unchanged. After its ok land line the caller runs a repo's turn here for that re
 publish line follows the land line; the exit is the land's when it is red, else the publish's.
 After a red land line nothing is pushed. With `--dry-run` too, land's dry lines, then the dry
 publish line. Any other error is `red <step> exit 1` at the step reached, its reason a note.
+
+A train (packet sq2b-train-publish) proves S as well, read first in `proof`'s loop: `exit` 0,
+`repo` this checkout, `make_env` a list that holds no `MAKEFILES`, `command` the one `gate
+train` queues, whole (`gate.self_argv()`, `gate train --in-job`, this checkout, then two or
+more triples of branch, sha and merge file), and its log's last train line of this repo
+(`gate.last_line` with `train <name>: `, so every land line is skipped) is `train <name>: ok
+<S>, <n> cars[, range not scanned], check <id>`, S whole and never a prefix, n the triples'
+count, id the result's. Then n first-parent steps down from S: each commit has exactly two
+parents, the n-th's first parent is the result's `head`, and the second parent of the k-th
+merge from the bottom is car k's sha or descends from it (`merge-base --is-ancestor`, the sha
+resolved as an object name alone). A train's red line, after its fast-forward too, proves
+nothing. The note is `the train <id>, main's head its last merge`. `gate train --push
+[--install]` refuses as `gate land --push` does, as `train ?: red caller exit 1` or `train ?:
+red usage exit 2` with `--in-job`, before it queues; after its ok train line the caller runs one
+turn here for that repo, the publish line after the train's, the exit the train's when red,
+else the publish's or the install's. A train of one is `gate land`, the flags passed to it.
 """
 
 from __future__ import annotations
@@ -194,6 +210,45 @@ def landing_proves(doc, repo, name, s, parents):
             and _tree(repo, second) is not None and _tree(repo, second) == _tree(repo, s))
 
 
+def train_proves(doc, repo, name, s):
+    """A train's result proves S (packet sq2b-train-publish, R2): see the docstring's `gate
+    train --push` paragraph."""
+    command, log, gid, head = (doc.get(k) for k in ("command", "log", "id", "head"))
+    if not (_zero(doc.get("exit")) and _same(doc.get("repo"), repo) and _strs(command)
+            and isinstance(log, str) and isinstance(gid, str) and isinstance(head, str)):
+        return False
+    made = doc.get("make_env")
+    if not (_strs(made) and "MAKEFILES" not in made):
+        return False
+    own = [*gate.self_argv(), *gate.TRAIN_JOB]
+    words = command[len(own):]
+    if not (command[:len(own)] == own and len(words) >= 7 and (len(words) - 1) % 3 == 0
+            and _same(words[0], repo)):
+        return False
+    shas = words[2::3]
+    prefix = "train %s: " % name
+    parts = (gate.last_line(log, gid, prefix) or "")[len(prefix):].split(", ")
+    if len(parts) == 4 and parts[2] == "range not scanned":
+        del parts[2]
+    if parts != ["ok " + s, "%d cars" % len(shas), "check " + gid]:
+        return False
+    at = s
+    for car in reversed(shas):
+        code, out = land.read(repo, "rev-list", "--parents", "-n", "1", at)
+        parents = out.split()[1:] if code == 0 else []
+        if len(parents) != 2:
+            return False
+        car = car.lower()
+        # An object name alone, as a landing's: a ref named as the word is never read.
+        code, named = land.read(repo, "rev-parse", "--disambiguate=" + car) \
+            if PREFIX.match(car) else (1, "")
+        if code != 0 or len(named.split()) != 1 or land.read(
+                repo, "merge-base", "--is-ancestor", named.split()[0], parents[1])[0] != 0:
+            return False
+        at = parents[0]
+    return at == head
+
+
 def check_proves(doc, repo, s):
     """A check's result proves S: see the docstring's `proof`."""
     dirty = doc.get("dirty")
@@ -277,6 +332,8 @@ def proof(root, repo, name, s):
     code, out = land.read(repo, "rev-list", "--parents", "-n", "1", s)
     parents = out.split()[1:] if code == 0 else []
     for gid, doc in results(root):
+        if train_proves(doc, repo, name, s):
+            return "the train %s, main's head its last merge" % gid
         if landing_proves(doc, repo, name, s, parents):
             return "the landing %s, main's head its merge" % gid
         if check_proves(doc, repo, s):
