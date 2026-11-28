@@ -639,7 +639,7 @@ NOT_STATE = {("__init__", "_pin"), ("admission", "decode"), ("chain", "_checks")
              ("records", "_read"),                  # rr5a R2: the resolver child's answer, no state
              ("admission", "api_part"),             # al5-band: the API lane's record, not this tool's
              ("schedule", "_rows"),                 # sq3 S5: another tool's printed rows, no state
-             ("security", "helper_models")}         # sr1b G2: the helpers' transcripts, no state
+             ("security", "_line_model")}           # sr1b G2: a helper's transcript line, no state
 
 
 def test_the_table_names_every_reader():

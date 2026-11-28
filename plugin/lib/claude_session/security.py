@@ -264,13 +264,78 @@ def matches(model, pin: str) -> bool:
         model.startswith(pin + "-") and tail.isascii() and tail.isdigit()))
 
 
+_SHOWN = re.compile(r"[^A-Za-z0-9_.:/-]")
+
+
+def shown(text: object, limit: int = 128) -> str:
+    """sr1b review 1 V3: a file's name or path as a printed line may hold it: every character
+    but a letter, a digit and `_.:/-` replaced by `?` (a newline, an escape, a space), cut to
+    `limit`, so the line stays one line and plants no words."""
+    return _SHOWN.sub("?", str(text))[:limit] or "?"
+
+
+def _helper_bytes(f: Path, total: int) -> tuple:
+    """V4: (the bytes of helper file `f`, the running total), read only where `f` is a
+    regular file, opened without following a link and without blocking; Unread else."""
+    try:
+        fd = os.open(f, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    except OSError as e:
+        raise Unread(f"{shown(f.name)} unreadable ({type(e).__name__})") from None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise Unread(f"{shown(f.name)} is not a regular file")
+        total += st.st_size
+        if total > HELPER_BOUND:
+            raise Unread(f"the helpers' files pass {HELPER_BOUND >> 20} MB together")
+        chunks, got = [], 0
+        while got <= st.st_size:
+            b = os.read(fd, 1 << 20)
+            if not b:
+                break
+            chunks.append(b)
+            got += len(b)
+        return b"".join(chunks), total
+    except OSError as e:
+        raise Unread(f"{shown(f.name)} unreadable ({type(e).__name__})") from None
+    finally:
+        os.close(fd)
+
+
+def _line_model(raw: bytes, name: str):
+    """V1: the model id an `assistant` line names, None for any other line; Unread where the
+    line is not a JSON object of UTF-8 text, or an `assistant` line's model is not a text."""
+    try:
+        obj = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError):
+        raise Unread(f"{name} holds a line that is not JSON of UTF-8 text") from None
+    if not isinstance(obj, dict) or not isinstance(obj.get("type", ""), str):
+        raise Unread(f"{name} holds a line whose type is not a text")
+    if obj.get("type") != "assistant":
+        return None
+    msg = obj.get("message")
+    m = msg.get("model") if isinstance(msg, dict) else None
+    if not (isinstance(m, str) and m):
+        raise Unread(f"{name} holds an assistant line whose model is not a text")
+    return m
+
+
 def helper_models(transcript_path) -> dict:
     """sr1b G2, P2: {agent id: [model ids, first seen first]} of each helper of the session
     whose transcript is `transcript_path`, found as the meter finds them
     (`<its folder>/<its stem>/subagents/agent-*.jsonl`; a helper's own file names its
     folder): every `assistant` line's `message.model`, `<synthetic>` skipped, no content
-    kept. A helper with no model line yet is left out. Raises Unread where a file cannot be
-    read or the files pass HELPER_BOUND together."""
+    kept. A helper with no model line yet (every line read, none an assistant's) is left out.
+    Raises Unread where the transcript is not an absolute path to a regular file (V2), a
+    helper's file is not a regular file or a line of it cannot be read (V1, V4), or the files
+    pass HELPER_BOUND together. The proof fails closed."""
+    if not (isinstance(transcript_path, str) and os.path.isabs(transcript_path)):
+        raise Unread("the transcript path is not an absolute path")
+    try:
+        if not stat.S_ISREG(os.lstat(transcript_path).st_mode):
+            raise Unread("the transcript path names no regular file")
+    except (OSError, ValueError):
+        raise Unread("the transcript path names no file") from None
     path = Path(transcript_path)
     sub = (path.parent if path.parent.name == "subagents"
            else path.parent / path.stem / "subagents")
@@ -278,27 +343,13 @@ def helper_models(transcript_path) -> dict:
         return {}
     out, total = {}, 0
     for f in sorted(sub.glob("agent-*.jsonl")):
-        try:
-            with open(f, "rb") as fh:
-                total += os.fstat(fh.fileno()).st_size
-                if total > HELPER_BOUND:
-                    raise Unread(f"the helpers' files pass {HELPER_BOUND >> 20} MB together")
-                data = fh.read(HELPER_BOUND + 1)
-        except OSError as e:
-            raise Unread(f"{f.name} unreadable ({type(e).__name__})") from None
-        ids = []
+        data, total = _helper_bytes(f, total)
+        name, ids = shown(f.name), []
         for raw in data.splitlines():
-            if b'"assistant"' not in raw:
+            if not raw.strip():
                 continue
-            try:
-                obj = json.loads(raw)
-            except (ValueError, RecursionError):
-                continue
-            msg = obj.get("message") if isinstance(obj, dict) else None
-            if not isinstance(msg, dict) or obj.get("type") != "assistant":
-                continue
-            m = msg.get("model")
-            if isinstance(m, str) and m and m != "<synthetic>" and m not in ids:
+            m = _line_model(raw, name)
+            if m is not None and m != "<synthetic>" and m not in ids:
                 ids.append(m)
         if ids:
             out[f.stem[len("agent-"):]] = ids

@@ -1936,7 +1936,7 @@ def _security_models(args) -> int:
         _die(f"{name}: takes --transcript <path> alone", 2)
     env = os.environ
     if args.transcript:
-        tp = args.transcript
+        tp = os.path.abspath(args.transcript)          # V2: the reader takes an absolute path
         sid = os.path.splitext(os.path.basename(tp))[0]
     else:
         sid = sessionconfig.session_id()
@@ -1947,7 +1947,8 @@ def _security_models(args) -> int:
         t = m.get("transcript") if isinstance(m, dict) else None
         tp = t.get("path") if isinstance(t, dict) else None
     if not (isinstance(tp, str) and tp and os.path.isfile(tp)):
-        _die(f"{name}: no transcript " + (f"at {tp}" if isinstance(tp, str) and tp else
+        _die(f"{name}: no transcript " + (f"at {security.shown(tp, 256)}"
+                                          if isinstance(tp, str) and tp else
                                           "named by this session's meter.json"), 2)
     pin = hooks._session_pin(sid, env)
     if not pin:
