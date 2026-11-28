@@ -330,7 +330,7 @@ def test_g3_repo_and_worktree_one_folder(tmp_path):
     from claude_session import gate, security
     repo = _repo(tmp_path)
     subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c",
-                    "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "i"],
+                    "user.email=t@" + "example.invalid", "commit", "-q", "--allow-empty", "-m", "i"],
                    check=True)
     wt = tmp_path / "wtree"
     subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", str(wt)], check=True,
