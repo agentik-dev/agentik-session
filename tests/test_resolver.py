@@ -424,7 +424,9 @@ def test_gate_config_reads_the_user_layer_alone(world):
     # nw5 brief 2 R2: check_drop's default is the names that differ by session or by process.
     drop = ["DECISIONS_BASE", "CLAUDE_CODE_*", "CLAUDE_SESSION_*", "CLAUDE_PID", "CLAUDE_EFFORT",
             "CLAUDECODE", "AI_AGENT", "*_SESSION_ID", "SSH_AUTH_SOCK", "OLDPWD", "SHLVL", "_"]
-    check = {"check_drop": drop, "check_links": [".venv", ".venv-floor"], "check_age": 21600}
+    # hw8 C3: reclaim_unattended ships empty, so the whole default mapping holds it.
+    check = {"check_drop": drop, "check_links": [".venv", ".venv-floor"], "check_age": 21600,
+             "reclaim_unattended": []}
     assert resolver.gate_config(env) == {"ntfy_url": None, "ntfy_topic": None, "wall": 5400,
                                          **check}
     put("repo", "gate:\n  ntfy_url: https://repo.invalid\n  ntfy_topic: r\n  check_age: 5\n")
