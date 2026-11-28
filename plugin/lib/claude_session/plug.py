@@ -38,6 +38,7 @@ SECRETS = ("gate.ntfy_topic",)
 LIVE = ("posture",)                        # `set posture`: the next read holds it
 LIVE_PREFIX = ("gate.", "reconcile.")      # gate_config and the reconciler read files each run
 TYPES = {"checkpoint_at": "number", "tools": "list", "plugins": "list", "verify": "string",
+         "helpers.model": "string",
          "charter.dir": "path", "gate.ntfy_url": "string", "gate.ntfy_topic": "secret",
          "gate.wall": "integer", "gate.load_ceiling": "number", "gate.max_running": "integer",
          "ceilings.context": "integer", "ceilings.turns": "integer",
@@ -92,6 +93,7 @@ SUMMARIES = {
     "respawn.settle": "The seconds `run` waits after a turn ends before it respawns the sitting.",
     "run.prompt": "The first prompt a bare `run` or `akt` sends, and adds after arguments that carry none.",
     "run.model": "The --model a `run` or `akt` adds where its arguments name none; null adds none.",
+    "helpers.model": "The full model id every helper runs on; `security-review` pins it at launch.",
     "priority.enabled": "Whether the session is given the priority levels S1 to S4.",
     "priority.levels.*": "The words the session is given for this priority level.",
     "pacing.enabled": "Whether the session is given the pacing rules.",

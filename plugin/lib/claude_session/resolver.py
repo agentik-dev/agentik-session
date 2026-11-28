@@ -107,6 +107,9 @@ POSTURES = ("off", "signal", "ask", "deny")
 # hw2 H4: `heavy`, a list of command patterns, none where unset (hooks.HELPER_HEAVY).
 HELPERS_KEYS = ("wait", "heavy")
 HELPER_WAITS = ("allow", "say", "refuse")
+# Packet sr1a-review-profile A2: `model`, the full model id every helper is pinned to (the
+# `security-review` verb exports it as the engine's own variables); none where unset.
+HELPERS_KEYS += ("model",)
 # Packet nw4-launch-room R12: `launch` is a mapping of these; `narrow` of NARROW_KEYS; `kinds`
 # maps each kind to {median, p90}, minutes, the ninth decile at least the median (room.py).
 LAUNCH_KEYS = ("back", "narrow", "kinds")
@@ -653,6 +656,10 @@ def _validate(s: dict) -> None:
         raise ResolveError("helpers must be a mapping of " + ", ".join(HELPERS_KEYS))
     if hp.get("wait") not in HELPER_WAITS:
         raise ResolveError(f"helpers.wait must be one of {', '.join(HELPER_WAITS)}")
+    hm = hp.get("model")                  # sr1a A2: a full id, never an alias or a marker
+    if hm is not None and not (isinstance(hm, str) and hm.startswith("claude-")
+                               and "[" not in hm and tiermod.family(hm) is not None):
+        raise ResolveError("helpers.model must be a full model id, such as claude-opus-4-8")
     hv = hp.get("heavy", [])              # hw2 H4
     if not isinstance(hv, list) or not all(isinstance(x, str) for x in hv):
         raise ResolveError("helpers.heavy must be a list of strings")

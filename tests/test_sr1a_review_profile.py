@@ -61,7 +61,6 @@ def _today():
 def test_a1_profile_resolves(tmp_path):
     repo, env = _repo(tmp_path), _env(tmp_path)
     s = resolve(repo, SID, env, profile="security-review").sections["session"]
-    o = resolve(repo, SID, env, profile="orchestrator-opus").sections["session"]
     d = resolve(repo, SID, env).sections["session"]
     assert s["profile"] == "security-review"
     assert s["model"] == LEAD and s["run"]["model"] == LEAD and s["effort"] == "high"
@@ -70,7 +69,9 @@ def test_a1_profile_resolves(tmp_path):
     assert s["tiers"]["design"] == d["tiers"]["design"]          # ruling 3: build alone
     assert s["posture"] == "signal" and s["charter"]["required"] is False
     assert s["helpers"]["wait"] == "refuse" and s["helpers"]["model"] == PIN
-    assert s["ceilings"] == o["ceilings"] and s["ceilings_1m"] == o["ceilings_1m"]
+    known = resolver.load_profiles(env)[1]                     # as stated, not per window
+    sr, oo = known["security-review"], known["orchestrator-opus"]
+    assert sr["ceilings"] == oo["ceilings"] and sr["ceilings_1m"] == oo["ceilings_1m"]
 
 
 # ---- line 2: the key (A2) ------------------------------------------------------------------
