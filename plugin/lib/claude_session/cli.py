@@ -2884,7 +2884,13 @@ def build_parser() -> argparse.ArgumentParser:
     mft.add_argument("--mem", type=_positive_int, required=True, metavar="MB")
     mrc = msub.add_parser("reclaim", help="with --dry-run, the disk's known consumers by kind "
                                           "and what auto and idle would free; it removes "
-                                          "nothing")
+                                          "nothing",
+                          description="With --dry-run, the disk's known consumers by kind and "
+                                      "what auto and idle would free; it removes nothing. "
+                                      "Each row names its cleanup and the exact command it "
+                                      "would run, and gate.reclaim_unattended lists the "
+                                      "cleanups the owner unlocks to run unattended, none as "
+                                      "shipped.")
     mrc.add_argument("--dry-run", action="store_true")
     mrc.add_argument("--json", action="store_true")
     mc.set_defaults(func=cmd_machine)
@@ -3031,17 +3037,29 @@ def cmd_machine(args) -> int:
     if args.machine_verb == "reclaim":
         roots.setdefault("gocache", machine.gocache(machine.default_probe()))
         faults: list = []
-        rows = machine.consumers(roots, faults=faults)
+        unlocked = resolver.gate_config(env, log=lambda text: print(
+            f"agentik-session: {text}", file=sys.stderr))["reclaim_unattended"]
+        rows = machine.consumers(roots, faults=faults, cleanups=True)
+        for r in rows:                                  # hw8 C4, C6: asked, never run
+            r["unattended"] = machine.unattended(r, unlocked)
         sums = machine.reclaimable(rows)
         if args.json:
             print(json.dumps({"schema": MACHINE_SCHEMA, "consumers": rows, "kinds": sums,
-                              "faults": faults}, indent=2))
+                              "unlocked": unlocked, "faults": faults}, indent=2))
             return 0
         for kind in machine.KINDS:
             print(f"{kind}: {sums[kind]['count']}, {sums[kind]['gb']:g} GB")
             for r in (x for x in rows if x["kind"] == kind):
                 gb = "unknown" if r["gb"] is None else f"{r['gb']:g} GB"
                 print(f"  {_home_short(r['path'], roots['home'])} {gb}: {r['what']}")
+                if r["cleanup"] is None:                # hw8 C5
+                    print("    cleanup: none; never removed")
+                    continue
+                print(f"    cleanup: {r['cleanup']}; unattended: "
+                      f"{'yes' if r['unattended'] else 'no'}")
+                for argv in r["commands"]:
+                    print(f"    run: {shlex.join(argv)}")
+        print(f"unlocked to run unattended: {', '.join(unlocked) or 'none'}")
         free = round(sums["auto"]["gb"] + sums["idle"]["gb"], 1)
         print(f"would free: {free:g} GB (auto and idle); a dry run, nothing removed")
         for f in faults:

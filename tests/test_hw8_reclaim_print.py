@@ -8,6 +8,7 @@ import os
 import shlex
 import time
 from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
 
 import pytest
 
@@ -248,3 +249,14 @@ def test_f12_a_linked_gate_id_is_not_followed(tmp_path):
     assert rows[0]["what"] == "0 gate results past 14 days" and rows[0]["gb"] == 0.0
     assert rows[0]["commands"] == []
     assert (outside / "big").exists()
+
+
+# ---- C7: the words -------------------------------------------------------------------------
+
+def test_c7_words():
+    rc, out, _ = run("machine", "reclaim", "--help")
+    assert rc == 0 and "gate.reclaim_unattended lists the cleanups the owner" in " ".join(
+        out.split())
+    skill = (Path(__file__).resolve().parents[1] / "plugin" / "skills" / "machine"
+             / "SKILL.md").read_text()
+    assert "its command, never yours to run" in skill and len(skill.encode()) < 1200
