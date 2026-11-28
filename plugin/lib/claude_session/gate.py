@@ -516,19 +516,19 @@ def land_branch(command) -> str | None:
 
 
 def train_branches(command) -> list[str] | None:
-    """The branches of a train's job, in order: a command holding `gate train --in-job`, then
-    a repo and two or more triples of branch, sha and merge file, each a non-empty string
-    (packet sq2a-train, R1); else None."""
-    if not isinstance(command, list):
+    """The branches of a train's job, in order: the command a runner's argv, then `gate train
+    --in-job` at once, as `check_worktree` reads its own, then a repo and two or more triples
+    of branch, sha and merge file, each a non-empty string (packet sq2a-train, R1; build 2,
+    T3); else None, so a command that only holds the words is no train."""
+    n = len(self_argv())
+    if not isinstance(command, list) or not _runner_argv(command[:n]) \
+            or tuple(command[n:n + len(TRAIN_JOB)]) != TRAIN_JOB:
         return None
-    for i in range(len(command) - 2):
-        if tuple(command[i:i + 3]) == TRAIN_JOB:
-            words = command[i + 3:]
-            if len(words) < 7 or (len(words) - 1) % 3 \
-                    or not all(isinstance(w, str) and w for w in words):
-                return None
-            return words[1::3]
-    return None
+    words = command[n + len(TRAIN_JOB):]
+    if len(words) < 7 or (len(words) - 1) % 3 \
+            or not all(isinstance(w, str) and w for w in words):
+        return None
+    return words[1::3]
 
 
 def _runner_argv(words) -> bool:
@@ -2267,7 +2267,8 @@ def command_kind(command) -> str:
     if not isinstance(command, list):
         return ""
     argv = [str(c) for c in command]
-    if any(tuple(argv[i:i + 3]) in (LAND_JOB, TRAIN_JOB) for i in range(len(argv) - 2)):
+    if any(tuple(argv[i:i + 3]) == LAND_JOB for i in range(len(argv) - 2)) \
+            or train_branches(command) is not None:
         return "gate land"
     if any(tuple(argv[i:i + 4]) == CHECK_JOB for i in range(len(argv) - 3)):
         return "make check"         # nw5 R3: it is that run, and shares its estimate

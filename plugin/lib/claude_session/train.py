@@ -9,7 +9,7 @@ Each car is a branch, its head's sha and its merge file, in the order given; a t
 
 1. The reads, each red naming its car: each merge file (`require_merge_text`); main
    (`require_main`), then its commit, M0; each car's worktree, on one `worktrees` read, and its
-   sha (`require_sha`: the branch's head, not on main).
+   sha (`require_sha`: the branch's head, not on main, and no earlier car's).
 2. A scratch worktree, `git worktree add -q --detach <repo>/.claude/worktrees/train-<job id> M0`,
    and in it a link to each name of `check_links` the main checkout holds; a name it lacks is
    not linked, and the check record's `links` say so. At the job's end, green, red or cut, the
@@ -39,14 +39,16 @@ Stdout, green: one line a car, then the train's, exit 0:
   train <repo>: ok <S>, <n> cars[, range not scanned], check <job id>
 
 A red before the fast-forward lands nothing: main, every branch, ref and worktree as they were,
-the copies objects no ref names. Its one line, exit its code:
+the copies objects no ref names, the scratch worktree gone whatever `worktree add` gave. Its
+one line, exit its code; a cut's names no car:
 
   train <repo>: red <step> exit <code>[, unrun <why>][, at <branch>], none landed
 
 A red after it (a car's `remove` or `branch`, or a cut) leaves main at S: that car's line is
 `land <repo>: red remove|branch exit <code>`, the others' land lines stand, and the train's line
 is `train <repo>: red <step> exit <code>, at <branch>, main at <S>, check <job id>`, the first
-such red's, exit its code. Notes go to stderr as `train-step: ...`, land's own as `land-step:`.
+such red's, exit its code. Whether main moved is read again where a cut lands in the read, and
+a red there before the cleanup still runs each car's. Notes go to stderr as `train-step: ...`, land's own as `land-step:`.
 """
 
 import os
@@ -62,6 +64,9 @@ STEP = "usage"      # the step reached, for an error that is no Red
 CAR = ""            # the car that step is of, for `, at <branch>`
 MOVED = ""          # S, once main is fast-forwarded to it: a red then says main stands there
 FIRST = ""          # the first car's branch, for a red after the fast-forward that names none
+TRIED = ""          # S, once the fast-forward to it is tried: a red then reads main again (T2)
+CLEANING = False    # once R8's cleanup has begun: a red after the fast-forward before it runs it
+REPO, CARS = "", []
 
 
 class Car:
@@ -113,40 +118,75 @@ def reads(repo, cars):
     for car in cars:
         at("worktree", car)
         car.tree = land.require_worktree(blocks, car.branch)
+    seen = {}
     for car in cars:
         at("sha", car)
         car.full = land.require_sha(repo, car.branch, car.sha)
+        if car.full in seen:
+            raise land.Red("sha", note="%s is %s's sha too: one commit lands once"
+                           % (car.full, seen[car.full]))
+        seen[car.full] = car.branch
     return m0
 
 
-def scratch_add(repo, gid, m0):
-    """R3: the scratch worktree at M0 and the links: (its path, the names linked)."""
+def scratch_path(repo, gid):
+    """R3: the scratch worktree's path, known before `git worktree add` runs (T1); red where
+    something is there already, which is then no train's to remove."""
     at("worktree")
     word = gid if isinstance(gid, str) and gid else "pid-%d" % os.getpid()
     path = os.path.join(repo, ".claude", "worktrees", "train-" + word)
     if os.path.lexists(path):
         raise land.Red("worktree", note="%s is there already" % path)
+    return path
+
+
+def scratch_add(repo, path, m0, linked):
+    """R3: the scratch worktree at M0, then the links, each name put in `linked` once made."""
+    at("worktree")
     code = land.run(repo, "git", "worktree", "add", "-q", "--detach", path, m0)
     if code != 0:
         raise land.Red("worktree", code, "git worktree add exit %d: no scratch worktree" % code)
-    linked = []
     for name in land.check_config()[1]:
         src, dst = os.path.join(repo, name), os.path.join(path, name)
         if os.path.lexists(src) and not os.path.lexists(dst):
             os.symlink(os.path.realpath(src), dst)
             linked.append(name)
-    return path, linked
 
 
-def scratch_remove(repo, path, linked):
-    """R3: the links, the worktree, the folder if it stays, then the prune (rerun's finally)."""
+def listed(repo, path):
+    """Whether git lists `path` among the repo's worktrees."""
+    want = os.path.realpath(path)
+    return any(ln.startswith("worktree ") and os.path.realpath(ln[9:]) == want
+               for ln in land.read(repo, "worktree", "list", "--porcelain")[1].splitlines())
+
+
+def unlink(path, linked):
     for name in linked:
         if os.path.islink(os.path.join(path, name)):
             os.unlink(os.path.join(path, name))
-    land.read(repo, "worktree", "remove", "--force", path)
-    if os.path.isdir(path):
-        subprocess.run(("rm", "-rf", "--", path), stdin=land.DEVNULL)
-    land.read(repo, "worktree", "prune")
+
+
+def scratch_remove(repo, path, linked):
+    """R3, T1: the links, the worktree, the folder if it stays, then the prune (rerun's
+    finally), whatever `worktree add` or the links gave. A failure is a note, never a line;
+    a cut in it lets the rest run (`on_cut` sets SIGTERM aside) and is given back."""
+    cut = None
+    for step in (lambda: unlink(path, linked),
+                 lambda: land.read(repo, "worktree", "remove", "--force", path),
+                 lambda: os.path.isdir(path) and subprocess.run(("rm", "-rf", "--", path),
+                                                                stdin=land.DEVNULL),
+                 lambda: land.read(repo, "worktree", "prune"),
+                 lambda: (os.path.lexists(path) or listed(repo, path))
+                 and note("scratch: %s stays; remove it and prune by hand" % path)):
+        try:
+            step()
+        except land.Red as red:
+            cut = cut or red
+        except Exception as err:
+            note("scratch: %s: %s" % (type(err).__name__, err))
+    if cut:
+        note("scratch: a cut came while %s was removed; the removal ran out" % path)
+    return cut
 
 
 def ready_car(scratch, car, ours, stamped):
@@ -271,14 +311,43 @@ def cleanup(repo, car, name, gid):
     print("land %s: ok %s, main readied%s, check %s" % (name, car.sha, copy, gid), flush=True)
 
 
+def main_at(repo):
+    """T2: main's commit, and the cut where one lands in the read: `on_cut` has then set SIGTERM
+    aside, so the read again runs out."""
+    try:
+        return land.read(repo, "rev-parse", "-q", "--verify", land.MAIN)[1], None
+    except land.Red as cut:
+        return land.read(repo, "rev-parse", "-q", "--verify", land.MAIN)[1], cut
+
+
+def land_cars(repo, cars, name, gid, first=None):
+    """R8: each car's cleanup in order, whatever an earlier car's gave; the first red and its
+    car, or None."""
+    global CLEANING
+    CLEANING = True
+    for car in cars:
+        try:
+            cleanup(repo, car, name, gid)
+        except land.Red as red:
+            if red.step == "cut":
+                raise
+            if red.note:
+                note(red.note)
+            print("land %s: red %s exit %d" % (name, red.step, red.code), flush=True)
+            first = first or (red, car.branch)
+    return first
+
+
 def train(repo, cars, name, log=None, root=None, gid=None):
     """The steps; the exit."""
+    global MOVED, TRIED, REPO, CARS
+    REPO, CARS = repo, cars
     m0 = reads(repo, cars)
     stamped = land.stamps(repo)
-    global MOVED
-    scratch, linked, s = None, [], m0
+    scratch, linked, s, cut = None, [], m0, None
     try:
-        scratch, linked = scratch_add(repo, gid, m0)
+        scratch = scratch_path(repo, gid)
+        scratch_add(repo, scratch, m0, linked)
         for car in cars:
             ready_car(scratch, car, s, stamped)
             s = merge_car(scratch, car, s, stamped)
@@ -292,25 +361,21 @@ def train(repo, cars, name, log=None, root=None, gid=None):
             raise land.Red("check", code,
                            unrun=land.refused(log, begin) if begin is not None else "")
         after_check(repo, cars, m0, s)
+        TRIED = s
         try:
             forward(repo, s)
         finally:
-            if land.read(repo, "rev-parse", "-q", "--verify", land.MAIN)[1] == s:
+            here, cut = main_at(repo)
+            if here == s:
                 MOVED = s
+            if cut:
+                raise cut
     finally:
         if scratch:
-            scratch_remove(repo, scratch, linked)
-    first = None
-    for car in cars:
-        try:
-            cleanup(repo, car, name, gid)
-        except land.Red as red:
-            if red.step == "cut":
-                raise
-            if red.note:
-                note(red.note)
-            print("land %s: red %s exit %d" % (name, red.step, red.code), flush=True)
-            first = first or (red, car.branch)
+            cut = scratch_remove(repo, scratch, linked)
+    if cut:
+        raise cut
+    first = land_cars(repo, cars, name, gid)
     if first:
         red, branch = first
         print("train %s: red %s exit %d, at %s, main at %s, check %s"
@@ -343,7 +408,7 @@ def log_lines(path, gid, name):
 
 
 def main(argv, log=None, root=None, gid=None):
-    global FIRST
+    global FIRST, MOVED
     sys.stdout.reconfigure(errors="backslashreplace")
     sys.stderr.reconfigure(errors="backslashreplace")
     signal.signal(signal.SIGTERM, land.on_cut)
@@ -365,13 +430,21 @@ def main(argv, log=None, root=None, gid=None):
     except Exception as err:
         red = err if isinstance(err, land.Red) else land.Red(STEP, 1, "%s: %s"
                                                              % (type(err).__name__, err))
+        if TRIED and not MOVED and main_at(REPO)[0] == TRIED:
+            MOVED = TRIED           # T2: main holds the train's merges, whatever cut the read
         if MOVED:
             note("main stands at %s, fast-forwarded before this red" % MOVED)
-            red_after(name, red, CAR or FIRST, MOVED, gid)
+            branch = CAR or FIRST
+            if not CLEANING:
+                try:
+                    land_cars(REPO, CARS, name, gid)
+                except Exception as err:
+                    note("cleanup: %s: %s" % (type(err).__name__, err))
+            red_after(name, red, branch, MOVED, gid)
             return red.code
         if red.note:
             note(red.note)
         print("train %s: red %s exit %d%s%s, none landed"
               % (name, red.step, red.code, red.unrun and ", unrun " + red.unrun,
-                 CAR and ", at " + CAR), flush=True)
+                 red.step != "cut" and CAR and ", at " + CAR or ""), flush=True)
         return red.code

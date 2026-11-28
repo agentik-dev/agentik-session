@@ -328,6 +328,7 @@ def test_r9_red_reads_move_nothing(tmp_path, how, line, hygiene, env):
     assert out == "train crate: %s, none landed\n" % line, err
     assert rc == int(line.split(" exit ")[1].split(",")[0])
     assert t.snap() == before and not t.scratch().exists()
+    assert "check" not in t.ran()                  # T6: a red read is before the check
     if hygiene:
         assert "hygiene --require-private --commits %s.." % t.m0 in t.order.read_text()
 
@@ -433,3 +434,177 @@ def test_r11_gate_a_train_holds_a_light_entry_and_is_check_like():
     assert gate.train_branches(cmd[:-1]) is None and gate.train_branches(cmd[:-3]) is None
     assert gate._check_like(cmd) and gate.command_kind(cmd) == "gate land"
     assert gate.is_flake({**trn, "may_rerun": None}, 2, None) is None
+
+
+# Build 2, the fix round after review 1: T1 to T6.
+
+def git_stub(tmp_path, case):
+    d = tmp_path / "bin"
+    d.mkdir()
+    (d / "git").write_text('#!/bin/sh\n%s\nexec %s "$@"\n' % (case, shutil.which("git")))
+    os.chmod(str(d / "git"), 0o755)
+    return {"PATH": "%s:%s" % (d, os.environ["PATH"])}
+
+
+def post_checkout(t, body):
+    h = t.repo / ".git" / "hooks" / "post-checkout"
+    h.write_text('#!/bin/sh\ncase "$PWD" in *train-*) %s ;; esac\nexit 0\n' % body)
+    os.chmod(str(h), 0o755)
+
+
+def cut_at(t, mark, env=None):
+    """The train run until `mark` is there, then the gate's cut: SIGTERM to its group."""
+    p = subprocess.Popen(t.argv(), env={**t.env, **(env or {})}, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, text=True, cwd=str(t.tmp),
+                         start_new_session=True)
+    end = time.time() + 40
+    while not mark.exists() and time.time() < end and p.poll() is None:
+        time.sleep(0.1)
+    os.killpg(p.pid, signal.SIGTERM)
+    out, err = p.communicate(timeout=60)
+    return p.returncode, out, err
+
+
+def test_t1_a_failing_post_checkout_hook_leaves_no_scratch(tmp_path):
+    t = Train(tmp_path, stamp=False)
+    plain_cars(t)
+    post_checkout(t, "exit 1")
+    before = t.snap()
+    rc, out, err = t.train()
+    assert (rc, out) == (1, "train crate: red worktree exit 1, none landed\n"), err
+    assert t.snap() == before and not t.scratch().exists()
+
+
+def test_t1_a_cut_in_worktree_add_leaves_no_scratch(tmp_path):
+    t = Train(tmp_path, stamp=False)
+    plain_cars(t)
+    mark = tmp_path / "in-add"
+    post_checkout(t, "touch %s; sleep 30" % mark)
+    before = t.snap()
+    rc, out, err = cut_at(t, mark)
+    assert (rc, out) == (124, "train crate: red cut exit 124, none landed\n"), err
+    assert t.snap() == before and not t.scratch().exists()
+
+
+def test_t1_a_link_that_cannot_be_made_leaves_no_scratch(tmp_path):
+    t = Train(tmp_path, stamp=False)
+    plain_cars(t)
+    cfg = tmp_path / ".claude" / "agentik"
+    cfg.mkdir(parents=True)
+    (cfg / "profiles.yaml").write_text("gate:\n  check_links: [.venv, sub/.venv]\n")
+    (t.repo / "sub" / ".venv").mkdir(parents=True)
+    (t.repo / ".git" / "info" / "exclude").write_text("sub/\n")
+    env = {k: v for k, v in t.env.items() if k != "CLAUDE_CONFIG_DIR"}
+    before = t.snap()
+    p = subprocess.run(t.argv(), env=env, capture_output=True, text=True, cwd=str(t.tmp),
+                       timeout=300)
+    assert (p.returncode, p.stdout) == (1, "train crate: red worktree exit 1, none landed\n"), \
+        p.stderr
+    assert "FileNotFoundError" in p.stderr
+    assert t.snap() == before and not t.scratch().exists()
+
+
+def test_t2_a_cut_on_the_read_after_the_fast_forward_is_r8s_red(tmp_path):
+    t = Train(tmp_path, stamp=False)
+    plain_cars(t)
+    mark = tmp_path / "in-read"
+    env = git_stub(tmp_path, 'if [ "$*" = "rev-parse -q --verify refs/heads/main" ] && [ ! -e %s ]'
+                   '; then touch %s; sleep 30; fi' % (mark, mark))
+    rc, out, err = cut_at(t, mark, env)
+    s = t.main()
+    assert t.rev("main^2") == t.shas["b2"] and t.rev("main^1^2") == t.shas["b1"]
+    assert (rc, out) == (124, "land crate: ok %s, main readied, check %s\n" % (t.shas["b1"], t.gid)
+                         + "land crate: ok %s, main readied, check %s\n" % (t.shas["b2"], t.gid)
+                         + "train crate: red cut exit 124, at b1, main at %s, check %s\n"
+                         % (s, t.gid)), err
+    assert "main stands at %s" % s in err
+    assert t.branches() == [] and not any(p.exists() for p in t.trees.values())
+    assert not t.scratch().exists()
+
+
+def p10_commands():
+    echo = ["echo", *gate.TRAIN_JOB, "/r", "b1", "a", "m", "b2", "b", "m"]
+    return {"echo": echo, "gate run": [*gate.self_argv(), "gate", "run", "/r", "--", *echo]}
+
+
+@pytest.mark.parametrize("form", ["echo", "gate run"])
+def test_t3_a_command_that_only_holds_the_words_is_no_train(form):
+    cmd = p10_commands()[form]
+    assert gate.train_branches(cmd) is None
+    assert not gate._check_like(cmd) and gate.command_kind(cmd) != "gate land"
+    trn = {"id": "20991231-000000-1", "key": "K", "repo": "/r", "command": cmd}
+    li = {"id": "20991231-000000-2", "key": "K", "repo": "/r/.claude/worktrees/b2", "light": True}
+    assert [why for _, why in gate._holds([li], [trn])] == [None]
+
+
+def test_t3_the_command_gate_train_queues_is_one(tmp_path, held):
+    repo = str(tmp_path / "crate")
+    cli_run("gate", "train", repo, "b1", "a1", "m1", "b2", "a2", "m2")
+    (e,) = gate.entries(held)
+    assert gate.train_branches(e["command"]) == ["b1", "b2"]
+    assert gate._check_like(e["command"]) and gate.command_kind(e["command"]) == "gate land"
+
+
+def test_t3_a_red_job_of_the_echo_form_voids_a_cars_kept_check(tmp_path):
+    t = Train(tmp_path, stamp=False)
+    plain_cars(t)
+    kid = "20261110-000000-2"
+    gate.entry_dir(t.root, kid).mkdir(parents=True)
+    cmd = [*gate.self_argv(), *gate.CHECK_JOB, str(t.trees["b1"])]
+    p = subprocess.run(cmd, env={**t.env, gate.JOB_MARK: kid}, capture_output=True, text=True,
+                       timeout=300)
+    assert p.returncode == 0, p.stderr
+    gate.result_path(t.root, kid).write_text(json.dumps(
+        {"id": kid, "command": cmd, "exit": 0, "key": gate.repo_key(str(t.trees["b1"])),
+         "repo": str(t.trees["b1"])}))
+    tid = "20261110-000000-4"
+    gate.entry_dir(t.root, tid).mkdir(parents=True)
+    gate.result_path(t.root, tid).write_text(json.dumps(
+        {"id": tid, "command": ["echo", *gate.TRAIN_JOB, *t.words()], "exit": 2,
+         "key": gate.repo_key(str(t.repo)), "repo": str(t.repo)}))
+    lid = "20261110-000000-5"
+    gate.entry_dir(t.root, lid).mkdir(parents=True)
+    p = subprocess.run([sys.executable, str(RUNNER), "gate", "land", "--in-job", str(t.repo),
+                        "b1", t.shas["b1"], str(t.msgs["b1"])], env={**t.env, gate.JOB_MARK: lid},
+                       capture_output=True, text=True, timeout=300, cwd=str(t.tmp))
+    assert (p.returncode, p.stdout) == (0, "land crate: ok %s, main readied\n" % t.shas["b1"]), \
+        p.stderr
+    assert "check: runs its own (%s is red after %s)" % (tid, kid) in p.stderr
+
+
+def test_t4_a_cut_in_a_cars_step_names_no_car(tmp_path):
+    t = Train(tmp_path)
+    stamped_cars(t)
+    mark = tmp_path / "in-ready"
+    env = git_stub(tmp_path, 'if [ "$1 $2 $3" = "checkout -q --detach" ]; then touch %s; sleep 30;'
+                   ' fi' % mark)
+    before = t.snap()
+    rc, out, err = cut_at(t, mark, env)
+    assert (rc, out) == (124, "train crate: red cut exit 124, none landed\n"), err
+    assert t.snap() == before and not t.scratch().exists()
+
+
+@pytest.mark.parametrize("stamp", [True, False])
+def test_t5_one_sha_under_two_branches_is_red_sha(tmp_path, stamp):
+    t = Train(tmp_path, stamp=stamp)
+    sha = t.car("b1", {"f1": "one\n"})
+    t.git(t.trees["b2"], "reset", "-q", "--hard", sha)
+    t.shas["b2"] = sha
+    before = t.snap()
+    rc, out, err = t.train()
+    assert (rc, out) == (1, "train crate: red sha exit 1, at b2, none landed\n"), err
+    assert t.snap() == before and not t.scratch().exists() and "check" not in t.ran()
+
+
+def test_t6_r5_a_merge_that_makes_another_tree_is_red_merge(tmp_path):
+    t = Train(tmp_path)
+    stamped_cars(t)
+    env = git_stub(tmp_path, 'case "$PWD" in *train-*) if [ "$1 $2" = "merge --no-ff" ]; then\n'
+                   '  G=%s; "$G" "$@" || exit $?\n  echo extra > extra.txt && "$G" add extra.txt\n'
+                   '  N=$("$G" commit-tree "$("$G" write-tree)" -p HEAD^1 -p HEAD^2 -m other)\n'
+                   '  exec "$G" update-ref HEAD "$N"\nfi ;; esac' % shutil.which("git"))
+    before = t.snap()
+    rc, out, err = t.train(env=env)
+    assert (rc, out) == (1, "train crate: red merge exit 1, at b1, none landed\n"), err
+    assert "makes a tree other than its own" in err
+    assert t.snap() == before and not t.scratch().exists() and "check" not in t.ran()
