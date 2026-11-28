@@ -278,6 +278,42 @@ def test_f3_profile_under_a_good_repo_name(tmp_path, monkeypatch, capsys):
             if ln.endswith(cli.FALLBACK_MARK)] == ["frontier"]
 
 
+@pytest.mark.parametrize("case", ["pd_file", "cfg_dir", "cfg_unreadable", "cwd_gone"])
+def test_f3_profile_where_the_resolve_cannot_be_made(tmp_path, monkeypatch, capsys, case):
+    """Review 2 F1: where the cwd's resolve fails for a reason of the file system, `profile`
+    never raises: the mark and the words are the fallback's, exit 0."""
+    name_default(f"defaults:\n  profile: {BAD}\n")
+    r = repo(tmp_path)
+    monkeypatch.chdir(r)
+    d = r / ".claude" / "agentik"
+    held = None
+    if case == "pd_file":
+        f = tmp_path / "afile"
+        f.write_text("x")
+        monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(f))
+    elif case == "cfg_dir":
+        (d / "config.yaml").mkdir(parents=True)
+    elif case == "cfg_unreadable":
+        d.mkdir(parents=True)
+        held = d / "config.yaml"
+        held.write_text("session:\n  profile: frontier\n")
+        held.chmod(0)
+    else:
+        g = tmp_path / "gone-dir"
+        g.mkdir()
+        monkeypatch.chdir(g)
+        g.rmdir()
+    try:
+        assert cli.main(["profile"]) == 0
+        got = capsys.readouterr()
+    finally:
+        if held is not None:
+            held.chmod(0o600)
+    assert got.err.strip() == words()
+    assert [ln.split()[0] for ln in got.out.splitlines()
+            if ln.endswith(cli.FALLBACK_MARK)] == ["starter"]
+
+
 def test_f3_profile_of_a_good_name(capsys):
     name_default("defaults:\n  profile: frontier\n")
     assert cli.main(["profile"]) == 0

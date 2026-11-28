@@ -887,12 +887,12 @@ def _runs_here(profiles) -> tuple:
     """Under a user `defaults.profile` that names no profile: the name a session resolved at
     the cwd runs, and the warning only where `resolve` gives one (a launch, local or repo name
     never reaches the user's, pf1 review 1 F1); where the cwd resolves nothing, the fallback and
-    its warning."""
+    its warning, as where it cannot be read (review 2 F1: a file, a folder, no access, no cwd)."""
     try:
         r = resolver.resolve(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd(), "profile",
                              os.environ, profile=hooks.launch_profile(os.environ), overlay={})
         return r.sections["session"]["profile"], r.warning
-    except resolver.ResolveError:
+    except (resolver.ResolveError, OSError):
         ran = resolver.fallback_profile(os.environ)
         return ran, resolver.profile_warning(os.environ, ran, resolver.known(profiles, os.environ))
 
