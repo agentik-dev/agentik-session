@@ -8,7 +8,7 @@ allowed-tools:
 
 # machine
 
-Read the machine first, then act through the tools that own it:
+Read the machine first:
 
 ```bash
 agentik session machine status
@@ -23,7 +23,7 @@ else 75 with the why.
   Size a heavy job: `--cpu N --mem MB` (a JVM's heap: `--jvm`); it reads
   its grant in `AGENTIK_CPUS`, `AGENTIK_MEM_MB`.
 - Never clean by hand: `agentik session machine reclaim --dry-run` lists what
-  is safe to free; anything marked `person` is the owner's.
+  is safe to free and its command, never yours to run; `person` is the owner's.
 - Never loop on a `sleep` to wait for room: queue the run and hand back.
 - For a retry of your own tool's call (a 429), wait `machine.backoff(attempt,
   retry_after)` seconds, at most `machine.ATTEMPTS` tries.

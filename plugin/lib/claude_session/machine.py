@@ -44,6 +44,8 @@ GATE_KEEP_DAYS = 14         # the gate's own retention (gate.KEEP)
 RETRY_AFTER_MOST = 3600.0   # a Retry-After past an hour is not honoured
 DU_WORKERS = 4
 KINDS = ("auto", "idle", "person")
+CLEANUPS = ("gate-results", "go-cache", "merged-worktree")   # hw8 C1: what reclaim may run
+ROW_KEYS = ("path", "gb", "kind", "what")                     # a row without its cleanup
 PROCESS_NAMES = ("java", "go", "make", "python", "claude")
 PRESSURES = ("normal", "warn", "critical", "unknown")
 MB = 1024 ** 2
@@ -643,7 +645,7 @@ def _gate_old(gate, now, faults):
     old, size, until = [], 0, time.monotonic() + DU_BOUND
     for name in sorted(names):
         p = os.path.join(gate, name)
-        if _GATE_ID.match(name) and os.path.isdir(p):
+        if _GATE_ID.match(name) and os.path.isdir(p) and not os.path.islink(p):    # F12
             t = _newest(p)
             if t is not None and now - t > GATE_KEEP_DAYS * 86400:
                 old.append(p)
@@ -652,22 +654,26 @@ def _gate_old(gate, now, faults):
         if n is None:
             faults.append(f"consumer {gate}: past {DU_BOUND:g} s")
             return {"path": gate, "gb": None, "kind": "auto",
-                    "what": f"{len(old)} gate results past {GATE_KEEP_DAYS} days, unsized"}
+                    "what": f"{len(old)} gate results past {GATE_KEEP_DAYS} days, unsized",
+                    "cleanup": "gate-results", "commands": [["rm", "-rf", p] for p in old]}
         size += n
     return {"path": gate, "gb": round(size / GB, 1), "kind": "auto",
-            "what": f"{len(old)} gate results past {GATE_KEEP_DAYS} days"}
+            "what": f"{len(old)} gate results past {GATE_KEEP_DAYS} days",
+            "cleanup": "gate-results", "commands": [["rm", "-rf", p] for p in old]}
 
 
 def _gocache_row(probe, path, home, faults):
+    clean = {"cleanup": "go-cache", "commands": [["go", "clean", "-cache"]]}
     row, base = _df(probe, path), _df(probe, home) if home else None
     if row is None:
         faults.append(f"consumer {path}: df did not answer")
-        return {"path": path, "gb": None, "kind": "idle", "what": "the Go build cache, unread"}
+        return {"path": path, "gb": None, "kind": "idle", "what": "the Go build cache, unread",
+                **clean}
     if base is not None and base["mount"] == row["mount"]:
         return {"path": path, "gb": None, "kind": "idle",
-                "what": "the Go build cache, on the home's volume: not walked"}
+                "what": "the Go build cache, on the home's volume: not walked", **clean}
     return {"path": path, "gb": _gb(row["used_kb"]), "kind": "idle",
-            "what": f"the Go build cache, its volume {row['mount']}'s use"}
+            "what": f"the Go build cache, its volume {row['mount']}'s use", **clean}
 
 
 def parse_worktrees(text) -> list:
@@ -734,7 +740,11 @@ def _worktrees(probe, repo, faults):
     for wt in parse_worktrees(r[1]):
         if os.path.isdir(wt["path"]) and _under(wt["path"], repo):
             kind, what = _worktree_kind(probe, repo, wt)
-            out.append({"path": wt["path"], "gb": None, "kind": kind, "what": what})
+            idle = kind == "idle"                           # hw8 C2: no --force
+            out.append({"path": wt["path"], "gb": None, "kind": kind, "what": what,
+                        "cleanup": "merged-worktree" if idle else None,
+                        "commands": [["git", "-C", repo, "worktree", "remove", wt["path"]]]
+                        if idle else []})
     return out
 
 
@@ -747,8 +757,10 @@ def _children(folder):
         return []
 
 
-def consumers(roots, probe=None, now=None, faults=None) -> list:
-    """The known disk consumers, each {path, gb, kind, what}, largest first. `roots` names
+def consumers(roots, probe=None, now=None, faults=None, cleanups=False) -> list:
+    """The known disk consumers, each {path, gb, kind, what}, largest first; with
+    `cleanups`, each also names its `cleanup` (one of `CLEANUPS`, None on a `person` row)
+    and the `commands` it would run (argv lists, empty on a `person` row; hw8 C1, C2). `roots` names
     `gate` (the gate's folder), `gocache`, `home`, `repos` (a list), `transcripts`,
     `state_home` (each folder in it is a state folder) and `scratch`; a root not given or
     not there is skipped. A size that cannot be read is null and named in `faults`, where
@@ -769,12 +781,15 @@ def consumers(roots, probe=None, now=None, faults=None) -> list:
             sized += _worktrees(probe, repo, faults)
     t = roots.get("transcripts")
     if t and os.path.isdir(t):
-        sized.append({"path": t, "gb": None, "kind": "person", "what": "the transcripts"})
+        sized.append({"path": t, "gb": None, "kind": "person", "what": "the transcripts",
+                      **_never()})
     for p in _children(roots["state_home"]) if roots.get("state_home") else []:
-        sized.append({"path": p, "gb": None, "kind": "person", "what": "a state folder"})
+        sized.append({"path": p, "gb": None, "kind": "person", "what": "a state folder",
+                      **_never()})
     s = roots.get("scratch")
     if s and os.path.isdir(s):
-        sized.append({"path": s, "gb": None, "kind": "person", "what": "the scratch root"})
+        sized.append({"path": s, "gb": None, "kind": "person", "what": "the scratch root",
+                      **_never()})
     if sized:
         with ThreadPoolExecutor(max_workers=DU_WORKERS) as pool:
             sizes = list(pool.map(lambda row: _du(probe, row["path"]), sized))
@@ -783,7 +798,20 @@ def consumers(roots, probe=None, now=None, faults=None) -> list:
             if kb is None:
                 faults.append(f"consumer {row['path']}: du did not answer in {DU_BOUND:g} s")
     rows += sized
+    if not cleanups:
+        rows = [{k: r[k] for k in ROW_KEYS} for r in rows]
     return sorted(rows, key=lambda r: -(r["gb"] if r["gb"] is not None else -1))
+
+
+def _never() -> dict:
+    return {"cleanup": None, "commands": []}     # a `person` row: never removed
+
+
+def unattended(row, unlocked) -> bool:
+    """hw8 C4: True only for a row not `person` whose cleanup is one of `CLEANUPS` and on
+    `unlocked` (the key `gate.reclaim_unattended`). Only the dry run asks it; nothing runs."""
+    c = row.get("cleanup")
+    return row.get("kind") != "person" and c in CLEANUPS and c in (unlocked or ())
 
 
 def reclaimable(rows) -> dict:
