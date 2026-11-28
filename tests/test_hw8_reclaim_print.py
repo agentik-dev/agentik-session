@@ -155,7 +155,11 @@ def run(*argv):
 
 @pytest.fixture
 def verb(tmp_path, monkeypatch):
-    w = _world(tmp_path)
+    # review 1 F1: the world's paths need quoting (a space, a quote, a leading dash), so a
+    # `run:` line built by a plain join differs from `shlex.join`'s
+    base = tmp_path / "-odd it's" / "st ate"
+    base.mkdir(parents=True)
+    w = _world(base)
     home = tmp_path / "home"
     (home / ".claude" / "agentik").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
@@ -164,7 +168,7 @@ def verb(tmp_path, monkeypatch):
     probes = []
 
     def probe():
-        probes.append(_probe(tmp_path, w["now"]))
+        probes.append(_probe(base, w["now"]))
         return probes[-1]
     monkeypatch.setattr(machine, "default_probe", probe)
     monkeypatch.setattr(cli, "_machine_roots", lambda env, root: dict(w["roots"]))
@@ -191,13 +195,16 @@ def test_c5_print(verb):
     lines = out.splitlines()
     assert lines[0] == plain.splitlines()[0]
     i = lines.index("    cleanup: gate-results; unattended: yes")
-    assert lines[i + 1] == "    run: " + shlex.join(["rm", "-rf", str(verb["old"])])
+    argv = ["rm", "-rf", str(verb["old"])]
+    assert shlex.join(argv) != " ".join(argv) and shlex.split(lines[i + 1][9:]) == argv
+    assert lines[i + 1] == "    run: " + shlex.join(argv)
     assert lines[i - 1].startswith("  ~/state/example-tool/gate ")
     i = lines.index("    cleanup: go-cache; unattended: no")
     assert lines[i + 1] == "    run: go clean -cache"
     i = lines.index("    cleanup: merged-worktree; unattended: yes")
-    assert lines[i + 1] == "    run: " + shlex.join(
-        ["git", "-C", str(verb["repo"]), "worktree", "remove", str(verb["wts"] / "landed")])
+    argv = ["git", "-C", str(verb["repo"]), "worktree", "remove", str(verb["wts"] / "landed")]
+    assert shlex.join(argv) != " ".join(argv) and shlex.split(lines[i + 1][9:]) == argv
+    assert lines[i + 1] == "    run: " + shlex.join(argv)
     assert lines.count("    cleanup: none; never removed") == 3      # ahead, dirty, transcripts
     assert lines[-2] == "unlocked to run unattended: gate-results, merged-worktree"
     assert lines[-1] == plain.splitlines()[-1]
