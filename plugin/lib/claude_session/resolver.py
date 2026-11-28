@@ -80,7 +80,9 @@ GATE_DEFAULTS = {"ntfy_url": None, "ntfy_topic": None, "wall": 5400,
                                 "CLAUDE_PID", "CLAUDE_EFFORT", "CLAUDECODE", "AI_AGENT",
                                 "*_SESSION_ID", "SSH_AUTH_SOCK", "OLDPWD", "SHLVL", "_"],
                  "check_links": [".venv", ".venv-floor"],
-                 "check_age": 21600}
+                 "check_age": 21600,
+                 # hw8 C3: the cleanups the owner unlocks to run unattended, none as shipped
+                 "reclaim_unattended": []}
 DEPENDENT = ("respeak", "relay")
 # agentik-r1 §6.3 c6: the relay's section before the rename. A layer's old key is read as
 # `relay`, and `relay` wins over it in one layer, with a warning; the resolved file carries
@@ -583,7 +585,21 @@ def gate_config(env, log=None) -> dict:
         log("gate: max_running is no positive whole number; the default stands")
     _check_keys(g, out, log)
     _budget_keys(g, out, log)
+    _reclaim_keys(g, out, log)
     return out
+
+
+def _reclaim_keys(g: dict, out: dict, log) -> None:
+    """hw8 C3: `reclaim_unattended`, a list of `machine.CLEANUPS` names, duplicates dropped
+    and the order kept; any other value reads as the default, `[]`, one line through `log`."""
+    from .machine import CLEANUPS
+    if "reclaim_unattended" not in g:
+        return
+    v = g["reclaim_unattended"]
+    if isinstance(v, list) and all(isinstance(x, str) and x in CLEANUPS for x in v):
+        out["reclaim_unattended"] = list(dict.fromkeys(v))
+    elif log:
+        log(f"gate: reclaim_unattended is no list of {', '.join(CLEANUPS)}; the default stands")
 
 
 GATE_BUDGETS = ("hold", "observe")      # hw6 B7: `gate.budget`; the gate holds the default

@@ -143,8 +143,8 @@ check's own form or a landing of the branch, and takes it when it is exit 0, cle
 of the head (or of one the job's own trailed commits follow), in this worktree, with that main,
 the same links and the same environment, within `gate.check_age`, and no newer record or result
 of this worktree whose exit is not 0, whatever its job, newer red `make check` of that tree,
-red check job of this worktree or red result naming the branch (this plugin's own landing
-aside) follows it. The dirt is read with no fsmonitor. A kept record skips the run, says `check: kept
+red check job of this worktree or red result naming the branch (this plugin's own landing or
+train aside) follows it. The dirt is read with no fsmonitor. A kept record skips the run, says `check: kept
 <id>` and ends the land line, ok or red, with `, check <id>`, after every other ending. `gate
 land --fresh` (`CLAUDE_SESSION_LAND_FRESH=1` in the job's env) always runs; `--dry-run` prints
 `check: would take <id>[ if the stamp writes nothing]` or `check: would run its own (<why>)`.
@@ -1651,7 +1651,9 @@ def newer_red(root, gid, key, tree, want, branch):
     command, read or not (brief 3, R1); a `make check` of today's form in that worktree on a
     head of that tree; a check job's own form for that worktree, of this key, whatever its
     record (brief 2, R4); or a result of this key whose command names the branch as a word,
-    this plugin's own landing aside."""
+    this plugin's own landing or train aside. A train's red is of the joined tree in the
+    scratch worktree, which is no car's tree and no car's worktree, so it says nothing of a
+    car's own green record (sq2a R10)."""
     from . import gate, publish
     real = os.path.realpath(tree)
     for n, rec in check_records(root):
@@ -1675,7 +1677,7 @@ def newer_red(root, gid, key, tree, want, branch):
         if doc.get("key") == key and where is not None and gate.repo_path(where) == real:
             return n
         if doc.get("key") == key and gate.land_branch(command) is None \
-                and branch in _words(command):
+                and gate.train_branches(command) is None and branch in _words(command):
             return n
     return None
 
