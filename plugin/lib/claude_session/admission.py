@@ -1418,8 +1418,9 @@ def _counted(mine: dict, other: dict, start: datetime, phase, upto=None) -> dict
     return out
 
 
-def _points(counted: dict, P7):
-    """points[f] = P7 x counted[f] / sum(counted); None with P7 0 or None, or no spend."""
+def _points(counted: dict, P7, w=None):
+    """points[f] = P7 x w[f] x counted[f] / sum(w x counted), w 1 absent; None with P7 0 or None, or no spend."""
+    counted = {f: x * (w or {}).get(f, 1) for f, x in counted.items()}
     total = sum(counted.values())
     if not P7 or total <= 0:
         return None
@@ -1499,11 +1500,11 @@ def mix_state(rows, now: datetime, m: dict, tz=None, carry=None, key=None, every
         for t, t0, hi, lo in falls:       # a newer higher reading than the last reset's: new
             if phase is not None and t0 <= phase:
                 continue
-            est = _points(_counted(mine, other, start, phase, upto=t), hi)
+            est = _points(_counted(mine, other, start, phase, upto=t), hi, m.get("weights"))
             drops.append({"at": _stamp(t, tz), "from": _round(hi, 2), "to": _round(lo, 2),
                           "fable_est": _round(est.get("fable", 0.0), 2) if est else None})
             phase = t
-        points = _points(_counted(mine, other, start, phase), week[2])
+        points = _points(_counted(mine, other, start, phase), week[2], m.get("weights"))
         keep = sorted(mine, key=lambda s: mine[s][-1][0] if mine[s] else start)[-CARRY_SESSIONS:]
         marks = [start] + [_when(d["at"]) for d in drops]
         new = {"week": _ts(week[3]), "drops": drops[-CARRY_DROPS:],
