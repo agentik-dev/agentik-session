@@ -170,6 +170,41 @@ def make(state, repo: str, key: str, picked: list, harden: bool, helpers_model: 
     return run
 
 
+def held(state, name: str) -> str | None:
+    """G4: the chain `name`'s lock read before the run's folder is made: one line where
+    another start holds it, None where it is free or not there yet. Makes nothing."""
+    import fcntl
+    from . import chain
+    home = chain.home(state, name)
+    if home is None:
+        return None
+    try:
+        fd = os.open(home / "lock", os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError:
+            return f"the chain {name} already runs (its lock {home / 'lock'} is held)"
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return None
+    finally:
+        os.close(fd)
+
+
+def unmake(run) -> None:
+    """G4: a start refused after the make removes a run folder that holds its `run.json`
+    alone; the folders above it stay. Never raises."""
+    try:
+        run = Path(run)
+        if not run.is_symlink() and os.listdir(run) == ["run.json"]:
+            os.unlink(run / "run.json")
+            os.rmdir(run)
+    except OSError:
+        pass
+
+
 def prompt(folder, picked: list, harden: bool) -> str:
     """A5: the verb's first prompt, one line, the task's words first."""
     return (f"{TASK} Run the skill {SKILL} on it. The run's folder, outside the repository, "

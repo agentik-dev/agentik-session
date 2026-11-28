@@ -1943,7 +1943,8 @@ def cmd_security_review(args) -> int:
             if not chain.on_tty():
                 raise security.Refused("stdin or stdout is not a terminal; run it at a "
                                        "terminal")
-            why = chain.refusal(security.claude_args(given, folder, s.get("effort"), "x"), env)
+            why = (chain.refusal(security.claude_args(given, folder, s.get("effort"), "x"), env)
+                   or security.held(state, chain.default_name(top, env)))
             if why:
                 raise security.Refused(why)
             folder = security.make(state, top, gate.repo_key(top), picked, args.harden, pin)
@@ -1957,7 +1958,15 @@ def cmd_security_review(args) -> int:
     run = argparse.Namespace(claude_args=security.claude_args(given, folder, s.get("effort"),
                                                               first),
                              dry_run=dry, chain=None, raw_argv=args.raw_argv)
-    return cmd_run(run, extra_env=security.names(pin, folder))
+    try:
+        rc = cmd_run(run, extra_env=security.names(pin, folder))
+    except SystemExit:                  # G4: a refusal after the make leaves no run folder
+        if not dry:
+            security.unmake(folder)
+        raise
+    if rc == 2 and not dry:
+        security.unmake(folder)
+    return rc
 
 
 def cmd_line(args) -> int:
