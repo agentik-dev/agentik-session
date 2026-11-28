@@ -101,7 +101,8 @@ asks nothing of you.
 Two lines arrive as hook context; act on them, do not argue with them:
 
 - **`CHECKPOINT: ...`** at the profile's `checkpoint_at` (80% by default), then
-  every tenth tool: bring the charter current, commit, and run
+  every tenth tool, and under `agentik session run` after a burst's `ALL IN` once
+  the context is past `burst.line` (25% by default): bring the charter current, commit, and run
   `agentik-session checkpoint`. Tell the owner you are winding down at the meter's
   line, with the percent. The session must be handed off at any moment
   from here. Under `agentik session run`, the sitting runs
