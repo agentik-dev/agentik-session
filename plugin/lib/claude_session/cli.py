@@ -883,6 +883,20 @@ def _show_resolved() -> int:
 FALLBACK_MARK = " (the default)"
 
 
+def _runs_here(profiles) -> tuple:
+    """Under a user `defaults.profile` that names no profile: the name a session resolved at
+    the cwd runs, and the warning only where `resolve` gives one (a launch, local or repo name
+    never reaches the user's, pf1 review 1 F1); where the cwd resolves nothing, the fallback and
+    its warning."""
+    try:
+        r = resolver.resolve(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd(), "profile",
+                             os.environ, profile=hooks.launch_profile(os.environ), overlay={})
+        return r.sections["session"]["profile"], r.warning
+    except resolver.ResolveError:
+        ran = resolver.fallback_profile(os.environ)
+        return ran, resolver.profile_warning(os.environ, ran, resolver.known(profiles, os.environ))
+
+
 def cmd_profile(args) -> int:
     try:
         defaults, profiles = resolver.load_profiles(os.environ)
@@ -891,10 +905,9 @@ def cmd_profile(args) -> int:
     if not args.name:
         up = defaults.get("profile")       # the user's: the shipped defaults name none
         if up is not None and not (isinstance(up, str) and up in profiles):
-            fallback = resolver.fallback_profile(os.environ)   # pf1 F3: the name that runs
-            print(resolver.profile_warning(os.environ, fallback,
-                                           resolver.known(profiles, os.environ)),
-                  file=sys.stderr)
+            fallback, said = _runs_here(profiles)   # pf1 F3, review 1 F1: what runs here
+            if said:
+                print(said, file=sys.stderr)
         else:
             fallback = up or resolver.DEFAULT_PROFILE
         for name, body in profiles.items():

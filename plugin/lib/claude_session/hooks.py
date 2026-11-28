@@ -2408,7 +2408,7 @@ def _post_tool_use(payload: dict, env) -> dict:
         _park_stopped(payload, sdir)                     # hw4 P4: never raises
     line = _ran_unconfirmed(payload, env, sdir)          # rc3 R2: read first, it only reads
     return _with_respawn(_post_meter(payload, env, sdir,
-                                     room=UNCONFIRMED_SHORT if line else None), line)
+                                     room=UNCONFIRMED_SHORT if line else None, then=line), line)
 
 
 def _ran_unconfirmed(payload: dict, env, sdir: Path | None) -> str | None:
@@ -2451,9 +2451,11 @@ def _with_respawn(out: dict, line: str | None) -> dict:
     return out
 
 
-def _post_meter(payload: dict, env, sdir: Path | None, room: str | None = None) -> dict:
+def _post_meter(payload: dict, env, sdir: Path | None, room: str | None = None,
+                then: str | None = None) -> dict:
     """The main thread's meter at PostToolUse (§2.2), and the CHECKPOINT line by D13; under a
-    launcher its line leaves `room` where a spelling of the charter can (packet rc3 R2)."""
+    launcher its line leaves `room` where a spelling of the charter can (packet rc3 R2), and
+    `then`, the respawn line the caller adds after it, keeps its full form (pf1 review 1 F4)."""
     tp = payload.get("transcript_path")
     if sdir is None or not tp:
         return {}
@@ -2476,7 +2478,7 @@ def _post_meter(payload: dict, env, sdir: Path | None, room: str | None = None) 
         _meter_stamp(sdir, now, True)
         return {"hookSpecificOutput": {"hookEventName": "PostToolUse",
                                        "additionalContext": _meter_words(m.as_dict())}}
-    out = _speaking(payload, env, sdir, m, resolved, room)
+    out = _speaking(payload, env, sdir, m, resolved, room, then)
     n = _gate_open_count(env) if out and CHAIN_RE.match(str(env.get(CHAIN_VAR) or "")) else 0
     if n and len(json.dumps(_after(out, gate.gate_words(n)))) <= MAX_OUT:
         out = _after(out, gate.gate_words(n))           # nw2 R6: the jobs cross, unwaited
@@ -2484,16 +2486,17 @@ def _post_meter(payload: dict, env, sdir: Path | None, room: str | None = None) 
     return out
 
 
-def _speaking(payload: dict, env, sdir: Path, m, resolved: dict, room: str | None) -> dict:
+def _speaking(payload: dict, env, sdir: Path, m, resolved: dict, room: str | None,
+              then: str | None = None) -> dict:
     """The CHECKPOINT or EXIT line of a PostToolUse that speaks, then the resolved file's
-    `profile_warning` (pf1 F3) where the whole, and `room` after it, still fits MAX_OUT; else
-    the line alone, as at the pin."""
+    `profile_warning` (pf1 F3) where the whole, and after it `then` (the respawn line in its
+    full form, review 1 F4), else `room`, still fits MAX_OUT; else the line alone, as at the pin."""
     out = _checkpoint_line(payload, env, sdir, m, resolved, room)
     w = resolved.get("profile_warning")
     if not (out and isinstance(w, str) and w):
         return out
-    new = _after(out, w)
-    return new if len(json.dumps(_after(new, room) if room else new)) <= MAX_OUT else out
+    new, tail = _after(out, w), then or room
+    return new if len(json.dumps(_after(new, tail) if tail else new)) <= MAX_OUT else out
 
 
 def _checkpoint_line(payload: dict, env, sdir: Path, m, resolved: dict,

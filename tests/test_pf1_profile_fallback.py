@@ -162,6 +162,42 @@ def test_f3_checkpoint(tmp_path, pct):
     assert out == pin and pin
 
 
+@pytest.mark.parametrize("pct", [80.0, 100.0])
+def test_f3_checkpoint_leaves_the_room(tmp_path, pct):
+    """Review 1 F3: a warning that fits alone but not with the respawn room is dropped."""
+    names = resolver.load_profiles(os.environ)[1]
+    w = resolver.profile_warning({"HOME": "/h"}, "starter", resolver.known(names, os.environ))
+    pay, room = {"cwd": str(tmp_path / "nowhere")}, hooks.UNCONFIRMED_SHORT
+    for session in ({"charter": {"discipline": False}}, {}):
+        pin = hooks._speaking(pay, {}, tmp_path, _meter(pct), {"session": session}, room)
+        big = w + "x" * (hooks.MAX_OUT - len(json.dumps(hooks._after(pin, w))))
+        assert len(json.dumps(hooks._after(pin, big))) <= hooks.MAX_OUT   # it fits alone
+        out = hooks._speaking(pay, {}, tmp_path, _meter(pct),
+                              {"session": session, "profile_warning": big}, room)
+        assert out == pin and pin
+
+
+def test_f3_checkpoint_keeps_the_full_respawn_line(tmp_path):
+    """Review 1 F4: on a chained plain road the warning is added only where the respawn line
+    the caller adds keeps its full form; where it would push it to the short one, it is not."""
+    names = resolver.load_profiles(os.environ)[1]
+    w = resolver.profile_warning({"HOME": "/Users/" + "u" * 12}, "starter",
+                                 resolver.known(names, os.environ))
+    env, pay = {hooks.CHAIN_VAR: "chain-one"}, {"cwd": str(tmp_path / "nowhere")}
+    line = hooks.UNCONFIRMED.format(f="/tmp/x/history/sittings/2026-01-01-1.md")
+    resolved = {"session": {"charter": {"discipline": False}}}
+    pin = hooks._speaking(pay, env, tmp_path, _meter(80.0), resolved, hooks.UNCONFIRMED_SHORT)
+    assert line in _ctx(hooks._with_respawn(pin, line))                 # the pin's form: full
+    assert len(json.dumps(hooks._after(pin, w))) <= hooks.MAX_OUT       # the warning fits alone
+    out = hooks._speaking(pay, env, tmp_path, _meter(80.0), {**resolved, "profile_warning": w},
+                          hooks.UNCONFIRMED_SHORT, line)
+    assert out == pin and line in _ctx(hooks._with_respawn(out, line))
+    short = {"session": {"charter": {"discipline": False}}, "profile_warning": "a short word"}
+    out = hooks._speaking(pay, env, tmp_path, _meter(80.0), short, hooks.UNCONFIRMED_SHORT, line)
+    assert _ctx(out) == _ctx(pin) + "\n\na short word"
+    assert line in _ctx(hooks._with_respawn(out, line))                 # it fits, full form kept
+
+
 def test_f3_prompt(tmp_path, monkeypatch):
     name_default(f"defaults:\n  profile: {BAD}\n")
     started(tmp_path, monkeypatch)
@@ -188,6 +224,20 @@ def test_f3_status(tmp_path, monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["profile_warning"] == words()
 
 
+def test_f3_status_by_transcript(tmp_path, monkeypatch, capsys):
+    """Review 1 F2: the `--transcript` road, a transcript named for the session."""
+    name_default(f"defaults:\n  profile: {BAD}\n")
+    started(tmp_path, monkeypatch)
+    t = tmp_path / f"{SID}.jsonl"
+    t.write_bytes(TRANSCRIPT.read_bytes())
+    capsys.readouterr()
+    assert cli.main(["status", "--transcript", str(t)]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == words() and out.count(words()) == 1
+    assert cli.main(["status", "--transcript", str(t), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["profile_warning"] == words()
+
+
 def test_f3_status_of_a_good_name(tmp_path, monkeypatch, capsys):
     started(tmp_path, monkeypatch)
     capsys.readouterr()
@@ -199,6 +249,7 @@ def test_f3_status_of_a_good_name(tmp_path, monkeypatch, capsys):
 
 def test_f3_profile(tmp_path, monkeypatch, capsys):
     name_default(f"defaults:\n  profile: {BAD}\n")
+    monkeypatch.chdir(repo(tmp_path))
     assert cli.main(["profile"]) == 0
     got = capsys.readouterr()
     assert got.err.strip() == words()
@@ -208,6 +259,21 @@ def test_f3_profile(tmp_path, monkeypatch, capsys):
     assert cli.main(["profile"]) == 0
     got = capsys.readouterr()
     assert got.err.strip() == words("frontier")
+    assert [ln.split()[0] for ln in got.out.splitlines()
+            if ln.endswith(cli.FALLBACK_MARK)] == ["frontier"]
+
+
+def test_f3_profile_under_a_good_repo_name(tmp_path, monkeypatch, capsys):
+    """Review 1 F1: a repo naming a good profile is what runs, so the bad user name is never
+    reached: no warning, and the mark on the repo's name, as `resolve` says."""
+    name_default(f"defaults:\n  profile: {BAD}\n")
+    d = repo(tmp_path) / ".claude" / "agentik"
+    d.mkdir(parents=True)
+    (d / "config.yaml").write_text("session:\n  profile: frontier\n")
+    monkeypatch.chdir(repo(tmp_path))
+    assert cli.main(["profile"]) == 0
+    got = capsys.readouterr()
+    assert got.err == ""
     assert [ln.split()[0] for ln in got.out.splitlines()
             if ln.endswith(cli.FALLBACK_MARK)] == ["frontier"]
 
