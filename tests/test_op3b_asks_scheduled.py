@@ -168,7 +168,8 @@ def test_op3b_2_q1_json_only(env, tmp_path):
         d = gather(env)
     assert [r["file"] for r in d["balance"]["rows"] if r.get("ask")] == [listed["file"]]
     assert by_name(d)["tree-a"]["asks"] == [listed]      # an item that is no object is left out
-    assert "unlisted" not in text(d)
+    assert "unlisted" not in text(d) and "junk" not in text(d)
+    assert "junk" not in json.dumps(d)                   # left out of the text and the JSON
     assert seen and not [p for p in seen if str(sessions) in p], "a file under the tree was read"
 
 
@@ -182,6 +183,19 @@ GOLDEN = ["balance",                                     # the pin's text, `4a5d
           "queue",
           "trees",
           "  tree-a: run (w-open waits); rows waits 1, briefed 1; top S3"]
+
+
+GOLDEN_JSON = (                                          # the pin's JSON, `4a5d4c61`
+    '{"schema": "agentik.session.schedule/1", "ok": true, "advice": true, "at": "2026-11-26T07:30+00:00", '
+    '"logins": [{"key": "2026-11-30T21:00Z", "state": "no rate", "used": 44.0, "of": 100, '
+    '"points": {"fable": 15.0, "opus": 20.0, "sonnet": 0.0, "haiku": 0.0}, '
+    '"budgets": {"fable": 50.0, "opus": 50.0}, "gap": -5.0, "split": null, "rate": null, '
+    '"end": null, "after_reset": null}], "balance": {"login": "2026-11-30T21:00Z", "gap": -5.0, '
+    '"word": "fable next", "rows": [{"tree": "TREE", "row": "w-open", "state": "waits", '
+    '"level": "S2", "family": "fable"}]}, "spent": {"mix": "off", "weight": null, "trees": []}, '
+    '"queue": {"unread": null, "repos": [], "holds": [], "held": []}, '
+    '"trees": [{"tree": "TREE", "live": false, "sitting": null, "rows": {"waits": 1, "briefed": 1}, '
+    '"rows_word": null, "top_level": "S3", "word": "run", "why": "w-open waits"}]}')
 
 
 @pytest.mark.parametrize("asks", [NO_KEY, "x", {"a": 1}, []])
@@ -200,6 +214,8 @@ def test_op3b_3_q1_absent(env, tmp_path, asks):
     assert d["balance"]["rows"] == [{"tree": str(t), "row": "w-open", "state": "waits",
                                      "level": "S2", "family": "fable"}]
     assert text(d).splitlines()[1:] == GOLDEN
+    if asks is NO_KEY:                       # the coordinator's ruling: byte-equal to the pin's
+        assert json.dumps(d).replace(str(t), "TREE") == GOLDEN_JSON
 
 
 # ---- line 4, Q3: the tree's word -----------------------------------------------------------------

@@ -25,6 +25,8 @@ CLOSED_STATES = ("pushed",)                              # past every act a tree
 LEVELS = {"S1": 1, "S2": 2, "S3": 3, "S4": 4}
 GAP = 3.0                                                # points either way that ask for one
 ROWS_TOOL = "agentik-decisions"
+ASK = "ask"                                              # an ask's mark among the listed (op3b)
+ASK_KEYS = ("kind", "level", "row", "file")              # the keys of an ask it reads (op3a A3)
 ROWS_TIMEOUT = 20                                        # seconds for one tree's rows
 GIT_TIMEOUT = 5                                          # seconds for a live tree's one git read
 TREE_DAYS = 7
@@ -406,8 +408,13 @@ def _queue(root, at: datetime, tz) -> dict:
 
 # ---- C3 and C6: the trees, the lists and the words -------------------------------------------
 
-def _rows(tree: str, which):
-    """(open rows or None, word or None): `agentik-decisions rows --json` in the tree."""
+def _rows(tree: str, which, got: dict | None = None):
+    """(open rows or None, word or None): `agentik-decisions rows --json` in the tree. Into
+    `got`, where given, `asks`: the same JSON's `asks` list (op3b Q1), None where it has no
+    list or the rows are unread; an item that is no object, or whose four keys are not text or
+    null, is left out."""
+    got = {} if got is None else got
+    got["asks"] = None
     exe = which(ROWS_TOOL)
     if exe is None:
         return None, "rows tool absent"
@@ -421,12 +428,18 @@ def _rows(tree: str, which):
     if not isinstance(rows, list) or not all(isinstance(r, dict) and all(isinstance(
             r.get(f), (str, type(None))) for f in ("state", "level")) for r in rows):
         return None, "rows unread"                    # a row that is no object too (S5)
+    asks = d.get("asks")
+    got["asks"] = [a for a in asks if isinstance(a, dict) and all(isinstance(
+        a.get(f), (str, type(None))) for f in ASK_KEYS)] if isinstance(asks, list) else None
     return [r for r in rows if r.get("state") not in CLOSED_STATES], None
 
 
 def _family_of(r: dict):
     """The family of a row's next act: `opus` (a builder, a fix's builder, a review, a
-    landing), `fable` (a wait with no cut, a ruling to make: the tool's `to rule`), else None."""
+    landing), `fable` (a wait with no cut, a ruling to make: the tool's `to rule`, an open ask),
+    else None."""
+    if r.get(ASK):
+        return "fable"
     if r.get("state") in OPUS_STATES:
         return "opus"
     if r.get("state") in FABLE_STATES or (r.get("state") == "waits" and r.get("cut") is None):
@@ -442,24 +455,40 @@ def _ordered(rows: list) -> list:
     return sorted(rows, key=lambda r: -_level(r))                  # stable: the tool's order
 
 
-def _word(rows, word):
-    """(word, why) for a tree's open rows under the Mac's balance word."""
+def _items(rows, asks) -> list:
+    """A tree's open asks, each marked, then its rows (op3b Q2, Q3): `_ordered` keeps a
+    level's asks before its rows."""
+    return [{**a, ASK: True} for a in asks or ()] + list(rows)
+
+
+def _what(r) -> str:
+    """An item as a word's reason names it: a row's name and state, an ask's kind and file."""
+    if r.get(ASK):
+        return " ".join(p for p in ("ask", r.get("kind"), r.get("file") and Path(r["file"]).name)
+                        if p)
+    return f"{r.get('row')} {r.get('state')}"
+
+
+def _word(rows, word, asks=None):
+    """(word, why) for a tree's open rows and open asks under the Mac's balance word."""
     if rows is None:
         return None, None
-    if not rows:
+    items = _items(rows, asks)
+    if not items:
         return "idle", "no open row"
     want = {"opus next": ("opus",), "fable next": ("fable",)}.get(word, ("opus", "fable"))
-    fam = [r for r in _ordered(rows) if _family_of(r) is not None]
+    fam = [r for r in _ordered(items) if _family_of(r) is not None]
     listed = [r for r in fam if _family_of(r) in want]
-    top = max(_level(r) for r in rows)
+    top = max(_level(r) for r in items)
     if listed:
-        return "run", f"{listed[0].get('row')} {listed[0].get('state')}"
+        return "run", _what(listed[0])
     if fam and len(want) == 1:
         first = fam[0]
         if top >= 3:
-            return "later", (f"{first.get('row')} is {_family_of(first)}'s and the balance asks "
+            name = _what(first) if first.get(ASK) else first.get("row")
+            return "later", (f"{name} is {_family_of(first)}'s and the balance asks "
                              f"for {want[0]}; open to S{top}")
-        return "run", f"{first.get('row')} {first.get('state')}; S{top} is never later"
+        return "run", f"{_what(first)}; S{top} is never later"
     gates = [r.get("gate") for r in rows]
     if all(isinstance(g, dict) and g.get("exit") is None for g in gates):
         return "wait", "only checks open"
@@ -527,16 +556,24 @@ def gather(env, at: datetime, tz, which=None) -> dict:
         spent = {"mix": "unread", "weight": None, "trees": [], "unread": str(e)[:120]}
     trees, listed = [], []
     for t in _trees(env, at, state, which, tops):
-        open_rows, rows_word = _rows(t["tree"], which)
-        w, why = _word(open_rows, word)
+        got: dict = {}
+        open_rows, rows_word = _rows(t["tree"], which, got)
+        asks = got["asks"]
+        w, why = _word(open_rows, word, asks)
         by: dict = {}
         for r in open_rows or []:
             by[r.get("state")] = by.get(r.get("state"), 0) + 1
-        top = max((_level(r) for r in open_rows or []), default=0)
-        trees.append({"tree": t["tree"], "live": t["sitting"] is not None, "sitting": t["sitting"],
-                      "rows": by if open_rows is not None else None, "rows_word": rows_word,
-                      "top_level": f"S{top}" if top else None, "word": w, "why": why})
+        top = max((_level(r) for r in (open_rows or []) + (asks or [])), default=0)
+        tree = {"tree": t["tree"], "live": t["sitting"] is not None, "sitting": t["sitting"],
+                "rows": by if open_rows is not None else None}
+        if asks is not None:                     # op3b Q4: the list as the rows tool gave it
+            tree["asks"] = asks
+        trees.append({**tree, "rows_word": rows_word, "top_level": f"S{top}" if top else None,
+                      "word": w, "why": why})
         want = {"opus next": "opus", "fable next": "fable"}.get(word)
+        if want == "fable":                      # op3b Q2: a level's asks before its rows
+            listed.extend({"tree": t["tree"], ASK: True, **{k: a.get(k) for k in ASK_KEYS},
+                           "family": "fable"} for a in asks or [])
         for r in _ordered(open_rows or []):
             if want is not None and _family_of(r) == want:
                 listed.append({"tree": t["tree"], "row": r.get("row"), "state": r.get("state"),
@@ -591,6 +628,10 @@ def lines(d: dict) -> list:
     out.append(f"  balance: {b['word'] or 'no reading'}"
                + (f" ({_gap_word(b['gap'])} on {b['login']})" if b["gap"] is not None else ""))
     for r in b["rows"]:
+        if r.get(ASK):                           # op3b Q2: an absent part left out
+            out.append("    " + " ".join(p for p in (Path(r["tree"]).name, "ask", r["level"],
+                                                     r["kind"], r["row"], r["file"]) if p))
+            continue
         out.append(f"    {Path(r['tree']).name} {r['row']} {r['state']} {r['level']}")
     sp = d["spent"]
     if sp["mix"] != "on":
