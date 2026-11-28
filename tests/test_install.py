@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import quiet_gate
+
 ROOT = Path(__file__).resolve().parents[1]
 PKG = "plugin/lib/claude_session"
 MANIFEST = "plugin/.claude-plugin/plugin.json"
@@ -372,6 +374,7 @@ def box(tmp_path):
     plugin = _plugin(tmp_path)
     r = _verb(plugin, home)
     assert r.returncode == 0, r.stderr
+    quiet_gate(home)                  # sq5-test-load: its gate jobs meet no guard
     return home, _bins(home) / "agentik-session", plugin
 
 
@@ -743,6 +746,7 @@ def _via(box, tmp_path, via):
         return home, tool
     bare = tmp_path / "no-install-home"
     bare.mkdir()
+    quiet_gate(bare)
     return bare, plugin / "bin" / "agentik-session"
 
 
