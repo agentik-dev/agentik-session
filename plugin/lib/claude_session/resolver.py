@@ -93,7 +93,7 @@ SESSION_KEYS = ("profile", "description", "model", "effort", "subagents", "tools
                 "permission_mode", "posture", "ceilings", "ceilings_1m", "checkpoint_at",
                 "builders", "push", "device", "charter", "verify", "respawn", "priority",
                 "pacing", "admission", "reconcile", "tiers", "lane", "plugins", "notes", "run",
-                "helpers", "launch")
+                "helpers", "launch", "burst")
 # `reconcile` (packet R2) is resolved as `respawn` is and never validated here: its checks
 # are the `reconcile` verb's (exit 2), so a bad key never refuses a session.
 # The respawn chain's guards (respawn-r1 §4): a mapping of these, each a non-negative int.
@@ -680,6 +680,12 @@ def _validate(s: dict) -> None:
     cp = s.get("checkpoint_at")
     if not isinstance(cp, (int, float)) or isinstance(cp, bool) or not 0 < cp <= 1:
         raise ResolveError("checkpoint_at must be in (0, 1]")
+    bu = s.get("burst")                   # bs4b C1: the context's share past which ALL IN checkpoints
+    if not isinstance(bu, dict) or set(bu) != {"line"}:
+        raise ResolveError("burst must be a mapping of line")
+    bl = bu["line"]
+    if not isinstance(bl, (int, float)) or isinstance(bl, bool) or not 0 < bl <= 1:
+        raise ResolveError("burst.line must be in (0, 1]")
     for k in ("push", "device"):          # the relay's guards compare these verbatim
         if not isinstance(s.get(k), str) or not s[k]:
             raise ResolveError(f"{k} must be `never` or the owner's quoted words")

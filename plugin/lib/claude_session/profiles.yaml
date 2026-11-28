@@ -68,6 +68,8 @@ defaults:
   ceilings: {context: 180000, turns: 400}
   ceilings_1m: {context: 180000, turns: 400}
   checkpoint_at: 0.8
+  # bs4b: past this share of the context, ALL IN under a launcher brings CHECKPOINT too.
+  burst: {line: 0.25}
   builders: {model: opus, max_concurrent: 3}
   push: never
   device: never
@@ -125,6 +127,7 @@ profiles:
     ceilings: {context: 180000, turns: 400}
     ceilings_1m: {context: 180000, turns: 400}
     checkpoint_at: 0.8
+    burst: {line: 0.25}
     builders: {model: opus, max_concurrent: 3}
     push: never
     device: never

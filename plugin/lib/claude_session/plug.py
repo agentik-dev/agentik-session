@@ -39,6 +39,7 @@ SECRETS = ("gate.ntfy_topic",)
 LIVE = ("posture",)                        # `set posture`: the next read holds it
 LIVE_PREFIX = ("gate.", "reconcile.")      # gate_config and the reconciler read files each run
 TYPES = {"checkpoint_at": "number", "tools": "list", "plugins": "list", "verify": "string",
+         "burst.line": "number",
          "charter.dir": "path", "gate.ntfy_url": "string", "gate.ntfy_topic": "secret",
          "gate.wall": "integer", "gate.load_ceiling": "number", "gate.max_running": "integer",
          "ceilings.context": "integer", "ceilings.turns": "integer",
@@ -67,6 +68,7 @@ SUMMARIES = {
     "ceilings.context": "The context, in tokens, this sitting is metered against.",
     "ceilings.turns": "The turns this sitting is metered against.",
     "checkpoint_at": "The share of a ceiling at which the CHECKPOINT line is printed.",
+    "burst.line": "The share of the context past which a burst's ALL IN, under a launcher, brings CHECKPOINT too.",
     "tiers.*.model": "The model a subagent in this role runs on.",
     "tiers.*.effort": "The effort a subagent in this role runs at.",
     "charter.dir": "The folder, under the repo, that holds a sitting's charters.",
