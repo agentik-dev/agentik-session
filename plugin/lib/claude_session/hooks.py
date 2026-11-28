@@ -449,7 +449,11 @@ HELPER_WAIT_DENY = "agentik-session: denied a helper's wait."
 HELPER_WAIT_SAY = "agentik-session: a helper is never the wait."
 HELPER_HEAVY = ("agentik-session: this run is listed as heavy for this repo: queue it with "
                 "agentik session gate run")
-HELPER_START = (                        # hw2 H3: SubagentStart's one paragraph
+HELPER_LAST = (                         # bs3 H1: said, never read (H3): no hook looks at it
+    "Your last message is at most six lines: where your record is, the head, the gate job and "
+    "its state, how many blocks, and one line for each block or thing not done. If you could "
+    "not finish, its first line is \"stopped: <why>\".")
+HELPER_START = (                        # hw2 H3: SubagentStart's one paragraph; bs3 H1 its end
     "agentik-session: you are a helper, and a helper never waits. Each shell call of yours ends "
     "inside two minutes. A run that may take longer is queued: agentik session gate run "
     "<absolute dir> --label <row> -- <command>, or --check for the repo's full check; add "
@@ -457,7 +461,7 @@ HELPER_START = (                        # hw2 H3: SubagentStart's one paragraph
     "result reaches your coordinator. Start no background shell and no sleep loop. If the "
     "engine moves a call of yours to the background, never wait on it and never kill by a "
     "command's text: stop it with TaskStop and the id it printed if you have that tool, else "
-    "write that id in your hand-back. This overrides a brief that bars the verb.")
+    "write that id in your hand-back. This overrides a brief that bars the verb. " + HELPER_LAST)
 HELPER_PARK = (                         # hw4b K2: SubagentStop's block at a park
     "agentik-session: the shell {} of yours still runs, and a helper never ends its turn over "
     "a live shell. Stop it with TaskStop and that id if you have that tool, then hand back; if "
