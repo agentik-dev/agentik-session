@@ -74,6 +74,19 @@ def test_c2_stop_all_in_then_the_checkpoint(launched):
     assert hooks.stop(_stop_p(), os.environ) == {}
 
 
+@pytest.mark.parametrize("pct, past", [(25.0, True), (24.99, False)])
+def test_c2_prompt_at_the_line_itself(pct, past, launched):
+    """A context exactly at `burst.line` (0.25) is past it; one just under is not."""
+    sdir, m = _state(pct)
+    ctx = _ctx(_prompt())
+    if past:
+        want = _said(sdir, m, {"session_id": SID})
+        assert want.startswith("CHECKPOINT: 25.0% context"), want
+        assert ctx.endswith("ALL IN: none out\n\n" + want), ctx
+    else:
+        assert ctx.endswith("ALL IN: none out") and "CHECKPOINT" not in ctx, ctx
+
+
 @pytest.mark.parametrize("case", ["low", "off launcher", "waiver"])
 def test_c2_quiet(case, monkeypatch):
     if case != "off launcher":
