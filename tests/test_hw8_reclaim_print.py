@@ -116,7 +116,10 @@ def test_c3_key(layers):
         g = resolver.gate_config(env, log=said.append)
         assert g["reclaim_unattended"] == [], bad
         assert len(said) == 1 and "reclaim_unattended" in said[0], (bad, said)
-    assert resolver.GATE_DEFAULTS["reclaim_unattended"] == []     # the default is not shared
+    put("user", "gate:\n  wall: 77\n")
+    resolver.gate_config(env)["reclaim_unattended"].append("go-cache")
+    assert resolver.gate_config(env)["reclaim_unattended"] == []  # review 1 F5: not shared
+    assert resolver.GATE_DEFAULTS["reclaim_unattended"] == []
 
 
 def test_c3_key_shows_in_config():
