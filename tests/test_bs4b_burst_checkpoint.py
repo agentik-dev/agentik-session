@@ -9,7 +9,6 @@ import json
 import os
 
 import pytest
-import yaml
 
 from claude_session import chain, hooks, meter, resolver, store
 from test_b1 import transcript
@@ -141,9 +140,9 @@ def test_c1_key_defaults_a_layer_and_the_refusals(tmp_path, monkeypatch):
 
 def test_c1_key_in_defaults_frontier_and_plug():
     from claude_session import plug
-    shipped = yaml.safe_load(resolver.SHIPPED.read_text())
-    assert shipped["defaults"]["burst"] == {"line": 0.25}
-    assert shipped["profiles"]["frontier"]["burst"] == {"line": 0.25}
+    defaults, profiles = resolver.load_profiles({"HOME": "/nonexistent"})    # the shipped file alone
+    assert defaults["burst"] == {"line": 0.25}
+    assert profiles["frontier"]["burst"] == {"line": 0.25}
     assert "burst" in resolver.SESSION_KEYS
     assert plug.TYPES["burst.line"] == "number"
     assert plug.SUMMARIES["burst.line"]
@@ -182,7 +181,8 @@ def test_c3_post_tool_use_is_the_pin_s(tmp_path, launched):
 
 def test_c4_cap_is_forty():
     assert chain.DEFAULTS["cap"] == 40
-    assert yaml.safe_load(resolver.SHIPPED.read_text())["defaults"]["respawn"]["cap"] == 40
+    defaults, _ = resolver.load_profiles({"HOME": "/nonexistent"})           # the shipped file alone
+    assert defaults["respawn"]["cap"] == 40
 
 
 def test_c4_layers_the_flag_and_a_repo_layer_still_win(tmp_path):
