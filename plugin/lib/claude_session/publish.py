@@ -59,8 +59,11 @@ newer record of the tree, red or with no exit yet, decides. It proves S where it
 `make_env` empty; its `env` equals, name for name, `land.env_digest(land.check_env(<its
 worktree>, drop))` in this process; and no newer red voids it: `land.newer_red` with its id,
 its key, its worktree, S's tree and that worktree's branch, as a kept check reads it, nor a
-newer result whose exit is not 0 of a `make check` (the form above) or a `--check` job in this
-checkout on S or on a head of S's tree. `run_check` alone writes that record, so no command is
+newer result whose exit is not 0 of a `make check` (the form above) or a `--check` job in any
+folder on a head whose tree, read here, is S's. Build 2 (review 1) adds three: the merge form
+holds only where the record's `main` is an ancestor of its `head` (`git merge-base
+--is-ancestor`, R1), an `ended` after now is no proof (R2), and the record's job result holds
+exit 0 (R3). `run_check` alone writes that record, so no command is
 compared; its `worktree` and `links` are not, since the tree is what is proved. The note is
 `the check record <id> of main's tree, main's head its checked head`, or `... its head's merge
 onto its main`. A read that fails is no proof.
@@ -211,19 +214,19 @@ def results(root):
 
 
 def main_red(root, gid, repo, s, want):
-    """P2's last voiding (packet sq4-tree-proof): a result newer than `gid` whose exit is not
-    0, of a `make check` in this main checkout or of a `--check` job of it, on S or on a head
-    whose tree is S's; its id, or None."""
+    """P2's last voiding (packet sq4-tree-proof; build 2, R5): a result newer than `gid` whose
+    exit is not 0, of a `make check` or of a `--check` job in any folder, on a head whose tree,
+    read in this checkout, is S's (so S itself, or another head of its tree in a third
+    worktree); its id, or None."""
     for n, doc in results(root):
         if not land._newer(n, gid):
             break
         if land._green(doc.get("exit")):
             continue
         command, head = doc.get("command"), doc.get("head")
-        mine = (gate.repo_path(doc.get("repo")) == repo and is_check_command(command)) \
-            or gate.repo_path(gate.check_worktree(command)) == repo
-        if mine and isinstance(head, str) and head \
-                and (head == s or _tree(repo, head) == want):
+        if not (is_check_command(command) or gate.check_worktree(command)):
+            continue
+        if isinstance(head, str) and head and _tree(repo, head) == want:
             return n
     return None
 
@@ -242,19 +245,26 @@ def record_proves(root, repo, s, parents):
         gid, rec = found
         drop, _, age = land.check_config()
         head, ended, where, env = (rec.get(k) for k in ("head", "ended", "worktree", "env"))
+        now = time.time()
+        # Build 2, R2: an `ended` after now is no proof.
         if not (_zero(rec.get("exit")) and rec.get("cut") is None and rec.get("clean") is True
                 and isinstance(ended, (int, float)) and not isinstance(ended, bool)
-                and time.time() - ended <= age and isinstance(head, str) and head
+                and 0 <= now - ended <= age and isinstance(head, str) and head
                 and isinstance(where, str) and where and isinstance(env, dict)):
             return None
+        main = rec.get("main")
         if head == s:
             form = "its checked head"
-        elif len(parents) == 2 and parents == [rec.get("main"), head]:
+        elif len(parents) == 2 and parents == [main, head] and isinstance(main, str) and main \
+                and land.read(repo, "merge-base", "--is-ancestor", main, head)[0] == 0:
+            # Build 2, R1: the checked head held that main, so the merge changed no file and
+            # no first-parent line the version check reads.
             form = "its head's merge onto its main"
         else:
             return None
+        # Build 2, R3: the record's own job result holds exit 0, and `make_env` empty (P5).
         doc = gate._load(gate.result_path(root, gid))
-        if doc is None or doc.get("make_env") != []:
+        if doc is None or not _zero(doc.get("exit")) or doc.get("make_env") != []:
             return None
         if land.env_differs(env, land.env_digest(land.check_env(where, drop))) is not None:
             return None

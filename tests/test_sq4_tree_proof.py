@@ -136,6 +136,107 @@ def test_p2_newest_an_older_red_before_the_newest_green_voids_nothing(pub):
     assert rc == 0 and pushed(pub, s, out, err) and "the check record %s " % gid in err, err
 
 
+def side_at(box, sha, name="side"):
+    side = box.path / ".claude" / "worktrees" / name
+    git(box.path, "worktree", "add", "-q", "--detach", str(side), sha)
+    return side
+
+
+def make_check(box, where, red=False):
+    """A `make check` job in `where`, its result's id."""
+    if red:
+        box.flag("red")
+    rc, qout, _ = run("gate", "run", str(where), "--", "make", "check")
+    if red:
+        box.flag("red", False)
+    gid = qout.split()[1]
+    assert (result(box, gid)["exit"] != 0) == red
+    return gid
+
+
+# Build 2, R5 (review 1, F2): a newer red `make check` of S's tree in a third worktree voids it.
+
+def test_p2_newest_a_newer_red_make_check_of_the_tree_in_a_third_worktree(pub):
+    pub.check()
+    red = make_check(pub, side_at(pub, pub.sha), red=True)
+    assert result(pub, red)["head"] == pub.sha
+    before, s = bare_main(pub), merge(pub)
+    assert s != pub.sha
+    rc, out, err = publish_(pub)
+    assert rc == 1 and red_proof(pub, out, before), err
+
+
+# Build 2, R4 (review 1, F5): each branch of `main_red`.
+
+def test_p2_newest_a_newer_red_check_job_of_the_main_checkout_with_no_record(pub):
+    pub.check()
+    before, s = bare_main(pub), merge(pub)
+    pub.flag("red")
+    red = pub.check(pub.path)
+    pub.flag("red", False)
+    assert result(pub, red)["exit"] != 0 and result(pub, red)["head"] == s
+    assert gate.check_worktree(result(pub, red)["command"])
+    (gate.entry_dir(pub.root, red) / "check.json").unlink()
+    rc, out, err = publish_(pub)
+    assert rc == 1 and red_proof(pub, out, before), err
+
+
+@pytest.mark.parametrize("case", ["green_of_the_tree", "red_of_another_tree", "red_no_check"])
+def test_p2_newest_a_newer_result_that_voids_nothing(pub, case):
+    gid = pub.check()
+    s = merge(pub)
+    if case == "green_of_the_tree":
+        make_check(pub, side_at(pub, pub.sha))
+    elif case == "red_of_another_tree":
+        side = side_at(pub, pub.sha)
+        pub.commit("other.txt", "other\n", cwd=side)
+        make_check(pub, side, red=True)
+    else:
+        rc, qout, _ = run("gate", "run", str(pub.path), "--", "/bin/sh", "-c", "exit 3")
+        red = qout.split()[1]
+        assert result(pub, red)["exit"] == 3 and result(pub, red)["head"] == s
+    rc, out, err = publish_(pub)
+    assert rc == 0 and pushed(pub, s, out, err) and "the check record %s " % gid in err, err
+
+
+# Build 2, R1 (review 1, F1): the merge form needs the record's main inside its head.
+
+def test_r1_ancestor_a_record_whose_main_is_not_in_its_head(pub):
+    (pub.path / "new.txt").write_text("new\n")                # the branch's file, main's commit
+    git(pub.path, "add", "new.txt")
+    git(pub.path, "commit", "-qm", "main: the same file")
+    m = pub.main()
+    gid = pub.check()
+    assert pub.record(gid)["main"] == m and pub.record(gid)["head"] == pub.sha
+    assert subprocess.run(["git", "-C", str(pub.path), "merge-base", "--is-ancestor", m,
+                           pub.sha]).returncode == 1
+    before, s = bare_main(pub), merge(pub)
+    assert git(pub.path, "rev-list", "--parents", "-n", "1", s).split()[1:] == [m, pub.sha]
+    assert git(pub.path, "rev-parse", s + "^{tree}") == git(pub.path, "rev-parse",
+                                                           pub.sha + "^{tree}")
+    rc, out, err = publish_(pub)
+    assert rc == 1 and red_proof(pub, out, before), err
+
+
+# Build 2, R2 and R3 (review 1, F3 and F4), each alone, all else as line 1.
+
+def test_r2_future_a_record_that_ended_after_now(pub):
+    gid = pub.check()
+    pub.rewrite(gid, ended=time.time() + 10 ** 7)
+    before, _ = bare_main(pub), merge(pub)
+    rc, out, err = publish_(pub)
+    assert rc == 1 and red_proof(pub, out, before), err
+
+
+def test_r3_result_a_green_record_whose_job_result_is_red(pub):
+    gid = pub.check()
+    assert pub.record(gid)["exit"] == 0
+    gate.result_path(pub.root, gid).write_text(json.dumps({**result(pub, gid), "exit": 1}))
+    before, _ = bare_main(pub), merge(pub)
+    rc, out, err = publish_(pub)
+    assert rc == 1 and red_proof(pub, out, before), err
+
+
 # 4 to 6. The record's form, its cut and its age.
 
 @pytest.mark.parametrize("case", ["clean", "make_env", "env"])
