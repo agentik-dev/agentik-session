@@ -30,7 +30,7 @@ GIT_TIMEOUT = 5                                          # seconds for a live tr
 TREE_DAYS = 7
 RATE_BACK = timedelta(hours=1)
 SANE = 1e15                                              # no figure on disk is larger
-POINTS_MAX = 1e6                                         # no point, P7 or budget is larger
+POINTS_MAX = 100.0                                       # no point, P7 or budget is larger
 
 
 def now() -> datetime:
@@ -54,8 +54,8 @@ def _num(x):
 
 
 def _point(x):
-    """A point, P7 or a budget: a sane number at or above 0, else None; a negative point is no
-    figure (S4)."""
+    """A point, P7 or a budget: a number from 0 to 100, else None; a negative point is no
+    figure (S4), nor one above 100 (build 4)."""
     n = _num(x)
     return n if n is not None and 0 <= n <= POINTS_MAX else None
 
@@ -153,16 +153,22 @@ def _login_of(key, e: dict, seven: list, at: datetime, tz) -> dict:
     base = [x for x in mine if x[0] <= last[0] - RATE_BACK]
     hours = (last[0] - base[-1][0]).total_seconds() / 3600 if base else 0
     raw = (last[2] - base[-1][2]) / hours if base and hours > 0 else None
-    if raw is None or raw <= 0:                  # tested before it is rounded (S4)
+    rate = round(raw, 1) if raw is not None and math.isfinite(raw) else None
+    if rate is None or not rate > 0:             # one that rounds to 0.0 is none (build 4)
         out["state"] = "no rate"
         return out
-    rate = round(raw, 1)
-    left = (100 - P7) / (rate if rate > 0 else raw)
-    out["rate"] = rate
+    left = (100 - P7) / rate                     # P7 is at most 100, the rate at least 0.05
     if left >= (reset - last[0]).total_seconds() / 3600:
-        out["after_reset"] = True
-    else:
-        out.update(end=_stamp(last[0] + timedelta(hours=left), tz), after_reset=False)
+        out.update(rate=rate, after_reset=True)
+        return out
+    try:
+        end = last[0] + timedelta(hours=left)
+    except (OverflowError, ValueError):
+        end = None
+    if end is None or end < at:                  # no time this week can hold: no rate
+        out["state"] = "no rate"
+        return out
+    out.update(rate=rate, end=_stamp(end, tz), after_reset=False)
     return out
 
 
@@ -209,7 +215,7 @@ def _deltas(xs: list) -> list:
     for t, k, v in xs:
         out.append((t, k, {f: (x if x < prev.get(f, 0.0) else x - prev.get(f, 0.0))
                            for f, x in v.items()}))
-        prev = v
+        prev = {**prev, **v}                     # a line lacking a family keeps its last
     return out
 
 
@@ -385,7 +391,7 @@ def _queue(root, at: datetime, tz) -> dict:
     for gid, h in sorted(held.items()) if isinstance(held, dict) else ():
         if not isinstance(h, dict) or not isinstance(h.get("what"), str):
             continue
-        since = _num(h.get("since"))
+        since = _num(h.get("since")) if 0 <= (_num(h.get("since")) or 0) < 2.5e11 else None
         holds.append({"id": gid, "repo": gate.key_name(es.get(gid, {})) or None,
                       "what": h["what"],
                       "since": _stamp(datetime.fromtimestamp(since, timezone.utc), tz)
@@ -412,7 +418,8 @@ def _rows(tree: str, which):
     except (OSError, ValueError, subprocess.SubprocessError):
         d = None
     rows = d.get("rows") if isinstance(d, dict) else None
-    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+    if not isinstance(rows, list) or not all(isinstance(r, dict) and all(isinstance(
+            r.get(f), (str, type(None))) for f in ("state", "level")) for r in rows):
         return None, "rows unread"                    # a row that is no object too (S5)
     return [r for r in rows if r.get("state") not in CLOSED_STATES], None
 

@@ -6,6 +6,7 @@ PATH. No test reads the live state root or starts a runner."""
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 from datetime import datetime, timedelta, timezone
@@ -627,11 +628,77 @@ def test_sq3_s4_no_negative_point_the_rounded_gap_the_slow_rate_and_whole(env):
     write_ledger([reading(at(26, 6, 20), 44.0), reading(at(26, 7, 20), 44.04)])
     write_band({KEY: entry(P7=44.5)})
     d = gather(env)
-    assert d["logins"][0]["state"] == "ok" and d["logins"][0]["rate"] is not None
+    assert d["logins"][0]["state"] == "no rate" and d["logins"][0]["rate"] is None  # build 4
     d["queue"]["repos"] = [{"repo": "tool-a", "key": "k", "running": 1, "queued": 0,
                             "median_s": 750.0, "drain_min": 12.5}]
     t = text(d)
     assert "45 of 100" in t and "13 min to drain" in t
+
+
+CLOCK = re.compile(r"\b\d\d:\d\d\b")
+
+
+def login_at(env, first, second, P7):
+    """The login's entry and its line, from readings at 06:20 and 07:20 and a band's P7."""
+    write_ledger([reading(at(26, 6, 20), first), reading(at(26, 7, 20), second)])
+    write_band({KEY: entry(P7=P7)})
+    d = gather(env)
+    return d["logins"][0], next(x for x in text(d).splitlines() if x.startswith(f"  {KEY}:"))
+
+
+@pytest.mark.parametrize("P7,second", [(101.0, 44.0000001), (101.0, 44.00000000001),
+                                       (150.0, 44.04), (44.0, 44.0000001),
+                                       (44.0, 44.00000000001), (100.0, 44.0000001)])
+def test_sq3_b4_a_rate_rounding_to_0_or_a_p7_over_100_is_no_end(env, P7, second):
+    """Build 4 (review 2's F1): no clock time, no overflow; a P7 over 100 is unread at its
+    source, and a rate that rounds to 0.0 an hour reads `no rate`, as at a63bf42b."""
+    lo, line = login_at(env, 44.0, second, P7)
+    assert lo["end"] is None and not CLOCK.search(line.split(": ", 1)[1]), line
+    if P7 > 100:
+        assert lo["state"] == "unread" and line.endswith(": unread")
+    else:
+        assert lo["state"] == "no rate" and lo["rate"] is None and "no rate" in line
+        assert "unread" not in line
+    seven = [(at(26, 6, 20), SA, 44.0, WEEK), (at(26, 7, 20), SA, second, WEEK)]
+    bare = schedule()._login_of(KEY, entry(P7=P7), seven, NOW, UTC)   # the guard bears none
+    assert bare["end"] is None and bare["state"] == lo["state"]
+
+
+@pytest.mark.parametrize("rise,rate", [(0.0501, 0.1), (0.0499, None)])
+def test_sq3_b4_the_rounding_edge(env, rise, rate):
+    lo, line = login_at(env, 44.0, 44.0 + rise, 44.5)
+    assert lo["rate"] == rate
+    if rate is None:
+        assert lo["state"] == "no rate" and line.endswith("no rate")
+    else:
+        assert lo["state"] == "ok" and "0.1 an hour, the week resets first" in line
+
+
+@pytest.mark.parametrize("minutes,end", [(-1, "2026-11-30T20:59+00:00"), (1, None)])
+def test_sq3_b4_an_end_a_minute_either_side_of_the_reset(env, minutes, end):
+    left = ((WEEK - at(26, 7, 20)).total_seconds() / 60 + minutes) / 60     # hours at 0.5
+    lo, line = login_at(env, 43.5, 44.0, 100 - 0.5 * left)
+    assert lo["state"] == "ok" and lo["rate"] == 0.5 and lo["end"] == end
+    assert ("ends 20:59" if end else "the week resets first") in line
+    assert lo["after_reset"] is (end is None)
+
+
+def test_sq3_b4_an_end_before_now_is_no_rate(env):
+    lo, line = login_at(env, 43.5, 44.0, 100.0)               # spent at 07:20, now 07:30
+    assert lo["state"] == "no rate" and lo["end"] is None and not CLOCK.search(line[20:])
+
+
+def test_sq3_b4_leads_a_missing_family_and_odd_row_fields(env, tmp_path):
+    """Review 2's F4 and F2."""
+    s = schedule()
+    xs = [(1, "k", {"opus": 10.0, "fable": 4.0}), (2, "k", {"opus": 5.0, "fable": 6.0}),
+          (3, "k", {"opus": 6.0}), (4, "k", {"opus": 8.0, "fable": 7.0})]
+    assert sum(d.get("fable", 0.0) for _, _, d in s._deltas(xs)) == pytest.approx(7.0)
+    for bad in (["x"], {"x": 1}):
+        for f in ("state", "level"):
+            t = tree(tmp_path, f"odd-{f}-{type(bad).__name__}", [{**row("ok"), f: bad}])
+            assert s._rows(str(t), lambda n: shutil.which(n, path=env["PATH"])) == (
+                None, "rows unread")
 
 
 def test_sq3_s5_a_row_not_an_object_is_unread_and_to_fix_is_opus(env, tmp_path):
