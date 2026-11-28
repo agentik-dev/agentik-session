@@ -345,10 +345,7 @@ def cmd_status(args) -> int:
     env = os.environ
 
     def warned(sdir) -> dict:              # pf1 F3: the resolved file's warning, where set
-        try:
-            w = json.loads((sdir / "resolved.json").read_text()).get("profile_warning")
-        except (OSError, ValueError, AttributeError):
-            return {}
+        w = hooks._regular_json(sdir / "resolved.json").get("profile_warning")   # in READERS
         return {"profile_warning": w} if isinstance(w, str) and w else {}
     if getattr(args, "all", False):        # packet su4, R3: every open sitting, a read
         rows = hooks.sittings(env, time.time())
