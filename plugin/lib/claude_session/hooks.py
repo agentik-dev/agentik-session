@@ -1281,9 +1281,17 @@ def _admission_line(sid=None) -> str | None:
     try:
         from . import admission
         b = admission.session_band(admission.read_band(os.environ), sid)
-        return admission.band_line(b) if b is not None else None
+        if b is None:
+            return None
+        line = admission.band_line(b)
     except Exception:  # noqa: BLE001 - the line never breaks the prompt hook
         return None
+    try:                                   # packet sq3-schedule C7: the gap, over 3 points
+        from . import schedule
+        part = schedule.gap_part(b)
+    except Exception:  # noqa: BLE001 - a failure adds nothing
+        part = None
+    return line + " · " + part if isinstance(part, str) and part else line
 
 
 def _fill_part(sid, session, env):
