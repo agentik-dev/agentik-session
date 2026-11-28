@@ -570,23 +570,13 @@ def _veiled(w: str) -> bool:
 
 
 def _bare_veil(text: str) -> bool:
-    """sq2b review 2 F1: whether the line holds an expansion the shell may split into words: a
-    `$`, a backtick or a brace list outside quotes. A quote left open reads as one."""
-    out, i, n = [], 0, len(text)
-    while i < n:
-        ch = text[i]
-        if ch == "\\":
-            i += 2
-            continue
-        if ch in "'\"":
-            j = text.find("'", i + 1) if ch == "'" else _dq_end(text, i + 1)
-            if j < 0:
-                return True
-            out.append(" ")
-            i = j + 1
-            continue
-        out.append(ch)
-        i += 1
+    """sq2b review 2 F1, review 3 F2: whether the line holds an expansion the shell may split into
+    words: a `$`, a backtick or a brace list outside quotes, a substitution's own text read as
+    bare even in double quotes. A comment is dropped to its newline first; a quote left open, or
+    a text the mask cannot read, reads as a split."""
+    out = []
+    if _scan(text, 0, "", out) != len(text):
+        return True
     bare = "".join(out)
     return bool(_EXPANDS.search(bare) or _BRACE_LIST.search(bare))
 
@@ -598,49 +588,44 @@ def _line_splits(ctx) -> bool:
     return ctx.splits
 
 
-def _dq_end(text: str, i: int) -> int:
-    """The index of the `"` that closes a double quote opened before `i`, past its backticks and
-    its `$(`...`)`, or -1."""
-    while i < len(text):
+def _scan(text: str, i: int, stop: str, out: list) -> int:
+    """`_bare_veil`'s mask from `i`: the bare text into `out`, quoted text as a space; the index
+    of the `stop` that ends the part (`"`, `)` of a `$(`, a backtick; "" the text's end), or -1."""
+    depth, n = 0, len(text)
+    while i < n:
         ch = text[i]
         if ch == "\\":
+            out.append("  ")
             i += 2
-        elif ch == '"':
-            return i
-        elif ch == "`":
-            j = text.find("`", i + 1)
-            if j < 0:
-                return -1
-            i = j + 1
-        elif text.startswith("$(", i):
-            j = _paren_end(text, i + 2)
-            if j < 0:
-                return -1
-            i = j + 1
-        else:
+            continue
+        if stop == '"':
+            if ch == '"':
+                return i
+            sub = "`" if ch == "`" else ")" if text.startswith("$(", i) else None
+            if sub:                         # a substitution's text is bare to its own shell
+                i = _scan(text, i + (1 if sub == "`" else 2), sub, out)
+                if i < 0:
+                    return -1
+            else:
+                out.append(" ")
             i += 1
-    return -1
-
-
-def _paren_end(text: str, i: int) -> int:
-    """The index of the `)` that closes a `$(` opened before `i`, past its quotes, or -1."""
-    depth = 1
-    while i < len(text):
-        ch = text[i]
-        if ch == "\\":
-            i += 2
             continue
-        if ch in "'\"":
-            j = text.find("'", i + 1) if ch == "'" else _dq_end(text, i + 1)
-            if j < 0:
-                return -1
-            i = j + 1
-            continue
-        depth += (ch == "(") - (ch == ")")
-        if depth == 0:
+        if ch == stop == "`" or (ch == ")" and stop == ")" and depth == 0):
             return i
+        if ch == "'" or ch == '"':
+            i = text.find("'", i + 1) if ch == "'" else _scan(text, i + 1, '"', out)
+            if i < 0:
+                return -1
+            out.append(" ")
+        elif ch == "#" and (i == 0 or text[i - 1] in " \t\n;&|()<>"):
+            j = text.find("\n", i)         # review 3 F2: a comment, to its newline
+            i = n if j < 0 else j
+            continue
+        else:
+            depth += stop == ")" and ((ch == "(") - (ch == ")"))
+            out.append(ch)
         i += 1
-    return -1
+    return i if stop == "" else -1
 
 
 def _takes(w: str) -> bool:
@@ -875,7 +860,8 @@ def _pushes(c, k, ctx, cell, veil: bool = True, extra=()):
             return _pushed(c, k, ctx, cell, g[0], extra)
         return None
     words = _tool_words(c, veil)
-    ops = _pushing_verb(words, veil, lambda: _line_splits(ctx)) if words is not None else None
+    ops = _pushing_verb(words, veil, lambda: c.level > 0 or _line_splits(ctx)) \
+        if words is not None else None      # review 3 F1: a shell's `-c` text reads as bare
     if ops is None:
         return None
     starts = [s if s is not None else ctx.here for s in _starts_at(c, k, ctx)] + [ctx.here] + \
@@ -1016,6 +1002,9 @@ def _loose_push(text: str) -> bool:
         land = _LOOSE_LAND.search(seg, m.end())
         if land and _LOOSE_FLAG.search(seg, land.end() - 1):
             return True
+        if land and land.group(0).rstrip().endswith("train") and (
+                _EXPANDS.search(seg, land.end()) or _BRACE_LIST.search(seg, land.end())):
+            return True             # review 3 F1: a train's veil in unread text reads as bare
     return False
 
 

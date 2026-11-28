@@ -201,6 +201,24 @@ def test_r3_guard_a_bare_veiled_operand_may_split_into_a_push(box):  # noqa: F81
         _passed(box, g + word + rest, box.a, **HELPER)
         _refused(box, g + word.replace('"', "") + rest, box.a, **HELPER)
 
+
+def test_r3_guard_a_nested_or_commented_veil_reads_as_bare(box):  # noqa: F811
+    """Review 3 F1: a train reached through another shell's string reads a veiled operand as bare;
+    F2: a comment's apostrophe opens no quote, and a mask left open reads as a split; F5: a
+    single-quoted word is never a split."""
+    t = "agentik session gate train <A> b1 s1 m1 b2 "
+    for line in ("export M='m2 --push'; bash -c '" + t + "s2 $M'",
+                 "export M='m2 --push'; sh -c \"" + t + "s2 \\$M\"",
+                 "M='m2 --push'; eval '" + t + "s2 $M'",
+                 "M='m2 --push' # don't\n" + t + "s2 $M # won't",
+                 "export M='m2 --push'\n# don't\n" + t + "s2 $M\n# it's",
+                 'echo "$(' + t + 's2 $M)"', t + '"$S2" m2 "'):
+        _refused(box, line, box.a, **HELPER)
+    for line in (t + '"$S2" m2', t + '"$(git rev-parse b2)" m2', t + 's2 "$M2"', t + "s2 m2",
+                 "# don't\n" + t + "s2 m2 # it's", "# don't\n" + t + '"$S2" m2 # it\'s',
+                 t + "'$S2' m2", "echo '$M'; " + t + '"$S2" m2'):
+        _passed(box, line, box.a, **HELPER)
+
 # R1. `gate train --push --install`, through a queue of the test's own under its state root.
 
 @pytest.fixture
