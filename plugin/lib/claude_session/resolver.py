@@ -658,7 +658,8 @@ def _validate(s: dict) -> None:
         raise ResolveError(f"helpers.wait must be one of {', '.join(HELPER_WAITS)}")
     hm = hp.get("model")                  # sr1a A2: a full id, never an alias or a marker
     if hm is not None and not (isinstance(hm, str) and hm.startswith("claude-")
-                               and "[" not in hm and tiermod.family(hm) is not None):
+                               and "[" not in hm and tiermod.family(hm) is not None
+                               and re.fullmatch(r"claude-[a-z0-9.-]+", hm)):
         raise ResolveError("helpers.model must be a full model id, such as claude-opus-4-8")
     hv = hp.get("heavy", [])              # hw2 H4
     if not isinstance(hv, list) or not all(isinstance(x, str) for x in hv):

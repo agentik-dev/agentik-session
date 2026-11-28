@@ -23,8 +23,9 @@ RUN_VAR = "AGENTIK_SECURITY_RUN"
 MODEL_VAR = "CLAUDE_CODE_SUBAGENT_MODEL"
 FORCE_VAR = "CLAUDE_CODE_SUBAGENT_MODEL_FORCE"
 # Ruling 4: the shape alone; the names are the review skill's (trust, secrets, input, supply,
-# automation).
-AREAS_RE = re.compile(r"[a-z0-9-]+(,[a-z0-9-]+)*")
+# automation). G7: a slug opens on a letter and holds at most 32 characters.
+SLUG = r"[a-z][a-z0-9-]{0,31}"
+AREAS_RE = re.compile(rf"{SLUG}(,{SLUG})*")
 HARDEN_LINE = ("security-review: --harden is recorded in the run (its run.json and the first "
                "prompt); the fixes it asks for are not built by this version")
 
@@ -40,7 +41,8 @@ def areas(text) -> list:
     parts = str(text).split(",")
     if not AREAS_RE.fullmatch(str(text)) or len(set(parts)) != len(parts):
         raise Refused(f"--areas {str(text)[:80]!r} is refused; give one or more distinct "
-                      "names of a-z 0-9 - joined by commas, such as trust,secrets")
+                      "names joined by commas, each a letter a-z then up to 31 of a-z 0-9 -, "
+                      "such as trust,secrets")
     return parts
 
 
@@ -221,8 +223,11 @@ def names(helpers_model: str, folder) -> dict:
 def claude_args(given: list, folder, effort, first_prompt: str) -> list:
     """A4: `--add-dir <folder>` first, the owner's arguments, `--effort <effort>` where they
     name none, the verb's prompt last. Raises Refused where the owner's arguments carry a first
-    prompt, or an option would read the prompt as its value."""
+    prompt or `--model` (G6: the profile pins it), or an option would read the prompt as its
+    value."""
     from . import chain
+    if any(str(a) == "--model" or str(a).startswith("--model=") for a in given):
+        raise Refused("--model is refused; the security-review profile pins the model")
     gap = chain.prompt_gap(given)
     if gap is None:
         raise Refused("a first prompt after -- is refused; the review's own prompt is its "
