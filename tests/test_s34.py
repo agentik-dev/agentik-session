@@ -82,7 +82,8 @@ def test_s34_g_the_plugin_registers_stopfailure_as_stop():
     assert reg == [{"hooks": [{"type": "command", "timeout": 5,
                                "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run\" StopFailure"}]}]
     shim = (HOOKS_DIR / "run").read_text()
-    case = next(l for l in shim.splitlines() if l.strip().startswith("Stop|"))
+    case = next(l for l in shim.splitlines()            # bs4a L5: Stop left this case
+                if l.strip().startswith("StopFailure|"))
     assert "StopFailure" in case.split(")")[0] and ">/dev/null 2>&1; exit 0" in case
 
 

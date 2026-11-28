@@ -408,7 +408,8 @@ def test_shim_is_silent_without_the_tool(tmp_path):
 
 def test_s19_shim_never_blocks_stop(tmp_path):
     # An older CLI on PATH refuses `hook Stop` with exit 2, and exit 2 on Stop blocks every
-    # turn end; the shim swallows Stop's exit and stdout. Other events keep the tool's exit.
+    # turn end; the shim swallows Stop's exit. Other events keep the tool's exit. Since packet
+    # bs4a L5 Stop's stdout passes, for its one ALL IN block a burst.
     import subprocess
     bin_ = tmp_path / "bin"
     bin_.mkdir()
@@ -418,7 +419,7 @@ def test_s19_shim_never_blocks_stop(tmp_path):
     shim = lambda event: subprocess.run([str(PLUGIN / "hooks/run"), event], env=env, text=True,
                                         input='{"session_id": "s"}', capture_output=True)
     r = shim("Stop")
-    assert (r.returncode, r.stdout) == (0, "")
+    assert (r.returncode, r.stdout) == (0, "{}\n")
     r = shim("PreToolUse")                                   # the positive control
     assert (r.returncode, r.stdout) == (2, "{}\n")
 

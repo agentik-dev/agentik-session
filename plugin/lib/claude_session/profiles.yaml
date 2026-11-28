@@ -22,7 +22,7 @@
 # orchestrator-opus, state `refuse`. The main thread is never refused. Packet hw2 adds a
 # helper's background shell, `gate run --wait`, a `gate wait` with no bound of 100 s or less,
 # sleeps adding to a minute and a sleep in a loop, and the rule said at SubagentStart.
-# `helpers.heavy` (hw2), a list of command patterns, none where unset, is told, never refused.
+# `helpers.heavy` (hw2), command patterns, told and logged; refused at `helpers.heavy_read` 20+ (hw9).
 # Strict YAML subset (D12): mappings, scalars, flat lists, one-level flow maps.
 
 # The window each model family runs on. A model string names its family

@@ -336,6 +336,16 @@ def _path_lines(bin_dir, env) -> list:
             "this line adds it:", mend]
 
 
+def cmd_schedule(args) -> int:
+    """`agentik session schedule [--json]` (packet sq3-schedule): advice, a read that exits 0;
+    the gathering and the drawing are `schedule.py`'s."""
+    from datetime import datetime
+    from . import schedule
+    d = schedule.gather(os.environ, schedule.now(), datetime.now().astimezone().tzinfo)
+    print(plug.dumps(d) if args.json else "\n".join(schedule.lines(d)))
+    return 0
+
+
 def cmd_status(args) -> int:
     """The session's meter: one line, or meter.json with --json; then the band, the spend mix
     and the admission's mode, which the prompt line no longer says (pl1 R3), and last, in a
@@ -2048,6 +2058,8 @@ def cmd_gate(args) -> int:
         return _gate_wait(root, args.id, args.timeout, args.json, args.strict)
     if verb == "land":
         return _gate_land(root, args, env)
+    if verb == "train":                                   # sq2a-train
+        return _gate_train(root, args, env)
     if verb == "drop":                                    # hw5 F4
         rc, text = gate.drop(root, args.id)
         if rc == 2:
@@ -2438,6 +2450,76 @@ def _gate_land(root, args, env) -> int:
     return code
 
 
+def _gate_train(root, args, env) -> int:
+    """`gate train <repo> <branch> <sha> <merge-file> <branch> <sha> <merge-file>...` (packet
+    sq2a-train): two or more cars landed as one gate job, `gate train --in-job` with the repo
+    and the triples, absolute; the job is train.py's. One car is `gate land` of it (R2). A
+    count other than 1 + 3n, a branch twice, `--push` or `--install` is `red usage exit 2`,
+    nothing queued. Stdout is the log's land and train lines of this repo, in order; a log
+    with no train line reads `red gate` last; the exit is the job's."""
+    from . import gate, land, train
+    words = list(args.args)
+    if len(words) == 4 and not (args.push or args.install):
+        one = argparse.Namespace(**{**vars(args), "args": words, "dry_run": False,
+                                    "fresh": False})
+        return _gate_land(root, one, env)
+    try:
+        name = os.path.basename(land.resolve_repo(words[0])) if words else "?"
+    except land.Red:
+        name = "?"
+    why = "--push and --install are not a train's" if args.push or args.install \
+        else train.shape(words)
+    if why:
+        print(f"train-step: {why}; {train.USAGE}", file=sys.stderr)
+        print(f"train {name}: red usage exit 2", flush=True)
+        return 2
+    mark = env.get(gate.JOB_MARK) or ""
+    if args.in_job:
+        if not mark:
+            _die("gate train --in-job runs only inside a gate job, which sets "
+                 f"{gate.JOB_MARK}; queue it: agentik session gate train <repo> <branch> <sha> "
+                 "<merge-file>...", 2)
+        log = str(gate.entry_dir(root, mark) / "log") if gate.ID.match(mark) else None
+        return train.main(words, log, root=root, gid=mark)
+    if mark:
+        _die(f"gate train: this is gate job {mark[:40]}; a train queued here waits on its "
+             "own repo until the wall cuts it: run gate train --in-job", 2)
+    repo = land.resolve_repo(words[0]) if name != "?" else None
+    if repo is None or not os.path.isdir(repo):
+        print(f"train-step: no repo at {words[0]}", file=sys.stderr)
+        print(f"train {name}: red repo exit 1", flush=True)
+        return 1
+    triples = []
+    for i in range(1, len(words), 3):
+        triples += [words[i], words[i + 1], os.path.abspath(words[i + 2])]
+    command = [*gate.self_argv(), *gate.TRAIN_JOB, repo, *triples]
+    try:
+        caller = gate.resolve_caller(args, env)
+        wall = args.wall if args.wall is not None else _gate_wall(env)
+        e = gate.enqueue(root, repo, command, dict(env), [], wall,
+                         "train " + "+".join(words[1::3]), caller, time.time(),
+                         named=args.session is not None, priority=True,
+                         classes=gate._config(env).get("classes"))
+    except gate.GateError as err:
+        _die(f"gate train: {err}", 2)
+    gate.spawn_serve(root)
+    print(f"queued {e['id']} position {gate.position(root, e['id'])} repo {e['repo']} "
+          f"caller {caller[:8] if caller else 'none'}; result {gate.result_path(root, e['id'])}",
+          file=sys.stderr, flush=True)
+    rc, result = gate.wait(root, e["id"])
+    if rc != 0 or result is None:
+        _die(f"gate train: {e['id']} has no result under {gate.gate_dir(root)}", 1)
+    print(gate.wait_line(result), file=sys.stderr, flush=True)
+    code = gate.strict_code(result)
+    lines = train.log_lines(result.get("log"), e["id"], name)
+    for line in lines:
+        print(line, flush=True)
+    if not lines or not lines[-1].startswith(f"train {name}: "):
+        code = code or 1
+        print(f"train {name}: red gate exit {code}", flush=True)
+    return code
+
+
 def _install_line(deliver, repo, root, env, dry=False) -> int:
     """`gate land --install` with no `--push`: the install line after an ok land line."""
     from . import publish
@@ -2666,6 +2748,12 @@ def build_parser() -> argparse.ArgumentParser:
                           "percents and profile, newest first; --json the sittings read")
     sm.set_defaults(func=cmd_status)
 
+    sd = sub.add_parser("schedule", help="advice, a read: each login's balance of Fable and "
+                        "Opus and its rate, who spent it by tree, the gate's queue by repo, "
+                        "and a word for each tree that ran a coordinator this week")
+    sd.add_argument("--json", action="store_true", help="print agentik.session.schedule/1")
+    sd.set_defaults(func=cmd_schedule)
+
     md = sub.add_parser("mod", help="the session plugin's hooks module's verb: start")
     msub = md.add_subparsers(dest="mod_verb", required=True, metavar="start")
     ms = msub.add_parser("start", help="write mod.json in the session's directory and print "
@@ -2766,7 +2854,7 @@ def build_parser() -> argparse.ArgumentParser:
                                       "ceiling, its result to the caller; publish, and land "
                                       "--push, push main's head a gate result proves green")
     gsub = gt.add_subparsers(dest="gate_verb", required=True,
-                             metavar="run|drop|wait|status|land|publish")
+                             metavar="run|drop|wait|status|land|train|publish")
     gr = gsub.add_parser("run", help="queue a gate command in a repo and print its id")
     gr.add_argument("repo", help="the repo the command runs in")
     gr.add_argument("--session", metavar="SID",
@@ -2840,6 +2928,20 @@ def build_parser() -> argparse.ArgumentParser:
                     help="run the landing's own make check even where a kept check of the "
                          "same tree would prove it")
     gl.add_argument("--in-job", action="store_true", help=argparse.SUPPRESS)
+    gn = gsub.add_parser("train", help="land two or more ready branches of one repo as one "
+                                        "gate job: each readied and merged in a scratch "
+                                        "worktree at main's head, one make check of the last "
+                                        "merge's tree, then main fast-forwarded to it")
+    gn.add_argument("args", nargs="*", metavar="repo branch sha merge-file",
+                    help="the repo, then a branch, its head's sha and its merge message's file "
+                         "for each car, in order; one car is `gate land` of it")
+    gn.add_argument("--session", metavar="SID",
+                    help="the session told of the result (default: $CLAUDE_CODE_SESSION_ID)")
+    gn.add_argument("--wall", type=_positive_int, metavar="SECONDS",
+                    help="cut the train after SECONDS (default: gate.wall, 5400)")
+    gn.add_argument("--push", action="store_true", help="refused: not a train's, yet")
+    gn.add_argument("--install", action="store_true", help="refused: not a train's, yet")
+    gn.add_argument("--in-job", action="store_true", help=argparse.SUPPRESS)
     gp = gsub.add_parser("publish", help="prove main's head checked green by a gate result, run "
                                           "the repo's hygiene on it and its range, and push that "
                                           "sha to main's upstream; a main sitting alone")
@@ -2961,10 +3063,22 @@ def build_parser() -> argparse.ArgumentParser:
     mft.add_argument("--mem", type=_positive_int, required=True, metavar="MB")
     mrc = msub.add_parser("reclaim", help="with --dry-run, the disk's known consumers by kind "
                                           "and what auto and idle would free; it removes "
-                                          "nothing")
+                                          "nothing",
+                          description="With --dry-run, the disk's known consumers by kind and "
+                                      "what auto and idle would free; it removes nothing. "
+                                      "Each row names its cleanup and the exact command it "
+                                      "would run, and gate.reclaim_unattended lists the "
+                                      "cleanups the owner unlocks to run unattended, none as "
+                                      "shipped.")
     mrc.add_argument("--dry-run", action="store_true")
     mrc.add_argument("--json", action="store_true")
     mc.set_defaults(func=cmd_machine)
+
+    hv = sub.add_parser("heavy", help="the session's tree, its heavy telling log and whether "
+                                      "its `helpers.heavy` list is judged: each entry's hits, "
+                                      "the lines after `helpers.heavy_read` (packet hw9)")
+    hv.add_argument("--json", action="store_true")
+    hv.set_defaults(func=cmd_heavy)
     return p
 
 
@@ -3108,17 +3222,29 @@ def cmd_machine(args) -> int:
     if args.machine_verb == "reclaim":
         roots.setdefault("gocache", machine.gocache(machine.default_probe()))
         faults: list = []
-        rows = machine.consumers(roots, faults=faults)
+        unlocked = resolver.gate_config(env, log=lambda text: print(
+            f"agentik-session: {text}", file=sys.stderr))["reclaim_unattended"]
+        rows = machine.consumers(roots, faults=faults, cleanups=True)
+        for r in rows:                                  # hw8 C4, C6: asked, never run
+            r["unattended"] = machine.unattended(r, unlocked)
         sums = machine.reclaimable(rows)
         if args.json:
             print(json.dumps({"schema": MACHINE_SCHEMA, "consumers": rows, "kinds": sums,
-                              "faults": faults}, indent=2))
+                              "unlocked": unlocked, "faults": faults}, indent=2))
             return 0
         for kind in machine.KINDS:
             print(f"{kind}: {sums[kind]['count']}, {sums[kind]['gb']:g} GB")
             for r in (x for x in rows if x["kind"] == kind):
                 gb = "unknown" if r["gb"] is None else f"{r['gb']:g} GB"
                 print(f"  {_home_short(r['path'], roots['home'])} {gb}: {r['what']}")
+                if r["cleanup"] is None:                # hw8 C5
+                    print("    cleanup: none; never removed")
+                    continue
+                print(f"    cleanup: {r['cleanup']}; unattended: "
+                      f"{'yes' if r['unattended'] else 'no'}")
+                for argv in r["commands"]:
+                    print(f"    run: {shlex.join(argv)}")
+        print(f"unlocked to run unattended: {', '.join(unlocked) or 'none'}")
         free = round(sums["auto"]["gb"] + sums["idle"]["gb"], 1)
         print(f"would free: {free:g} GB (auto and idle); a dry run, nothing removed")
         for f in faults:
@@ -3156,6 +3282,20 @@ def cmd_machine(args) -> int:
            "faults": faults}
     print(json.dumps(doc, indent=2) if args.json
           else "\n".join(_machine_lines(doc, roots["home"])))
+    return 0
+
+
+def cmd_heavy(args) -> int:
+    """hw9 H6: the session `status` reads, its tree's heavy log, read-only; one line and exit 1
+    with no session or no tree."""
+    env = os.environ
+    sid = sessionconfig.session_id() or resolver.newest_session(resolver.state_dir(env))
+    d = hooks.heavy_report(sid, env)
+    if isinstance(d, str):
+        print(d, file=sys.stderr)
+        return 1
+    print(plug.dumps(plug.envelope("heavy", d)) if args.json
+          else "\n".join(hooks.heavy_report_lines(d)))
     return 0
 
 

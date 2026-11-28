@@ -449,6 +449,14 @@ HELPER_WAIT_DENY = "agentik-session: denied a helper's wait."
 HELPER_WAIT_SAY = "agentik-session: a helper is never the wait."
 HELPER_HEAVY = ("agentik-session: this run is listed as heavy for this repo: queue it with "
                 "agentik session gate run")
+HELPER_HEAVY_DENY = "agentik-session: denied a helper's heavy run."      # hw9 H5
+HEAVY_TELLINGS = 20                     # hw9 H3: the tellings a tree's read covers at least
+HEAVY_DIR = "heavy"                     # hw9 H1: <state>/heavy/<tree's hash>.jsonl
+HEAVY_CAP = 2 * 1024 * 1024             # hw9 H2: a log this long takes no more lines
+HEAVY_LINE = 300                        # hw9 H2: a telling keeps the command's first 300 chars
+HEAVY_KEYS = ("at", "tree", "session", "agent", "entries", "line", "cwd", "act")
+HEAVY_AFTER = 40                        # hw9 H6: the lines after the read `heavy` prints
+HEAVY_ACTS = ("told", "refused")        # hw9 H2: the acts the writer writes
 HELPER_LAST = (                         # bs3 H1: said, never read (H3): no hook looks at it
     "Your last message is at most six lines: where your record is, the head, the gate job and "
     "its state, how many blocks, and one line for each block or thing not done. If you could "
@@ -517,6 +525,231 @@ def _helper_heavy(payload: dict, env) -> list:
     h = s.get("helpers") if isinstance(s, dict) else None
     v = h.get("heavy") if isinstance(h, dict) else None
     return v if isinstance(v, list) and all(isinstance(x, str) for x in v) else []
+
+
+def _heavy_read(payload: dict, env) -> int:
+    """hw9 H4: the resolved `helpers.heavy_read` of the payload's session, 0 where it is unset
+    or no whole number of 0 or more."""
+    sdir = _session_dir(payload.get("session_id"), env, fallback=False)
+    s = _regular_json(sdir / "resolved.json").get("session") if sdir else None
+    h = s.get("helpers") if isinstance(s, dict) else None
+    v = h.get("heavy_read") if isinstance(h, dict) else None
+    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
+
+
+def _heavy_tree(payload: dict, env) -> tuple | None:
+    """hw9 H1: the tree, the real path of the `cwd` in the session's `request.json`, and its
+    log, `<state>/heavy/<the first 16 hex of its sha256>.jsonl`; None with no request, no
+    absolute `cwd` or no id-shaped session. The request is read as a regular file alone."""
+    sdir = _session_dir(payload.get("session_id"), env, fallback=False)
+    cwd = _regular_json(sdir / "request.json").get("cwd") if sdir else None
+    if not isinstance(cwd, str) or not os.path.isabs(cwd) or "\0" in cwd:
+        return None
+    real = os.path.realpath(cwd)
+    key = hashlib.sha256(real.encode("utf-8", "surrogateescape")).hexdigest()[:16]
+    return real, resolver.state_dir(env) / HEAVY_DIR / f"{key}.jsonl"
+
+
+def _heavy_dir(path: Path, make: bool = False) -> int:
+    """hw9 review 1 G3: the fd of the log's folder, `<state>/heavy`, opened `O_DIRECTORY |
+    O_NOFOLLOW`; made 0700 first where `make`. OSError where it is a symlink, no folder or
+    resolves outside the state root, FileNotFoundError where it is absent."""
+    folder = path.parent
+    if make:
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.mkdir(folder, 0o700)
+        except FileExistsError:
+            pass
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    if os.path.dirname(os.path.realpath(folder)) != os.path.realpath(folder.parent):
+        os.close(fd)
+        raise OSError(f"{folder} resolves outside the state root")
+    return fd
+
+
+def _heavy_lines(path: Path) -> list | None:
+    """hw9 H3: the log's lines, a line's number its place in the file; [] where the log or its
+    folder is absent; None where the log is no regular file, its folder is no folder of the
+    state root, or it is unreadable. The read never blocks and stops past the cap's lines."""
+    try:
+        dfd = _heavy_dir(path)
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError):
+        return None
+    try:
+        fd = os.open(path.name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=dfd)
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError):
+        return None
+    finally:
+        os.close(dfd)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        chunks, size = [], 0
+        while size <= HEAVY_CAP + 65536:
+            b = os.read(fd, 1 << 20)
+            if not b:
+                break
+            chunks.append(b)
+            size += len(b)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    text = b"".join(chunks).decode("utf-8", "replace")
+    lines = text.split("\n")
+    return lines[:-1] if lines and lines[-1] == "" else lines
+
+
+def _heavy_telling(text: str, tree: str, patterns: list) -> tuple | None:
+    """hw9 H3, review 2 H1 and H2: a log line read. None where it does not parse with H2's keys
+    and the writer's types (torn, blank, keyless, a key of the wrong type, `entries` no list of
+    one or more strings): such a line among the first N leaves the list unjudged. Else
+    `(d, ours, hits)`: `ours` where its `tree` is `tree` and its `act` one the writer writes, a
+    telling of this tree that counts toward HEAVY_TELLINGS (another tree's line or a foreign
+    act is skipped: no telling, no hit); `hits`, those of its entries that are entries of
+    `patterns`, the list as it stands, so a list shrunk after the mark still refuses. A key it
+    does not know is left alone."""
+    try:
+        d = json.loads(text)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(d, dict) or any(k not in d for k in HEAVY_KEYS):
+        return None
+    at, e = d["at"], d["entries"]
+    typed = (isinstance(at, (int, float)) and not isinstance(at, bool)
+             and isinstance(d["tree"], str) and isinstance(d["session"], str)
+             and isinstance(d["agent"], str) and isinstance(d["line"], str)
+             and (d["cwd"] is None or isinstance(d["cwd"], str)) and isinstance(d["act"], str)
+             and isinstance(e, list) and bool(e) and all(isinstance(x, str) for x in e))
+    if not typed:
+        return None
+    ours = d["tree"] == tree and d["act"] in HEAVY_ACTS
+    return d, ours, [x for x in e if ours and x in patterns]
+
+
+def heavy_judged(lines: list | None, read: int, patterns: list, tree: str) -> str | None:
+    """hw9 H3: None where a tree's list is judged: `read` is HEAVY_TELLINGS or more, the log
+    holds `read` lines or more, each of its first `read` lines parses with H2's keys (review 2
+    H1: a line that does not is named and the list is not judged), those lines hold
+    HEAVY_TELLINGS tellings of this tree or more (`_heavy_telling`: another tree's line or a
+    foreign act is skipped, no telling and no hit), and each pattern of the list is hit in one
+    of those tellings; else the first reason it is not. No line after `read` is looked at."""
+    if lines is None:
+        return "the log is unreadable"
+    if read < HEAVY_TELLINGS:
+        return f"helpers.heavy_read is {read}, under {HEAVY_TELLINGS}"
+    if len(lines) < read:
+        return f"the log holds {len(lines)} lines, under {read}"
+    hit, told = set(), 0
+    for k, text in enumerate(lines[:read], 1):
+        t = _heavy_telling(text, tree, patterns)
+        if t is None:
+            return f"line {k} does not parse"
+        if t[1]:
+            told += 1
+            hit.update(t[2])
+    if told < HEAVY_TELLINGS:
+        return f"the first {read} lines hold {told} tellings, under {HEAVY_TELLINGS}"
+    for p in patterns:
+        if p not in hit:
+            return f"{p} is hit in none of the first {read} lines"
+    return None
+
+
+def _heavy_log(tree: tuple, payload: dict, entries: list, command: str, act: str) -> None:
+    """hw9 H2: one JSON line appended to the tree's log in one `O_APPEND | O_NOFOLLOW` write,
+    the folder 0700 and the file 0600; a log of HEAVY_CAP bytes or more, or no regular file,
+    takes nothing. It never raises."""
+    try:
+        real, path = tree
+        cwd = payload.get("cwd")
+        line = {"at": time.time(), "tree": real, "session": _token(payload.get("session_id"), 128),
+                "agent": _token(payload.get("agent_id")), "entries": entries,
+                "line": command[:HEAVY_LINE], "cwd": cwd if isinstance(cwd, str) else None,
+                "act": act}
+        dfd = _heavy_dir(path, make=True)                # review 1 G3: the root's own folder
+        try:
+            fd = os.open(path.name, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
+                         | os.O_NONBLOCK, 0o600, dir_fd=dfd)
+        finally:
+            os.close(dfd)
+        try:
+            st = os.fstat(fd)
+            if stat.S_ISREG(st.st_mode) and st.st_size < HEAVY_CAP:
+                os.write(fd, (json.dumps(line) + "\n").encode())
+        finally:
+            os.close(fd)
+    except Exception:                                   # noqa: BLE001 - a log never fails a hook
+        pass
+
+
+def heavy_report(sid, env) -> dict | str:
+    """hw9 H6, `agentik session heavy`, read-only: the session's tree, its log's path and line
+    count, `helpers.heavy_read` (N), whether the list is judged or the first reason not, each
+    entry's hits in the first N lines and in all, and up to HEAVY_AFTER lines after N; the one
+    line to say where there is no session or no tree. `not_counted` names at most HEAVY_AFTER
+    of the first N lines that are no telling of this tree, `not_counted_more` counts the rest."""
+    if not sid or not _SID.match(str(sid)):
+        return "no session: no `helpers.heavy` to read"
+    payload = {"session_id": str(sid)}
+    tree = _heavy_tree(payload, env)
+    if tree is None:
+        return f"no tree: session {sid} has no request.json with an absolute cwd"
+    patterns = list(dict.fromkeys(_helper_heavy(payload, env)))
+    read = _heavy_read(payload, env)
+    lines = _heavy_lines(tree[1])
+    why = heavy_judged(lines, read, patterns, tree[0]) if patterns else "helpers.heavy is empty"
+    rows = lines or []
+    told = [_heavy_telling(t, tree[0], patterns) for t in rows]
+    told = [x[0] if x and x[1] else None for x in told]
+    entries = [d["entries"] if d else None for d in told]
+    after = [{"n": k, "counted": d is not None, "act": d["act"] if d else None,
+              "entries": entries[k - 1], "line": (d["line"] if d else t)[:HEAVY_LINE]}
+             for k, (t, d) in enumerate(zip(rows[read:read + HEAVY_AFTER],
+                                            told[read:read + HEAVY_AFTER]), read + 1)]
+    skipped = [k for k, d in enumerate(told[:read], 1) if d is None]   # review 2 H3: bounded
+    return {"schema": "agentik.session.heavy/1", "tree": tree[0], "log": str(tree[1]),
+            "lines": len(rows), "read": read, "judged": why is None, "why": why,
+            "not_counted": skipped[:HEAVY_AFTER],
+            "not_counted_more": len(skipped[HEAVY_AFTER:]),
+            "entries": [{"pattern": p,
+                         "read": sum(1 for e in entries[:read] if e and p in e),
+                         "all": sum(1 for e in entries if e and p in e)} for p in patterns],
+            "after": after}
+
+
+def _heavy_not_counted(ks: list, more: int) -> str:
+    """hw9 H6, review 2 H3: the `not counted` line, `ks` named and `more` counted."""
+    named, rest = ", ".join(f"line {k}" for k in ks), f"{more} more" if more else ""
+    return "not counted: " + " and ".join(x for x in (named, rest) if x)
+
+
+def heavy_report_lines(d: dict) -> list:
+    """hw9 H6: `heavy_report`'s text form, every line with `?` for a character that does not
+    print (review 1 F4)."""
+    out = [f"tree: {d['tree']}", f"log: {d['log']}, {d['lines']} lines",
+           f"read: {d['read']}, " + ("judged" if d["judged"] else f"not judged: {d['why']}")]
+    if d["not_counted"]:                                # review 2 H3: within HEAVY_LINE
+        nc, shown = d["not_counted"], []
+        total = len(nc) + d.get("not_counted_more", 0)
+        for k in nc:
+            more = total - len(shown) - 1
+            if len(_heavy_not_counted(shown + [k], more)) > HEAVY_LINE:
+                break
+            shown.append(k)
+        out.append(_heavy_not_counted(shown, total - len(shown)))
+    out += [f"{e['pattern']}: {e['read']} in the first {d['read']}, {e['all']} in all"
+            for e in d["entries"]]
+    if d["after"]:
+        out.append(f"after {d['read']}:")
+        out += [f"  {a['n']} " + (f"{a['act']} {', '.join(a['entries'])}: " if a["counted"]
+                                  else "not counted: ") + a["line"] for a in d["after"]]
+    return ["".join(ch if ch.isprintable() else "?" for ch in x) for x in out]
 
 
 def _tool_args(c) -> list | None:
@@ -739,7 +972,9 @@ def _helper_wait(payload: dict, env) -> dict | None:
     order: a background shell, `gate run --wait`, a `gate wait` with no bound of WAIT_BOUND s or
     less, the line's sleeps adding to a minute, a sleep on a line whose masked text holds a loop
     word; one clause is said, the first. hw2 H4: a command `helpers.heavy` lists is told as
-    context on the passing call, never refused."""
+    context on the passing call. hw9 H2, H5: each telling is logged in its tree's log; under
+    `refuse`, where no wait clause stands and `heavy_judged` judges the tree, the run is refused
+    and logged `refused`; a wait clause's denial logs nothing."""
     if not payload.get("agent_id") or payload.get("tool_name") != "Bash":
         return None
     try:
@@ -765,10 +1000,14 @@ def _helper_wait(payload: dict, env) -> dict | None:
         tokens = [t.strip("'\"" + "".join(_TICKS[1:] + _PAREN_OPEN[1:] + _PAREN_SHUT[1:]))
                   for t in _WORD.findall(_masked(command))] if patterns else []
         typed = _typed_names(tokens)
+        hit = set()                                          # hw9 H2: the patterns matched
         for c in cmds:
-            if patterns and any(fnmatch.fnmatchcase(f, p) for f in _heavy_forms(c, typed)
-                                for p in patterns):
-                heavy = True                                 # hw2 H4: told, never refused
+            if patterns:
+                forms = _heavy_forms(c, typed)
+                m = {p for p in patterns if any(fnmatch.fnmatchcase(f, p) for f in forms)}
+                if m:
+                    heavy = True                             # hw2 H4: told
+                    hit |= m
             if c.name == "sleep":
                 sleeps = True
                 n = _sleep_seconds(c.args)
@@ -798,6 +1037,16 @@ def _helper_wait(payload: dict, env) -> dict | None:
         if clause and value == "refuse":
             return _deny(f"agentik-session: an agent is never the wait ({clause}). "
                          + HELPER_WAIT_RULE, HELPER_WAIT_DENY)
+        tree = _heavy_tree(payload, env) if heavy else None
+        entries = list(dict.fromkeys(p for p in patterns if p in hit))
+        if (tree and value == "refuse" and not clause
+                and heavy_judged(_heavy_lines(tree[1]), _heavy_read(payload, env),
+                                 patterns, tree[0]) is None):
+            _heavy_log(tree, payload, entries, command, "refused")      # hw9 H5
+            return _deny(f"agentik-session: a helper's heavy run is refused ({entries[0]}). "
+                         + HELPER_WAIT_RULE, HELPER_HEAVY_DENY)
+        if tree:
+            _heavy_log(tree, payload, entries, command, "told")         # hw9 H2
         if new:
             store._write_private(sdir / HELPER_WAITS,
                                  json.dumps({"waits": (waits + new)[-HELPER_WAITS_MAX:]}))
@@ -1152,6 +1401,92 @@ def _held(tool: str, told: tuple | None, posture) -> dict | None:
     return None
 
 
+# Packet sr2-reviewer: the `security-reviewer` type reads one area of the repo and writes one
+# report, `<slug>.md` directly in the folder AGENTIK_SECURITY_RUN names (sr1's verb sets it).
+REVIEWER = "security-reviewer"
+REVIEWER_RUN = "AGENTIK_SECURITY_RUN"
+REVIEWER_TOOLS = ("Read", "Grep", "Glob", "Write")
+REVIEWER_AREAS = ("trust", "secrets", "input", "supply", "automation")
+REVIEWER_WRITE_NOTE = "agentik-session: denied a security reviewer's write outside the run's folder."
+REVIEWER_WRITE_DENY = (
+    "agentik-session: a security reviewer writes only its report in the run's folder "
+    "(AGENTIK_SECURITY_RUN), as <folder>/<area>.md for one of the areas " + ", ".join(
+        REVIEWER_AREAS) + ", so a finding stays out of every repo and nothing else is "
+    "changed: {why}.")
+REVIEWER_TOOL_DENY = (
+    "agentik-session: a security reviewer uses only Read, Grep, Glob and Write, so it reaches "
+    "no shell, no network and no other helper: {tool} is denied.")
+REVIEWER_TOOL_NOTE = "agentik-session: denied a security reviewer's {tool} call."
+REVIEWER_ALLOW = "agentik-session: a security reviewer's report in the run's folder."
+HELPER_CLOSING = {                      # sr2 R4b: a type's own closing, in HELPER_LAST's place
+    REVIEWER: (
+        "Your last message is at most six lines: the report's path, its state, and its counts "
+        "by severity (critical, high, medium, low). It holds no line for a finding and no "
+        "finding's words: the findings are in the report alone."),
+}
+
+
+def _agent_is(payload: dict, name: str) -> bool:
+    """A helper's (agent_id) call whose `agent_type`, after its last `:`, is `name`: so
+    `session:security-reviewer` and a bare `security-reviewer` are one type."""
+    kind = payload.get("agent_type")
+    return bool(payload.get("agent_id")) and isinstance(kind, str) and \
+        kind.rsplit(":", 1)[-1] == name
+
+
+def _helper_start(payload: dict) -> str:
+    """SubagentStart's paragraph: HELPER_START, with HELPER_LAST swapped for the type's own
+    closing where HELPER_CLOSING has one; every other type's text is HELPER_START itself."""
+    for name, closing in HELPER_CLOSING.items():
+        if _agent_is(payload, name):
+            return HELPER_START[:-len(HELPER_LAST)] + closing
+    return HELPER_START
+
+
+def _reviewer_write(payload: dict, env) -> dict | None:
+    """Packet sr2-reviewer R4, in any posture: a `security-reviewer` helper's call of any tool
+    but Read, Grep, Glob and Write is denied; its Write is allowed (asking nobody) where
+    AGENTIK_SECURITY_RUN is an absolute, existing folder and the target's real path is
+    `<area>.md` directly in that folder's real path, and denied anywhere else, a symlink or
+    `..` out of the folder included, and so is a hard link or a folder at the report's name.
+    A fault denies. Any other call: None, reading nothing."""
+    if not _agent_is(payload, REVIEWER):
+        return None
+    tool = payload.get("tool_name") or ""
+    if tool not in REVIEWER_TOOLS:
+        name = tool if isinstance(tool, str) and tool else "this tool"
+        return _deny(REVIEWER_TOOL_DENY.format(tool=name), REVIEWER_TOOL_NOTE.format(tool=name))
+    if tool != "Write":
+        return None
+    try:
+        run = env.get(REVIEWER_RUN)
+        target = (payload.get("tool_input") or {}).get("file_path")
+        if not run:
+            why = f"{REVIEWER_RUN} is not set"
+        elif not os.path.isabs(run):
+            why = f"{REVIEWER_RUN} is not an absolute path"
+        elif not os.path.isdir(run):
+            why = f"{REVIEWER_RUN} names no folder"
+        elif not isinstance(target, str) or not os.path.isabs(target):
+            why = "the target is not an absolute path"
+        else:
+            real = Path(os.path.realpath(target))
+            if real.parent != Path(os.path.realpath(run)):
+                why = "the target is outside the run's folder"
+            elif real.suffix != ".md" or real.stem not in REVIEWER_AREAS:
+                why = "the target is not an area's report"
+            elif os.path.lexists(real) and not (os.path.isfile(real)
+                                                and os.lstat(real).st_nlink == 1):
+                why = "the target is not one file of its own (a folder, a device or a hard link)"
+            else:
+                return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                               "permissionDecision": "allow",
+                                               "permissionDecisionReason": REVIEWER_ALLOW}}
+    except Exception as e:                              # noqa: BLE001  (R4: a fault denies)
+        why = f"the rule's read failed ({type(e).__name__}) and fails closed"
+    return _deny(REVIEWER_WRITE_DENY.format(why=why), REVIEWER_WRITE_NOTE)
+
+
 def pre_tool_use(payload: dict, env=None) -> dict:
     """The spawn gate (§2.2): under `ask` or `deny`, a spawn in the late zones
     asks, and under `deny` one in the reserve is refused. A subagent's call: {}.
@@ -1162,7 +1497,9 @@ def pre_tool_use(payload: dict, env=None) -> dict:
     the session's `helpers.wait` (nw3), a helper's second wait on one gate job or its sleep of
     a minute or more, and (hw2) its background shell, `gate run --wait`, an unbounded
     `gate wait`, sleeps adding to a minute and a sleep in a loop: denied under `refuse`, said as
-    context on a passing call under `say`, untouched under `allow`, the shipped default.
+    context on a passing call under `say`, untouched under `allow`, the shipped default; and
+    (hw9) under `refuse` a helper's run of a `helpers.heavy` command, once its tree's log is
+    judged (`heavy_judged`), each telling logged in that log.
     A spawn goes through the family rule (wfd, wfg, h6), then the role check (mt1 R6), then, at
     a main thread's Agent or Task call alone, the launch check (nw4): in a session that keeps
     the sitting discipline and under `signal`, `ask` or `deny`, the room left to the line and
@@ -1180,6 +1517,9 @@ def pre_tool_use(payload: dict, env=None) -> dict:
             },
             "systemMessage": "agentik-session: denied a helper's charter open or close.",
         }
+    held = _reviewer_write(payload, os.environ if env is None else env)   # sr2 R4
+    if held is not None:
+        return held
     tool = payload.get("tool_name") or ""
     warn = None
     if tool in SPAWNING_TOOLS:       # wfd, wfg: any posture, a helper's too, no call opened
@@ -1281,9 +1621,17 @@ def _admission_line(sid=None) -> str | None:
     try:
         from . import admission
         b = admission.session_band(admission.read_band(os.environ), sid)
-        return admission.band_line(b) if b is not None else None
+        if b is None:
+            return None
+        line = admission.band_line(b)
     except Exception:  # noqa: BLE001 - the line never breaks the prompt hook
         return None
+    try:                                   # packet sq3-schedule C7: the gap, over 3 points
+        from . import schedule
+        part = schedule.gap_part(b)
+    except Exception:  # noqa: BLE001 - a failure adds nothing
+        part = None
+    return line + " · " + part if isinstance(part, str) and part else line
 
 
 def _fill_part(sid, session, env):
@@ -1457,6 +1805,9 @@ def user_prompt_submit(payload: dict) -> dict:
     cache = _cache_line(payload)            # the prompt cache's lifetime (S30)
     if cache:
         bits.append(cache)
+    burst = None if plain else _burst_line(payload, os.environ)    # bs4a L2: after _jobs_notice
+    if burst:
+        bits.append(burst)
 
     if cadence and count >= cadence and not plain:
         bits.append(
@@ -2583,12 +2934,129 @@ def stop(payload: dict, env=None) -> dict:
     nw4b R3, R4) each helper's stamp under `backs/` is read, and with at least one the
     coordinator's occupancy is read once, one `back` line a stamp is appended to the admission
     ledger and each stamp read is removed. A helper's payload (agent_id) writes nothing and
-    reads no stamp. It never blocks and never raises: dispatch prints nothing for it."""
+    reads no stamp. Packet bs4a L5: then it holds the turn once a burst to say ALL IN
+    (`_burst_stop`, given the turn's start: the `turn-ended.json` before this one's), the one
+    answer dispatch prints; else `{}`. It never raises."""
     if not payload.get("agent_id"):
         env = os.environ if env is None else env
+        start = _turn_start(payload, env)
         _stamp(payload, env, TURN_ENDED, {"at": time.time()})
         _backs(payload, env)
+        return _burst_stop(payload, env, start)
     return {}
+
+
+# ---- a burst's last hand-back (packet bs4a-burst-line; hq design/35 item 11) -----------------
+
+BURST = "burst.json"    # bs4a L4: `burst.json` {at}: the last ALL IN said, at a prompt or a Stop
+
+
+def _jobs_clause(sdir: Path) -> str:
+    """bs4a L3: `; <j> background job(s) not known to have ended (started <HH:MM>, ...)` for
+    the `jobs/` records that are no watcher, in `_jobs_out_line`'s time form; "" with none."""
+    recs = [rec for _, rec in _jobs_open(sdir) if rec.get("watcher") is not True]
+    if not recs:
+        return ""
+    ats = sorted((rec.get("at") for rec in recs),
+                 key=lambda a: (0, a) if _num(a) and a == a else (1, 0))
+    n = len(ats)
+    times = ", ".join(_hhmm(a) for a in ats[:JOBS_NAMED])
+    if n > JOBS_NAMED:
+        times += f" and {n - JOBS_NAMED} more"
+    return f"; {n} background {'job' if n == 1 else 'jobs'} not known to have ended (started {times})"
+
+
+def _turn_start(payload: dict, env) -> float | None:
+    """bs4a fix 1 F5: the `at` of the session's `turn-ended.json` before this Stop stamps it,
+    as `_stamp_at` reads it; else, and on any fault, None."""
+    try:
+        sdir = _session_dir(payload.get("session_id"), env, fallback=False)
+        return _stamp_at(_state_json(sdir / TURN_ENDED).get("at")) if sdir is not None else None
+    except Exception:                                   # noqa: BLE001
+        return None
+
+
+def _ended_ats(sdir: Path) -> dict:
+    """bs4a fix 1 F2: {agent id: at} of the `ended/` records whose `at` `_stamp_at` reads as a
+    finite number; a record with any other `at` is not counted. It may raise."""
+    d = sdir / ENDED
+    if not d.is_dir():
+        return {}
+    got = {}
+    for n in sorted(os.listdir(d)):
+        if n.startswith(".") or not n.endswith(".json"):
+            continue
+        at = _stamp_at(_state_json(d / n).get("at"))
+        if at is not None:
+            got[n[:-len(".json")]] = at
+    return got
+
+
+def _all_in(sdir: Path, ats=()) -> str:
+    """bs4a L4: `burst.json` stamped, then the ALL IN line with L3's clause. Fix 1 F2: the stamp
+    is now or the newest `ended/` `at` given, whichever is later, so no record there outruns
+    it; it raises where the stamp is not written as meant."""
+    at = max([time.time(), *ats])
+    store._write_private(sdir / BURST, json.dumps({"at": at}))
+    if _state_json(sdir / BURST).get("at") != at:
+        raise OSError("burst.json not stamped")
+    return "ALL IN: none out" + _jobs_clause(sdir)
+
+
+def _burst_line(payload: dict, env) -> str | None:
+    """bs4a L2: on a main-thread prompt holding a notice block, in a session `room` reads (the
+    discipline kept, a meter there): `burst: <n> out (<label>, ...); not the last`, at most
+    JOBS_NAMED labels then `and <k> more`, or ALL IN (`_all_in`); L3's clause on either. The
+    caller asks it only off the waiver and posture `off`. None on any fault."""
+    from . import room              # as the launch line's, a local import
+    try:
+        prompt = payload.get("prompt")
+        if not (isinstance(prompt, str) and NOTICE_OPEN in prompt) or payload.get("agent_id"):
+            return None
+        sid = payload.get("session_id")
+        out = room.burst_out(sid, env)
+        sdir = _session_dir(sid, env, fallback=False)
+        if out is None or sdir is None:
+            return None
+        if not out:
+            return _all_in(sdir, _ended_ats(sdir).values())
+        names = ", ".join(out[:JOBS_NAMED])
+        if len(out) > JOBS_NAMED:
+            names += f" and {len(out) - JOBS_NAMED} more"
+        return f"burst: {len(out)} out ({names}); not the last" + _jobs_clause(sdir)
+    except Exception:                                   # noqa: BLE001
+        return None
+
+
+def _burst_stop(payload: dict, env, start=None) -> dict:
+    """bs4a L5: the main thread's Stop with `stop_hook_active` false, posture not `off`, none
+    out by `room.burst_out` and an `ended/` record whose `at` is after `burst.json`'s (or, with
+    no `burst.json`, after the turn's `start`, fix 1 F5): the stamp, then the block that says
+    ALL IN. Else, and on any fault, {}. Fix 1: only a record of a helper this session spawned
+    counts (`_spawned`, F1); an `at` not finite is not counted and one later than now is read
+    as now, while the stamp is at least the newest `at` (F2); the cheap tests come before the
+    ledger's (F6). So no state of the session's folder holds two Stops in a row with no
+    helper's end between them, and a stamp not written holds nothing."""
+    from . import room
+    try:
+        if payload.get("stop_hook_active") is not False:
+            return {}
+        sid = payload.get("session_id")
+        sdir = _session_dir(sid, env, fallback=False)
+        ended = _ended_ats(sdir) if sdir is not None else {}
+        if not ended:
+            return {}
+        last = _stamp_at(_state_json(sdir / BURST).get("at"))
+        floor = last if last is not None else _stamp_at(start)
+        now = time.time()
+        new = [aid for aid, at in ended.items() if floor is None or min(at, now) > floor]
+        if not any(_spawned(sid, aid, env) for aid in new):
+            return {}
+        if state(sid, env)[0].posture == "off" or room.burst_out(sid, env) != []:
+            return {}
+        return {"decision": "block", "reason": _all_in(sdir, ended.values())}
+    except Exception:                                   # noqa: BLE001
+        return {}
 
 
 # ---- a hand-back's cost (packet nw4b-back-measure; hq design/31 item 19) --------------------
@@ -3057,7 +3525,7 @@ def subagent_start(payload: dict, env=None) -> dict:
     except Exception:                                   # noqa: BLE001  (H3: a fault is silent)
         return {}
     return {"hookSpecificOutput": {"hookEventName": "SubagentStart",
-                                   "additionalContext": HELPER_START}}
+                                   "additionalContext": _helper_start(payload)}}
 
 
 HANDLERS = {
@@ -3085,7 +3553,8 @@ HANDLERS.update({"PreToolUse": pre_tool_use, "PostToolUse": post_tool_use,
                  "PreCompact": pre_compact, "PostModelSwitch": post_model_switch,
                  "InstructionsLoaded": instructions_loaded, "SubagentStop": subagent_stop,
                  "SubagentStart": subagent_start})
-# Stop's stdout is read as a decision, so it gets none: exit 0, empty stdout, always.
+# Stop's stdout is read as a decision, so it gets none but its one block (bs4a L5, as
+# SubagentStop's at a park, hw4b K1): exit 0, empty stdout otherwise, always.
 SILENT = frozenset({"stop", "Stop", "stop-failure", "StopFailure",
                     "post-model-switch", "PostModelSwitch",    # StopFailure: fire-and-forget
                     "instructions-loaded", "InstructionsLoaded",    # g1 R1: a log, no output
@@ -3166,7 +3635,7 @@ def dispatch(event: str) -> int:
 
     Always exits 0 with valid JSON: a hook that crashes or stalls blocks the
     tool call it was inspecting, and a budget advisor is never worth breaking a
-    session over. Stop (SILENT) exits 0 with nothing on stdout, even when it fails;
+    session over. Stop (SILENT) exits 0 with nothing on stdout but its block, even when it fails;
     PreCompact (QUIET_PASS) prints only a block, and nothing when it passes or fails.
     Every call first bounds hooks.jsonl: one lstat (S49).
     """
@@ -3190,8 +3659,8 @@ def dispatch(event: str) -> int:
         out = HANDLERS[event](payload)
     except Exception:
         out = {}
-    if (event in SILENT and not (event in ("subagent-stop", "SubagentStop") and out.get(
-            "decision") == "block")) or (event in QUIET_PASS and not out):   # hw4b K1
+    if (event in SILENT and not (event in ("subagent-stop", "SubagentStop", "stop", "Stop")
+            and out.get("decision") == "block")) or (event in QUIET_PASS and not out):  # hw4b K1, bs4a L5
         return 0
     print(json.dumps(out or {}))
     return 0
