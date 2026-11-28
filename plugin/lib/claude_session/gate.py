@@ -48,7 +48,8 @@ One check proves a landing (packet nw5-check-proof, design/31 items 21 to 24). `
 the eight names `land.main` drops and `gate.check_drop`'s, writing `<state>/gate/<id>/check.json`
 (0600, written then renamed) at its start with a null `exit` and again at its end. Nothing else
 writes that file; `_prune` removes it with its folder. Its kind is `make check`; `gate publish`
-reads no such job as a proof, since its command is no `make check` of today's form.
+takes no such job's result as a proof, but takes its record where it is the newest of main's
+head tree and holds `publish.record_proves`'s tests (packet sq4-tree-proof).
 """
 
 from __future__ import annotations

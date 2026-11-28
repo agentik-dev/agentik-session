@@ -507,7 +507,9 @@ def test_8_a_kept_landing_proves_main_and_a_check_job_proves_no_push(box):
     cid = box.check(box.path)
     assert publish.check_proves(dict(publish.results(box.root))[cid], str(box.path),
                                 head) is False
-    assert publish.proof(box.root, str(box.path), "scratch", head) is None
+    # sq4-tree-proof P1: the newest green record of main's head tree now proves main's head.
+    assert publish.proof(box.root, str(box.path), "scratch", head) == (
+        "the check record %s of main's tree, main's head its checked head" % cid)
 
 
 # 9. A red hygiene after its own green check.
