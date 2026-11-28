@@ -115,7 +115,28 @@ def temp_state_roots(tmp_path_factory, monkeypatch):
     monkeypatch.setattr(gate, "_load_avg", lambda: 0.0)
     monkeypatch.setattr(gate, "_snapshot", lambda paths: calm_snapshot())
     monkeypatch.setattr(gate, "_sample", lambda pgids: {})
+    # sq5-test-load: a runner a test starts in a child process reads this machine, which the
+    # patches above never reach; the temp HOME's user file quiets its three guards.
+    quiet_gate(home)
     return home
+
+
+# sq5-test-load T1: a load ceiling no machine reaches, a disk floor of 0, and the budget under
+# `observe`, where the memory pressure, the disk and the grant hold nothing (hw6 B7). One file,
+# which `scripts/bare-proof` also writes into the HOME it makes (build 2, T5).
+QUIET_GATE = (Path(__file__).resolve().parent / "fixtures" / "quiet-gate.yaml").read_text()
+
+
+def quiet_gate(home) -> Path:
+    """The user file under `home` with QUIET_GATE, so no runner a test starts with that HOME
+    holds a job for this machine's load, memory or disk. A file that has a `gate:` section
+    keeps it: a test that sets its own gate figures is not loosened (T3)."""
+    f = Path(home) / ".claude" / "agentik" / "profiles.yaml"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    text = f.read_text() if f.is_file() else ""
+    if not any(ln.startswith("gate:") for ln in text.splitlines()):
+        f.write_text(text + ("\n" if text and not text.endswith("\n") else "") + QUIET_GATE)
+    return f
 
 
 def calm_snapshot(**over) -> dict:
@@ -139,5 +160,5 @@ def frontier_home(temp_state_roots):
     st1, says and resolves (its charter, priority and pacing) with nothing else naming one."""
     d = temp_state_roots / ".claude" / "agentik"
     d.mkdir(parents=True, exist_ok=True)
-    (d / "profiles.yaml").write_text(FRONTIER_USER)
+    (d / "profiles.yaml").write_text(FRONTIER_USER + QUIET_GATE)
     return temp_state_roots

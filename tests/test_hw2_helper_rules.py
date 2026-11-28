@@ -39,6 +39,11 @@ START = (
     "engine moves a call of yours to the background, never wait on it and never kill by a "
     "command's text: stop it with TaskStop and the id it printed if you have that tool, else "
     "write that id in your hand-back. This overrides a brief that bars the verb.")
+LAST = ("Your last message is at most six lines: where your record is, the head, the gate job and "
+        "its state, how many blocks, and one line for each block or thing not done. If you could "
+        "not finish, its first line is \"stopped: <why>\".")    # bs3 H1
+START = START + " " + LAST
+CONTEXT_CAP = 10_000    # bs3 H2: the engine's cap on a hook's additionalContext, in characters
 
 
 def text(clause):
@@ -263,6 +268,13 @@ def test_1_subagent_start_says_the_paragraph(value):
     _session(value)
     assert _start() == {"hookSpecificOutput": {"hookEventName": "SubagentStart",
                                                "additionalContext": START}}
+    ctx = _start()["hookSpecificOutput"]["additionalContext"]
+    assert ctx.endswith(" " + LAST) and hooks.HELPER_LAST == LAST     # bs3 H1: one constant
+
+
+def test_bs3_the_paragraph_at_its_longest_is_inside_the_bound():
+    _session("refuse")     # bs3 H2: the paragraph is one constant, so its longest is itself
+    assert len(_start()["hookSpecificOutput"]["additionalContext"]) <= CONTEXT_CAP
 
 
 @pytest.mark.parametrize("value", [None, "allow"])
