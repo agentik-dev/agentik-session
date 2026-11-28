@@ -143,7 +143,8 @@ def _ctx(out):
 
 @pytest.mark.parametrize("pct", [80.0, 100.0])
 def test_f3_checkpoint(tmp_path, pct):
-    w = words()
+    names = resolver.load_profiles(os.environ)[1]       # a user file's path of a home's length
+    w = resolver.profile_warning({"HOME": "/h"}, "starter", resolver.known(names, os.environ))
     pay = {"cwd": str(tmp_path / "nowhere")}
     for session in ({"charter": {"discipline": False}}, {}):
         resolved = {"session": session, "profile_warning": w}
@@ -152,7 +153,7 @@ def test_f3_checkpoint(tmp_path, pct):
         assert _ctx(out) == _ctx(pin) + "\n\n" + w and len(json.dumps(out)) <= hooks.MAX_OUT
         assert _ctx(out).startswith("CHECKPOINT: ")
         if pct == 100.0:
-            assert (hooks.PLAIN_EXIT if "discipline" in session else hooks.EXIT_RULE) in _ctx(out)
+            assert (hooks.PLAIN_EXIT if session else hooks.EXIT_RULE) in _ctx(out)
     long = {"charter": {"dir": "h/" + "r" * 78}}         # the path's 80, then the warning past it
     pin = hooks._speaking(pay, {}, tmp_path, _meter(pct), {"session": long}, None)
     big = w + " " + "x" * (hooks.MAX_OUT - len(json.dumps(pin)))

@@ -1437,6 +1437,9 @@ def user_prompt_submit(payload: dict) -> dict:
         bits[-1] += f"; {held}"
     elif held:
         bits.append(held)
+    warned = _load_json(sdir / "resolved.json").get("profile_warning") if shown else None
+    if isinstance(warned, str) and warned:  # pf1 F3: after the meter's line, on its turns
+        bits.append(warned)
 
     plain = not discipline(_session_section(sid))          # st1 C2: plain words, no cadence
     if plain:
@@ -1794,9 +1797,12 @@ def _start(payload: dict, env=None) -> dict:
                 "hookEventName": "SessionStart", "additionalContext": _unknown_line(e)}}, env)
         return _follow_said({}, env)
     s = r.sections["session"]
+    if r.warning:                                       # pf1 F3: once on stderr, first below
+        print(r.warning, file=sys.stderr)
     # Packet b1 R3: no ceiling, window or turn cap reaches the model; the band above the
     # prompt, which only the owner sees, keeps every figure.
-    line = (f"agentik-session: profile '{_token(s['profile'])}'"
+    line = (f"{r.warning} " if r.warning else "") + (
+            f"agentik-session: profile '{_token(s['profile'])}'"
             f"{'' if launched(env) else NOT_LAUNCHED}; "
             f"{START_METER if discipline(s) else START_METER_PLAIN}; "
             f"resolved config at {path}")
@@ -2479,6 +2485,19 @@ def _post_meter(payload: dict, env, sdir: Path | None, room: str | None = None) 
 
 
 def _speaking(payload: dict, env, sdir: Path, m, resolved: dict, room: str | None) -> dict:
+    """The CHECKPOINT or EXIT line of a PostToolUse that speaks, then the resolved file's
+    `profile_warning` (pf1 F3) where the whole, and `room` after it, still fits MAX_OUT; else
+    the line alone, as at the pin."""
+    out = _checkpoint_line(payload, env, sdir, m, resolved, room)
+    w = resolved.get("profile_warning")
+    if not (out and isinstance(w, str) and w):
+        return out
+    new = _after(out, w)
+    return new if len(json.dumps(_after(new, room) if room else new)) <= MAX_OUT else out
+
+
+def _checkpoint_line(payload: dict, env, sdir: Path, m, resolved: dict,
+                     room: str | None) -> dict:
     """The CHECKPOINT line of a PostToolUse that speaks (D13); rr5a R4, R5 and review 1's F1:
     a records read that got no answer costs the charter's path alone."""
     if not discipline(resolved.get("session")):                # st1 R5, C1
