@@ -269,7 +269,8 @@ def test_s47_above_the_ceiling_is_held_to_its_bound(w):
     gate.serve(w.root, w.fx())
     ra, rb = w.result(a["id"]), w.result(b["id"])     # hw6 R5: each held 20 min at most
     assert ra["started"] == T0 + gate.HOLD_MAX and ra["over"] == "load"
-    assert rb["started"] == ra["started"] + gate.START_SETTLE and rb["over"] == "load"
+    # sq1 I1: beside a's grant of 4 the judged load is 8, so b starts at the settle, not over
+    assert rb["started"] == ra["started"] + gate.START_SETTLE and "over" not in rb
 
 
 def test_s47_a_first_start_is_held_by_the_load_and_a_failed_read_holds_nothing(w, tmp_path):
