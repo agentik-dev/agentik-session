@@ -93,7 +93,7 @@ SESSION_KEYS = ("profile", "description", "model", "effort", "subagents", "tools
                 "permission_mode", "posture", "ceilings", "ceilings_1m", "checkpoint_at",
                 "builders", "push", "device", "charter", "verify", "respawn", "priority",
                 "pacing", "admission", "reconcile", "tiers", "lane", "plugins", "notes", "run",
-                "helpers", "launch")
+                "helpers", "launch", "burst")
 # `reconcile` (packet R2) is resolved as `respawn` is and never validated here: its checks
 # are the `reconcile` verb's (exit 2), so a bad key never refuses a session.
 # The respawn chain's guards (respawn-r1 §4): a mapping of these, each a non-negative int.
@@ -214,11 +214,14 @@ class Resolved:
     unknown: list = field(default_factory=list)      # "layer: key", for doctor
     renamed: list = field(default_factory=list)      # "layer: agent-relay ...", for doctor
     tier_origins: dict = field(default_factory=dict)  # {role: the layer its model is from}
+    warning: str | None = None                       # pf1 F2: `profile_warning`'s words
 
     def as_dict(self) -> dict:
         """The resolved file's document: `relay` alone (packet hk1 R4; the relay reads it), no
-        `agent-relay` copy; a layer that still names the old key is read by `_relay_key`."""
-        return {"provider": self.provider, **self.sections}
+        `agent-relay` copy; a layer that still names the old key is read by `_relay_key`. A
+        top-level `profile_warning` only where the user's default fell back (pf1 F2)."""
+        return {"provider": self.provider, **self.sections,
+                **({"profile_warning": self.warning} if self.warning else {})}
 
 
 def repo_dir(cwd) -> Path:
@@ -688,6 +691,12 @@ def _validate(s: dict) -> None:
     cp = s.get("checkpoint_at")
     if not isinstance(cp, (int, float)) or isinstance(cp, bool) or not 0 < cp <= 1:
         raise ResolveError("checkpoint_at must be in (0, 1]")
+    bu = s.get("burst")                   # bs4b C1: the context's share past which ALL IN checkpoints
+    if not isinstance(bu, dict) or set(bu) != {"line"}:
+        raise ResolveError("burst must be a mapping of line")
+    bl = bu["line"]
+    if not isinstance(bl, (int, float)) or isinstance(bl, bool) or not 0 < bl <= 1:
+        raise ResolveError("burst.line must be in (0, 1]")
     for k in ("push", "device"):          # the relay's guards compare these verbatim
         if not isinstance(s.get(k), str) or not s[k]:
             raise ResolveError(f"{k} must be `never` or the owner's quoted words")
@@ -789,6 +798,13 @@ def fallback_profile(env, chain: bool | None = None) -> str:
     return FULL_PROFILE if chain else DEFAULT_PROFILE
 
 
+def profile_warning(env, ran: str, known: str) -> str:
+    """Packet pf1 F2: the one sentence a session, `status`, `profile` and doctor say when the
+    user file's `defaults.profile` names no profile; the bad value is never printed."""
+    return (f"agentik-session: defaults.profile in {_user_file(env)} names no profile; "
+            f"this session runs '{ran}'. Known: {known}")
+
+
 def resolve(cwd, session_id: str, env, profile: str | None = None,
             overlay: dict | None = None, transcript_path=None,
             session_model: str | None = None,
@@ -838,9 +854,12 @@ def resolve(cwd, session_id: str, env, profile: str | None = None,
 
     ud = user.get("defaults") if isinstance(user.get("defaults"), dict) else {}
     name = (profile or (local_s.get("session") or {}).get("profile")
-            or (repo_s.get("session") or {}).get("profile")
-            or (ud.get("profile") if isinstance(ud.get("profile"), str) else None)
-            or fallback_profile(env, chain))
+            or (repo_s.get("session") or {}).get("profile"))
+    up, warning = ud.get("profile"), None
+    if not name and up is not None and not (isinstance(up, str) and up in profiles):
+        name = fallback_profile(env, chain)       # pf1 F1: the user's default alone falls back
+        warning = profile_warning(env, name, known(profiles, env))
+    name = name or up or fallback_profile(env, chain)
     if name not in profiles:
         # row ss2: a name read from a layer file (session.profile) is its text, so it is
         # withheld; a name the caller gave (the launch's CLAUDE_SESSION_PROFILE, an
@@ -940,7 +959,7 @@ def resolve(cwd, session_id: str, env, profile: str | None = None,
                 "inputs": [{"path": p, "sha256": h} for p, h in inputs]}
     return Resolved(session_id=str(session_id), sections=sections,
                     provider=provider, inputs=inputs, unknown=unknown, renamed=renamed,
-                    tier_origins=origins)
+                    tier_origins=origins, warning=warning)
 
 
 def session_dir(state: Path, session_id: str) -> Path:

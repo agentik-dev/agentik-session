@@ -567,8 +567,8 @@ def test_s20a_start_line_runs(fake, monkeypatch):
 def test_s20a_flags_override_config(case, fake, monkeypatch):
     ch = C()
     if case == "defaults":
-        assert ch.guards(fake.work, dict(os.environ), {}) == {"cap": 20, "floor": 600,
-                                                                "settle": 60}
+        assert ch.guards(fake.work, dict(os.environ), {}) == {"cap": 40, "floor": 600,
+                                                                "settle": 60}       # bs4b C4
     elif case == "layers":
         d = fake.work / resolver.REPO_DIR
         d.mkdir(parents=True)
@@ -1280,7 +1280,7 @@ def test_s39_the_launcher_hands_the_state_on_and_deletes_a_stale_one(tmp_path, m
     assert seen[2] is None and not (home / "state.md").exists()
 
 
-# ---- S48: the cap's default is 20, and every layer still overrides it ---------------------
+# ---- S48: the cap's default is 40 (bs4b C4, was 20), and every layer still overrides it -----
 
 def _restarted(n, chain="c1"):
     """A ledger holding `n` of the chain's restarts, all inside the past 24 h."""
@@ -1291,15 +1291,15 @@ def _restarted(n, chain="c1"):
         for i in range(n)))
 
 
-def test_s48_the_default_is_twenty(fake):
+def test_s48_c4_cap_the_default_is_forty(fake):
     ch = C()
-    assert ch.DEFAULTS == {"cap": 20, "floor": 600, "settle": 60}
+    assert ch.DEFAULTS == {"cap": 40, "floor": 600, "settle": 60}
     assert ch.guards(fake.work, dict(os.environ), {}) == ch.DEFAULTS
 
 
-@pytest.mark.parametrize("ledgered,starts", [(18, 3), (19, 2), (20, 1)])
-def test_s48_a_chain_with_no_cap_stops_at_twenty(ledgered, starts, fake, monkeypatch):
-    """No cap named anywhere: the chain restarts until the 24 h count reaches 20."""
+@pytest.mark.parametrize("ledgered,starts", [(38, 3), (39, 2), (40, 1)])
+def test_s48_c4_cap_a_chain_with_no_cap_stops_at_forty(ledgered, starts, fake, monkeypatch):
+    """No cap named anywhere: the chain restarts until the 24 h count reaches 40."""
     _restarted(ledgered)
     fx = _fx(monkeypatch, [respawn_seq(fake.charter) + [end(3600)]])
     _frun(fx, {"floor": 0, "settle": 60})
@@ -1309,7 +1309,7 @@ def test_s48_a_chain_with_no_cap_stops_at_twenty(ledgered, starts, fake, monkeyp
 
 @pytest.mark.parametrize("layer,text,want", [
     ("user", "defaults:\n  respawn: {cap: 12}\n", 12),
-    ("user", "defaults:\n  respawn: {cap: 40}\n", 40),
+    ("user", "defaults:\n  respawn: {cap: 60}\n", 60),       # bs4b C4: over the 40
     ("repo", "session:\n  respawn: {cap: 5}\n", 5),
     ("local", "session:\n  respawn: {cap: 7}\n", 7),
 ], ids=["user-under", "user-over", "config.yaml", "config.local.yaml"])
@@ -1322,7 +1322,7 @@ def test_s48_every_layer_still_overrides(layer, text, want, fake):
     assert C().guards(fake.work, dict(os.environ), {})["cap"] == want
 
 
-@pytest.mark.parametrize("argv,want", [(["--cap", "3"], 3), (["--cap", "33"], 33), ([], 20)],
+@pytest.mark.parametrize("argv,want", [(["--cap", "3"], 3), (["--cap", "53"], 53), ([], 40)],
                          ids=["under", "over", "no-flag"])
 def test_s48_the_flag_still_overrides(argv, want, fake, monkeypatch):
     """`run --cap` reaches the guards the chain re-reads, over a user layer's value too."""

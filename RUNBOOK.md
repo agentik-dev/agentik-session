@@ -872,7 +872,7 @@ hang-up the launcher writes nothing more to the terminal).
   row or a started session clears nothing); with no chain the copy stays in
   the session's own directory, where no successor looks.
 - The guards are `session: {respawn: {cap, floor, settle, hold_max}}` in
-  the config layers (defaults 20 restarts in any 24 h, 600 s, 60 s, and
+  the config layers (defaults 40 restarts in any 24 h, 600 s, 60 s, and
   the ceiling 1800 s, 0 for none); `--cap`, `--floor` and `--settle`
   override the first three for one chain, and `hold_max` has no flag.
 - When the repo sets `session.reconcile` (section 3), each restart runs

@@ -56,7 +56,7 @@ FORBIDDEN = ("-p", "--print", "-c", "--continue", "-r", "--resume", "--fork-sess
 _BARE = frozenset({"--strict-mcp-config", "--verbose"})
 _LISTS = frozenset({"--tools", "--allowedTools", "--allowed-tools", "--disallowedTools",
                     "--disallowed-tools", "--add-dir", "--mcp-config"})
-DEFAULTS = {"cap": 20, "floor": 600, "settle": 60}
+DEFAULTS = {"cap": 40, "floor": 600, "settle": 60}
 HOLD_MAX = "hold_max"                # nw6b H1: the held respawn's ceiling, run_guards' fourth key
 LAUNCHER_GUARDS = "guards.json"      # nw6b H4: the launcher's resolved settle and hold_max
 HELD = "held.json"                   # the chain home's word on a hold (S37 ruling 2)
