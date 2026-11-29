@@ -25,8 +25,8 @@ def desk(fake, monkeypatch):                                                  # 
     for k in ("RELAY_ROW", "CLAUDE_SESSION_HELPER", DEPTH, PROFILE, CHAIN, "CLAUDECODE"):
         monkeypatch.setenv(k, "x")                  # so that a name the verb sets is undone
         monkeypatch.delenv(k)
-    (fake.bin / "respeak").mkdir()                  # frontier's plugin, as a checkout
-    monkeypatch.setattr(launch, "PLUGIN_SEARCH", [fake.bin])
+    # every plugin a profile names resolves, so a start of one prints no warning of its own
+    monkeypatch.setattr(launch, "resolve_plugin", lambda name: fake.bin / name)
     fake.execs, fake.tty, fake.chains = [], True, []
     monkeypatch.setattr(launch.os, "execvpe",
                         lambda prog, argv, env: fake.execs.append((prog, argv, dict(env))))
