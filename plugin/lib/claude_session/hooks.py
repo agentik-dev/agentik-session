@@ -1484,11 +1484,15 @@ def _held(tool: str, told: tuple | None, posture) -> dict | None:
     return None
 
 
+# The engine's own tool for a helper's last message: it hands the report to the thread that
+# started the helper and ends its run. It starts no helper and names no recipient.
+HANDBACK_TOOL = "SubagentHandback"
+
 # Packet sr2-reviewer: the `security-reviewer` type reads one area of the repo and writes one
 # report, `<slug>.md` directly in the folder AGENTIK_SECURITY_RUN names (sr1's verb sets it).
 REVIEWER = "security-reviewer"
 REVIEWER_RUN = "AGENTIK_SECURITY_RUN"
-REVIEWER_TOOLS = ("Read", "Grep", "Glob", "Write")
+REVIEWER_TOOLS = ("Read", "Grep", "Glob", "Write", HANDBACK_TOOL)
 REVIEWER_AREAS = ("trust", "secrets", "input", "supply", "automation")
 REVIEWER_WRITE_NOTE = "agentik-session: denied a security reviewer's write outside the run's folder."
 REVIEWER_WRITE_DENY = (
@@ -1497,7 +1501,8 @@ REVIEWER_WRITE_DENY = (
         REVIEWER_AREAS) + ", so a finding stays out of every repo and nothing else is "
     "changed: {why}.")
 REVIEWER_TOOL_DENY = (
-    "agentik-session: a security reviewer uses only Read, Grep, Glob and Write, so it reaches "
+    "agentik-session: a security reviewer uses only " + ", ".join(REVIEWER_TOOLS[:-1]) +
+    f" and {REVIEWER_TOOLS[-1]}, so it reaches "
     "no shell, no network and no other helper: {tool} is denied.")
 REVIEWER_TOOL_NOTE = "agentik-session: denied a security reviewer's {tool} call."
 REVIEWER_ALLOW = "agentik-session: a security reviewer's report in the run's folder."
@@ -1528,7 +1533,8 @@ def _helper_start(payload: dict) -> str:
 
 def _reviewer_write(payload: dict, env) -> dict | None:
     """Packet sr2-reviewer R4, in any posture: a `security-reviewer` helper's call of any tool
-    but Read, Grep, Glob and Write is denied; its Write is allowed (asking nobody) where
+    but Read, Grep, Glob, Write and SubagentHandback (rv1-handback) is denied, each name
+    matched exactly; its Write is allowed (asking nobody) where
     AGENTIK_SECURITY_RUN is an absolute, existing folder and the target's real path is
     `<area>.md` directly in that folder's real path, and denied anywhere else, a symlink or
     `..` out of the folder included, and so is a hard link or a folder at the report's name.
