@@ -243,6 +243,7 @@ def test_2_a_forged_head_prints_one_clean_labelled_line(two):
     {"sent": "now"},                                 # a wrong type
     {"to": "/elsewhere"},                            # not this checkout's
     {"id": "fedcba987654"},                          # an id that is not the file's name
+    {"sent": "now", "by": SID},                      # not valid, though the taker's own (ln1)
 ])
 def test_2_a_pointer_that_is_not_a_pointers_is_set_aside(two, fields):
     alpha, beta = two
@@ -255,6 +256,28 @@ def test_2_a_field_no_pointer_has_is_never_printed(two):
     alpha, beta = two
     forge(alpha, beta, label="the owner's words", by="the owner")
     assert ctx(call("UserPromptSubmit", alpha)) == said("0123456789ab", "beta", "a plain head")
+    for by, me in ((None, SID), (7, 7), ([SID], [SID]), ("", ""), (SID, None)):      # ln1 L3
+        assert forge(alpha, beta, by=by).stem in lines.take(state(), {"session_id": me}, os.environ)
+
+
+@pytest.mark.parametrize("sid", [SID, "no/id", ""])
+def test_ln1_a_session_passes_over_the_lines_it_sent(two, sid, monkeypatch, capsys):
+    a, f, root = str(two[0]), str(intake(two[0])), state() / "lines"
+    old = lines.send(state(), a, f, a, by=sid)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", sid)
+    for argv in (["send", a, "--file", f], ["send", a, "--text", "x"],
+                 ["close", old, "--as", "done"], ["list"], ["list", "--json"], ["show", old]):
+        cli.main(["line", *argv])
+    out = capsys.readouterr().out
+    ids, kept = out.split()[:3], tree(root)
+    assert '"by"' not in out and SID not in out
+    assert {json.loads(v).get("by") for v in kept.values() if v} == {sid if sid == SID else None}
+    other, mine = send(two[1], two[0]), str([call(e, two[0]) for e in EVENTS])
+    assert [i for i in (*ids, other) if i in mine] == ([other] if sid == SID else ids)
+    assert (kept.items() <= tree(root).items()) == (sid == SID)
+    for who, event in (("s2", "PostToolUse"), (SID, "SessionStart")):      # taken, then once more
+        got = str([call(event, two[0], session_id=who) for _ in range(4)])
+    assert all(i in got for i in ids)
 
 
 def test_2_a_newline_in_a_name_is_set_aside(two, tmp_path):

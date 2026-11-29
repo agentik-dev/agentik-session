@@ -213,6 +213,10 @@ def _pointer(to: str, frm: str, file: str, head: str, closes=None, now=None) -> 
     return ptr
 
 
+def _by(sid) -> dict:                       # ln1 L1: the sender's session, never printed
+    return {"by": sid} if _SID.match(sid or "") else {}
+
+
 def _new(root, ptr: dict, verb: str) -> str:
     """Write `ptr` under a fresh id, by a link that never overwrites; the id. Its bytes are
     checked before anything is written."""
@@ -251,7 +255,7 @@ def _first_line(path: str) -> str:
     return ""
 
 
-def send(root, target: str, file: str, start: str, now=None) -> str:
+def send(root, target: str, file: str, start: str, now=None, by=None) -> str:
     """R1: the pointer's id. Refused: the target no checkout's top or a worktree, the sender
     in no checkout or in a worktree, the file no file inside the sender's checkout, a path
     that holds a character no printed line may hold. The file form; the text form, which
@@ -279,7 +283,7 @@ def send(root, target: str, file: str, start: str, now=None) -> str:
     if _bad(real) or _bad(frm) or _bad(to):
         raise Refused("line send: a path holds a line break, a control or format character, "
                       "or a lone surrogate")
-    return _new(root, _pointer(to, frm, real, _first_line(real), now=now), "line send")
+    return _new(root, _pointer(to, frm, real, _first_line(real), now=now) | _by(by), "line send")
 
 
 def _target(target: str) -> str:
@@ -308,7 +312,7 @@ def _text_why(text: str) -> str | None:
     return None
 
 
-def send_text(root, target: str, text: str, now=None) -> str:
+def send_text(root, target: str, text: str, now=None, by=None) -> str:
     """in5t R1 to R4: a line of one line of text, with no file and no sender; its id. The
     target is checked first, as `send` checks it; no folder the verb runs from is read or
     refused. Refused: a text R3 refuses, a target path that holds a character no printed
@@ -322,7 +326,7 @@ def send_text(root, target: str, text: str, now=None) -> str:
                       "or a lone surrogate")
     ptr = {"id": "0" * 12, "to": to, "head": text.strip(),
            "sent": time.time() if now is None else now, "form": TEXT}
-    return _new(root, ptr, "line send")
+    return _new(root, ptr | _by(by), "line send")
 
 
 def _closed_ok(c) -> bool:
@@ -478,6 +482,9 @@ def take(root, payload: dict, env, start: bool = False) -> str | None:
     for src, dest in (((b / TAKEN, b / AGAIN),) if start else ()) + ((b, b / TAKEN),):
         for p in _oldest(src):
             ptr = _load(p)
+            by = src == b and isinstance(ptr, dict) and "closed" not in ptr and ptr.get("by") or None
+            if isinstance(by, str) and by == payload.get("session_id") and valid(ptr, p.stem, t):
+                continue                                # ln1 L2: its own, left for another session
             got = _move(p, dest)
             if got is None:
                 continue
@@ -547,7 +554,7 @@ def show(root, lid: str) -> dict | None:
     return None
 
 
-def close(root, t: str, lid: str, how: str, note=None, now=None) -> tuple:
+def close(root, t: str, lid: str, how: str, note=None, now=None, by=None) -> tuple:
     """R7: (the line back's id, None), or (None, why no line went back). The pointer is read,
     claimed by a rename into `closing/`, then the closed pointer, its record written first,
     is published by a rename into `closed/` (C4). Every byte is checked before the claim
@@ -579,6 +586,7 @@ def close(root, t: str, lid: str, how: str, note=None, now=None) -> tuple:
                 ok["from"], t, ok["file"], f"line {lid} closed as {how}"
                 + (f": {note}" if note else ""), closes=lid, now=now)
             if back is not None:
+                back.update(_by(by))
                 _pack(back, verb)
         got = _move(src, b / CLOSING)
         if got is None:

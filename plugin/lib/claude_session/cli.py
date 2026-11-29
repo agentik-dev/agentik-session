@@ -2199,22 +2199,24 @@ def cmd_line(args) -> int:
     verb = args.line_verb
     text = getattr(args, "text", None) if verb == "send" else None
     start = None if text is not None else lines.here(env)   # in5t R2: a text names no sender
+    by = env.get("CLAUDE_CODE_SESSION_ID")                  # ln1 L1: kept, never printed
     try:
         if verb == "send":
-            print(lines.send(root, args.checkout, args.file, start) if text is None
-                  else lines.send_text(root, args.checkout, text))
+            print(lines.send(root, args.checkout, args.file, start, by=by) if text is None
+                  else lines.send_text(root, args.checkout, text, by=by))
             return 0
         if verb == "show":
             got = lines.show(root, args.id)
             if got is None:
                 raise lines.Refused(f"line show: no line {args.id[:40]!r}")
+            got["pointer"].pop("by", None)
             print(json.dumps(got, indent=2))
             return 0
         here = lines.own_checkout(start)
         if here is None:
             raise lines.Refused(f"line {verb}: {start} is in no checkout")
         if verb == "close":
-            back, why = lines.close(root, here, args.id, args.how, args.note)
+            back, why = lines.close(root, here, args.id, args.how, args.note, by=by)
             print(back if back else f"line close: {args.id} closed as {args.how}; no line "
                                     f"back: {why}")
             return 0
