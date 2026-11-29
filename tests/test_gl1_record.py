@@ -413,6 +413,7 @@ def test_gl1_f1_a_real_failure_whose_captured_stderr_holds_a_stop_is_a_plain_red
         "import os, subprocess, sys\n"
         "def test_refused_command_is_reported():\n"
         "    env = {k: v for k, v in os.environ.items() if not k.startswith('BOUNDED_')}\n"
+        f"    env.pop({gate.JOB_MARK!r}, None)\n"     # in a job bounded skips its load rule
         "    env.update(BOUNDED_LOADAVG='999', BOUNDED_LOAD_POLL='0.05', BOUNDED_LOAD_MAX='0')\n"
         f"    p = subprocess.run([sys.executable, {str(bounded)!r}, '--load', '1', '--', 'true'],"
         " env=env)\n"
