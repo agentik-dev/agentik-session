@@ -253,8 +253,15 @@ class Unread(Exception):
     """sr1b G2: a helper's transcript not read whole; the rule denies on it, never passes."""
 
 
+class _Cut(Unread):
+    """X1: a file's last line, ended by no newline, is not JSON: it may be still being written."""
+
+
 # sr1b ruling 4: every spawn reads every helper's file again, with no cache, to this bound.
 HELPER_BOUND = 64 << 20
+# Review 2 X1: the wait in seconds before a cut file is read again, and one call's re-reads in all.
+REREAD_WAIT = 0.02
+REREADS = 5
 
 
 def matches(model, pin: str) -> bool:
@@ -276,7 +283,8 @@ def shown(text: object, limit: int = 128) -> str:
 
 def _helper_bytes(f: Path, total: int) -> tuple:
     """V4: (the bytes of helper file `f`, the running total), read only where `f` is a
-    regular file, opened without following a link and without blocking; Unread else."""
+    regular file, opened without following a link and without blocking; Unread else. X2:
+    exactly up to the size `fstat` gave, Unread where the file ends before it."""
     try:
         fd = os.open(f, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     except OSError as e:
@@ -288,13 +296,13 @@ def _helper_bytes(f: Path, total: int) -> tuple:
         total += st.st_size
         if total > HELPER_BOUND:
             raise Unread(f"the helpers' files pass {HELPER_BOUND >> 20} MB together")
-        chunks, got = [], 0
-        while got <= st.st_size:
-            b = os.read(fd, 1 << 20)
+        chunks, left = [], st.st_size
+        while left:
+            b = os.read(fd, min(1 << 20, left))
             if not b:
-                break
+                raise Unread(f"{shown(f.name)} ended before its size")
             chunks.append(b)
-            got += len(b)
+            left -= len(b)
         return b"".join(chunks), total
     except OSError as e:
         raise Unread(f"{shown(f.name)} unreadable ({type(e).__name__})") from None
@@ -302,13 +310,15 @@ def _helper_bytes(f: Path, total: int) -> tuple:
         os.close(fd)
 
 
-def _line_model(raw: bytes, name: str):
+def _line_model(raw: bytes, name: str, cut: bool):
     """V1: the model id an `assistant` line names, None for any other line; Unread where the
-    line is not a JSON object of UTF-8 text, or an `assistant` line's model is not a text."""
+    line is not a JSON object of UTF-8 text, or an `assistant` line's model is not a text.
+    X1: _Cut where it is not JSON of UTF-8 text and `cut`, a last line ended by no newline."""
     try:
         obj = json.loads(raw.decode("utf-8"))
     except (ValueError, RecursionError):
-        raise Unread(f"{name} holds a line that is not JSON of UTF-8 text") from None
+        raise (_Cut if cut else Unread)(
+            f"{name} holds a line that is not JSON of UTF-8 text") from None
     if not isinstance(obj, dict) or not isinstance(obj.get("type", ""), str):
         raise Unread(f"{name} holds a line whose type is not a text")
     if obj.get("type") != "assistant":
@@ -320,6 +330,20 @@ def _line_model(raw: bytes, name: str):
     return m
 
 
+def _file_models(data: bytes, name: str) -> list:
+    """The model ids a helper file's `data` names, first seen first, `<synthetic>` skipped.
+    A blank line is skipped, but never a last line ended by no newline (X1)."""
+    lines, ids = data.splitlines(), []
+    open_at = -1 if data.endswith((b"\n", b"\r")) else len(lines) - 1
+    for i, raw in enumerate(lines):
+        if not raw.strip() and i != open_at:
+            continue
+        m = _line_model(raw, name, i == open_at)
+        if m is not None and m != "<synthetic>" and m not in ids:
+            ids.append(m)
+    return ids
+
+
 def helper_models(transcript_path) -> dict:
     """sr1b G2, P2: {agent id: [model ids, first seen first]} of each helper of the session
     whose transcript is `transcript_path`, found as the meter finds them
@@ -328,7 +352,9 @@ def helper_models(transcript_path) -> dict:
     kept. A helper with no model line yet (every line read, none an assistant's) is left out.
     Raises Unread where the transcript is not an absolute path to a regular file (V2), a
     helper's file is not a regular file or a line of it cannot be read (V1, V4), or the files
-    pass HELPER_BOUND together. The proof fails closed."""
+    pass HELPER_BOUND together. A file whose last line is cut is read again, whole, after
+    REREAD_WAIT, REREADS times in one call over all its helpers; then Unread (X1). Each file
+    counts once to the bound, by its last read. The proof fails closed."""
     if not (isinstance(transcript_path, str) and os.path.isabs(transcript_path)):
         raise Unread("the transcript path is not an absolute path")
     try:
@@ -341,16 +367,19 @@ def helper_models(transcript_path) -> dict:
            else path.parent / path.stem / "subagents")
     if not sub.is_dir():
         return {}
-    out, total = {}, 0
+    out, before, left = {}, 0, REREADS
     for f in sorted(sub.glob("agent-*.jsonl")):
-        data, total = _helper_bytes(f, total)
-        name, ids = shown(f.name), []
-        for raw in data.splitlines():
-            if not raw.strip():
-                continue
-            m = _line_model(raw, name)
-            if m is not None and m != "<synthetic>" and m not in ids:
-                ids.append(m)
+        while True:
+            data, total = _helper_bytes(f, before)
+            try:
+                ids = _file_models(data, shown(f.name))
+                break
+            except _Cut:
+                if not left:
+                    raise
+                left -= 1
+                time.sleep(REREAD_WAIT)
+        before = total
         if ids:
             out[f.stem[len("agent-"):]] = ids
     return out

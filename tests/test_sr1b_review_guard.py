@@ -327,6 +327,190 @@ def test_v6_an_escape_in_an_agent_id_never_reaches_the_engine(world):
     assert "\x1b" not in r and "ab7" in r, r
 
 
+# --- build 3, review 2 (X1, X2): a line still being written, the read's end --------
+
+USER = b'{"type":"user","message":{}}\n'
+ON_B = json.dumps({"type": "assistant", "message": {"model": PIN, "id": "m1", "content": []}}
+                  ).encode()
+OFF_B = json.dumps(OFF).encode()
+
+
+def waits(w, act=lambda n: None):
+    """Each wait the reader makes, recorded and not slept; `act(n)` runs inside the n-th."""
+    seen = []
+
+    def sleep(seconds):
+        seen.append(seconds)
+        act(len(seen))
+    w.mp.setattr(security.time, "sleep", sleep)
+    return seen
+
+
+def opens(w):
+    """The name of each helper file opened, once for every time it is."""
+    seen, real = [], os.open
+
+    def opened(path, *a, **k):
+        name = os.path.basename(os.fspath(path))
+        if str(name).startswith("agent-"):
+            seen.append(name)
+        return real(path, *a, **k)
+    w.mp.setattr(os, "open", opened)
+    return seen
+
+
+def raw_helper(w, agent, data):
+    f = subagents(w) / f"agent-{agent}.jsonl"
+    f.write_bytes(data)
+    return f
+
+
+def add(f, data):
+    with open(f, "ab", buffering=0) as fh:
+        fh.write(data)
+
+
+@pytest.mark.parametrize("cut", [1, len(ON_B) // 2, len(ON_B) - 1])
+def test_x1_a_line_completed_in_a_wait_passes(world, cut):
+    pinned()
+    engine(world)
+    f = raw_helper(world, "c1", USER + ON_B + b"\n" + ON_B[:cut])
+    seen = waits(world, lambda n: n == 3 and add(f, ON_B[cut:] + b"\n"))
+    assert not denied(spawn(world))
+    assert len(seen) == 3 and set(seen) == {0.02}
+
+
+@pytest.mark.parametrize("tail", [ON_B[:40], b'{"type":"user","x":"\xc3', b"  "],
+                         ids=["half", "half_a_character", "blank"])
+def test_x1_a_line_never_completed_denies_after_five_re_reads(world, tail, capsys):
+    pinned()
+    engine(world)
+    raw_helper(world, "c1", USER + ON_B + b"\n" + tail)
+    seen, read = waits(world), opens(world)
+    r = reason(spawn(world))
+    assert "not read whole" in r and "agent-c1.jsonl" in r, r
+    assert seen == [0.02] * 5 and read == ["agent-c1.jsonl"] * 6
+    _two(_main("security-review", "models", "--transcript", str(world.tp)), capsys,
+         "agent-c1.jsonl")
+
+
+def test_x1_the_five_re_reads_are_one_call_s_over_all_helpers(world):
+    pinned()
+    engine(world)
+    f = raw_helper(world, "c1", USER + ON_B[:40])
+    raw_helper(world, "c2", USER + ON_B[:40])
+    seen = waits(world, lambda n: n == 3 and add(f, ON_B[40:]))
+    read = opens(world)
+    assert "agent-c2.jsonl" in reason(spawn(world))
+    assert len(seen) == 5
+    assert read == ["agent-c1.jsonl"] * 4 + ["agent-c2.jsonl"] * 3
+
+
+def test_x1_a_missing_byte_hides_no_model_off_the_pin(world):
+    pinned()
+    engine(world)
+    f = raw_helper(world, "c1", USER + OFF_B[:-1])
+    seen = waits(world)
+    assert "agent-c1.jsonl" in reason(spawn(world)) and len(seen) == 5
+    seen = waits(world, lambda n: add(f, OFF_B[-1:]))
+    r = reason(spawn(world))
+    assert "helper c1" in r and "claude-opus-5-5" in r and len(seen) == 1, r
+
+
+@pytest.mark.parametrize("model", [PIN, "claude-opus-5-5"])
+def test_x1_a_last_line_with_no_newline_that_parses_is_judged_at_once(world, model):
+    pinned()
+    engine(world)
+    raw_helper(world, "c1", USER + (ON_B if model == PIN else OFF_B))
+    seen = waits(world)
+    assert denied(spawn(world)) == (model != PIN) and seen == []
+
+
+@pytest.mark.parametrize("data", [
+    ON_B + b" x\n", ON_B[:40] + b"\n", ON_B[:40] + b"\n" + ON_B[:40], b"55",
+    b'{"type":["assistant"]}', b'{"type":"assistant","message":{"model":null}}'],
+    ids=["whole", "half_then_newline", "half_then_half", "number", "type_list", "model_null"])
+def test_x1_any_other_line_not_read_denies_with_no_wait(world, data):
+    """The one wait is c1's, whose line it completes; c2's line has none."""
+    pinned()
+    engine(world)
+    f = raw_helper(world, "c1", USER + ON_B[:40])
+    raw_helper(world, "c2", USER + data)
+    seen, read = waits(world, lambda n: add(f, ON_B[40:] + b"\n")), opens(world)
+    r = reason(spawn(world))
+    assert "agent-c2.jsonl" in r and len(seen) == 1, (r, seen)
+    assert read.count("agent-c2.jsonl") == 1
+
+
+@pytest.mark.parametrize("kind,said", [("link", "unreadable"), ("fifo", "not a regular file")])
+def test_x1_a_file_replaced_in_a_wait_denies(world, kind, said):
+    pinned()
+    engine(world)
+    f = raw_helper(world, "c1", USER + ON_B[:40])
+    other = world.tmp / "whole.jsonl"
+    other.write_bytes(USER + ON_B + b"\n")
+
+    def replace(n):
+        f.unlink()
+        if kind == "link":
+            f.symlink_to(other)
+        else:
+            os.mkfifo(f)
+    seen = waits(world, replace)
+    assert f"agent-c1.jsonl {'is ' * (kind == 'fifo')}{said}" in reason(spawn(world))
+    assert len(seen) == 1
+
+
+def test_x1_the_bound_counts_a_file_once_by_its_last_read(world):
+    pinned()
+    engine(world)
+    f = raw_helper(world, "c1", USER + ON_B[:40])
+    raw_helper(world, "c2", USER)
+    act = lambda n: n == 4 and add(f, ON_B[40:] + b"\n")  # noqa: E731
+    whole = len(USER + ON_B + b"\n") + len(USER)
+    world.mp.setattr(security, "HELPER_BOUND", whole)
+    seen = waits(world, act)
+    assert not denied(spawn(world)) and len(seen) == 4
+    raw_helper(world, "c1", USER + ON_B[:40])
+    world.mp.setattr(security, "HELPER_BOUND", whole - 1)
+    seen = waits(world, act)
+    assert "together" in reason(spawn(world)) and len(seen) == 4
+
+
+def _after_fstat(w, f, act):
+    """`act()` runs after each `os.fstat` of `f`, before the read it sizes."""
+    real, ino = os.fstat, os.stat(f).st_ino
+
+    def fstat(fd):
+        st = real(fd)
+        if st.st_ino == ino:
+            act()
+        return st
+    w.mp.setattr(os, "fstat", fstat)
+
+
+def test_x2_a_file_grown_past_a_chunk_of_whole_lines_passes(world):
+    pinned()
+    engine(world)
+    room = (1 << 20) - 30 - len(ON_B + b"\n") - len(b'{"type":"user","message":""}\n')
+    f = raw_helper(world, "big", ON_B + b'\n{"type":"user","message":"' + b"a" * room + b'"}\n')
+    assert f.stat().st_size == (1 << 20) - 30
+    _after_fstat(world, f, lambda: add(f, ON_B + b"\n"))
+    seen = waits(world)
+    assert not denied(spawn(world)) and seen == []
+
+
+def test_x2_a_short_read_denies(world):
+    pinned()
+    engine(world)
+    first = USER + ON_B + b"\n"
+    f = raw_helper(world, "c1", first + OFF_B + b"\n")
+    _after_fstat(world, f, lambda: os.truncate(f, len(first)))
+    seen = waits(world)
+    r = reason(spawn(world))
+    assert "not read whole" in r and "agent-c1.jsonl" in r and seen == [], r
+
+
 # --- lines 6 and 7: the verb ----------------------------------------------------------------
 
 def _main(*argv):
