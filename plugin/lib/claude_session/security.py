@@ -262,6 +262,7 @@ HELPER_BOUND = 64 << 20
 # Review 2 X1: the wait in seconds before a cut file is read again, and one call's re-reads in all.
 REREAD_WAIT = 0.02
 REREADS = 5
+REREAD_LIMIT = 1.0  # X5: no re-read starts once the call has taken this many seconds
 
 
 def matches(model, pin: str) -> bool:
@@ -373,8 +374,10 @@ def helper_models(transcript_path) -> dict:
     helpers' folder is there but cannot be listed (X3), a helper's file is not a regular file
     or a line of it cannot be read (V1, V4), or the files pass HELPER_BOUND together. A file
     whose last line is cut is read again, whole, after REREAD_WAIT, REREADS times in one call
-    over all its helpers; then Unread (X1). Each file counts once to the bound, by its last
-    read. The proof fails closed."""
+    over all its helpers, each started within REREAD_LIMIT of the call's start (X5); then
+    Unread (X1). Each file counts once to the bound, by its last read. The proof fails
+    closed."""
+    began = time.monotonic()
     if not (isinstance(transcript_path, str) and os.path.isabs(transcript_path)):
         raise Unread("the transcript path is not an absolute path")
     try:
@@ -397,6 +400,8 @@ def helper_models(transcript_path) -> dict:
                     raise
                 left -= 1
                 time.sleep(REREAD_WAIT)
+                if time.monotonic() - began >= REREAD_LIMIT:
+                    raise
         before = total
         if ids:
             out[f.stem[len("agent-"):]] = ids

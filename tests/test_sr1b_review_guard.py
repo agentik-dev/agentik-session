@@ -339,14 +339,16 @@ ON_B = json.dumps({"type": "assistant", "message": {"model": PIN, "id": "m1", "c
 OFF_B = json.dumps(OFF).encode()
 
 
-def waits(w, act=lambda n: None):
-    """Each wait the reader makes, recorded and not slept; `act(n)` runs inside the n-th."""
-    seen = []
+def waits(w, act=lambda n: None, step=0.0, clock=None):
+    """Each wait the reader makes, recorded and not slept; `act(n)` runs inside the n-th.
+    `security` alone reads the faked clock, which stands still but for `step` a wait."""
+    seen, clock = [], clock or [128.0]
 
     def sleep(seconds):
         seen.append(seconds)
+        clock[0] += step
         act(len(seen))
-    w.mp.setattr(security.time, "sleep", sleep)
+    w.mp.setattr(security, "time", SimpleNamespace(sleep=sleep, monotonic=lambda: clock[0]))
     return seen
 
 
@@ -491,6 +493,42 @@ def _after_fstat(w, f, act):
             act()
         return st
     w.mp.setattr(os, "fstat", fstat)
+
+
+@pytest.mark.parametrize("step,reads", [(1.0, 1), (0.999, 2), (0.4, 3)])
+def test_x5_no_re_read_starts_once_a_second_has_passed(world, step, reads):
+    pinned()
+    engine(world)
+    raw_helper(world, "c1", USER + ON_B[:40])
+    waits(world, step=step)
+    read = opens(world)
+    r = reason(spawn(world))
+    assert "agent-c1.jsonl holds a line that is not JSON of UTF-8 text" in r, r
+    assert read == ["agent-c1.jsonl"] * reads
+
+
+def test_x5_a_re_read_just_under_the_limit_passes_a_completed_line(world):
+    pinned()
+    engine(world)
+    f = raw_helper(world, "c1", USER + ON_B[:40])
+    seen = waits(world, lambda n: add(f, ON_B[40:] + b"\n"), step=0.999)
+    assert not denied(spawn(world)) and len(seen) == 1
+
+
+@pytest.mark.parametrize("tail", [b"\n", b""], ids=["whole", "cut"])
+def test_x5_the_limit_is_the_call_s_and_stops_no_first_read(world, tail):
+    """The first file's read takes two seconds; the second file is still read, once."""
+    pinned()
+    engine(world)
+    f = raw_helper(world, "c1", USER + ON_B + b"\n")
+    raw_helper(world, "c2", USER + (ON_B + tail if tail else ON_B[:40]))
+    clock = [128.0]
+    _after_fstat(world, f, lambda: clock.__setitem__(0, 130.0))
+    waits(world, clock=clock)
+    read = opens(world)
+    out = spawn(world)
+    assert read == ["agent-c1.jsonl", "agent-c2.jsonl"]
+    assert "agent-c2.jsonl" in reason(out) if not tail else not denied(out)
 
 
 def test_x2_a_file_grown_past_a_chunk_of_whole_lines_passes(world):
