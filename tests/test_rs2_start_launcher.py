@@ -581,11 +581,14 @@ def test_b2_a_spawn_that_fails_ends_the_chain_with_no_exec(desk, monkeypatch):
                                             FIRST]
 
 
-def test_b2_guards_that_fail_at_a_restart_reach_no_exec(desk, monkeypatch):
+@pytest.mark.parametrize("close,exits", [(5000, 5005), (10, 7200)],
+                         ids=["claude-exits", "the-launcher-would-end-it"])
+def test_b2_guards_that_fail_at_a_restart_reach_no_exec(desk, monkeypatch, close, exits):
     calls = _bad_guards(monkeypatch, 2, resolver.ResolveError("respawn.cap went bad"))
-    fx = desk.plans(_close(desk), [end(1)])
+    fx = desk.plans([*respawn_seq(desk.charter, at=close), end(exits)], [end(1)])
     rc, out, err = _start("orchestrator", "--", FIRST)
-    assert len(calls) > 2 and len(fx.procs) == 1 and desk.execs == []
+    assert len(calls) > 2 and len(fx.procs) == 1 and desk.execs == [], fx.said
+    assert "work-orchestrator: respawn.cap went bad" in fx.said
     assert (out, err) == ("", "") and "the chain stopped" in fx.said[-2]
 
 
