@@ -263,6 +263,7 @@ HELPER_BOUND = 64 << 20
 REREAD_WAIT = 0.02
 REREADS = 5
 REREAD_LIMIT = 1.0  # X5: no re-read starts once the call has taken this many seconds
+CALL_LIMIT = 3.0  # Y2: the seconds one call may take, under the hook's timeout of 5
 
 
 def matches(model, pin: str) -> bool:
@@ -350,12 +351,21 @@ def _line_model(raw: bytes, name: str, cut: bool):
     return m
 
 
-def _file_models(data: bytes, name: str) -> list:
+def _in_time(began: float) -> None:
+    """Y2: Unread where the call that began at `began` has taken more than CALL_LIMIT."""
+    if time.monotonic() - began > CALL_LIMIT:
+        raise Unread("the helpers' files take too long to read")
+
+
+def _file_models(data: bytes, name: str, began: float) -> list:
     """The model ids a helper file's `data` names, first seen first, `<synthetic>` skipped.
-    A blank line is skipped, but never a last line ended by no newline (X1)."""
+    A blank line is skipped, but never a last line ended by no newline (X1). Y2: the call's
+    time is checked every 1,000 lines, blank ones among them."""
     lines, ids = data.splitlines(), []
     open_at = -1 if data.endswith((b"\n", b"\r")) else len(lines) - 1
     for i, raw in enumerate(lines):
+        if i % 1000 == 0:
+            _in_time(began)
         if not raw.strip() and i != open_at:
             continue
         m = _line_model(raw, name, i == open_at)
@@ -374,9 +384,10 @@ def helper_models(transcript_path) -> dict:
     helpers' folder is there but cannot be listed (X3), a helper's file is not a regular file
     or a line of it cannot be read (V1, V4), or the files pass HELPER_BOUND together. A file
     whose last line is cut is read again, whole, after REREAD_WAIT, REREADS times in one call
-    over all its helpers, each started within REREAD_LIMIT of the call's start (X5); then
-    Unread (X1). Each file counts once to the bound, by its last read. The proof fails
-    closed."""
+    over all its helpers, each started within REREAD_LIMIT of the call's start (X5), the
+    whole call within CALL_LIMIT (Y2); then Unread (X1). A re-read must start with all the
+    bytes of the read before it, so nothing read is forgotten; else Unread (Y1). Each file
+    counts once to the bound, by its last read. The proof fails closed."""
     began = time.monotonic()
     if not (isinstance(transcript_path, str) and os.path.isabs(transcript_path)):
         raise Unread("the transcript path is not an absolute path")
@@ -390,10 +401,15 @@ def helper_models(transcript_path) -> dict:
            else path.parent / path.stem / "subagents")
     out, before, left = {}, 0, REREADS
     for f in [sub / n for n in _helper_names(sub)]:
+        last = b""
         while True:
+            _in_time(began)
             data, total = _helper_bytes(f, before)
+            if not data.startswith(last):
+                raise Unread(f"{shown(f.name)} was changed while it was read")
+            last = data
             try:
-                ids = _file_models(data, shown(f.name))
+                ids = _file_models(data, shown(f.name), began)
                 break
             except _Cut:
                 if not left:

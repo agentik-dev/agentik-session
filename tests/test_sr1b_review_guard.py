@@ -433,9 +433,10 @@ def test_x1_a_last_line_with_no_newline_that_parses_is_judged_at_once(world, mod
 
 
 @pytest.mark.parametrize("data", [
-    ON_B + b" x\n", ON_B[:40] + b"\n", ON_B[:40] + b"\n" + ON_B[:40], b"55",
+    ON_B + b" x\n", ON_B[:40] + b"\n", ON_B[:40] + b"\r", ON_B[:40] + b"\n" + ON_B[:40], b"55",
     b'{"type":["assistant"]}', b'{"type":"assistant","message":{"model":null}}'],
-    ids=["whole", "half_then_newline", "half_then_half", "number", "type_list", "model_null"])
+    ids=["whole", "half_then_newline", "half_then_return", "half_then_half", "number",
+         "type_list", "model_null"])
 def test_x1_any_other_line_not_read_denies_with_no_wait(world, data):
     """The one wait is c1's, whose line it completes; c2's line has none."""
     pinned()
@@ -596,6 +597,110 @@ def test_x3_no_folder_and_no_helper_file_read_as_none(world, case):
         for name in ("agent-x.meta.json", "x-agent-y.jsonl") * (case == "other_names"):
             (sub / name).write_text("junk")
     assert security.helper_models(str(world.tp)) == {} and not denied(spawn(world))
+
+
+def test_x3_a_folder_not_listed_and_an_lstat_refused_denies(world, capsys):
+    pinned()
+    engine(world)
+    sub, real = world.tp.parent / SID / "subagents", os.lstat
+
+    def lstat(path, *a, **k):
+        if os.fspath(path) == str(sub):
+            raise PermissionError(13, "made up", str(path))
+        return real(path, *a, **k)
+    world.mp.setattr(os, "lstat", lstat)
+    assert "helpers' folder cannot be listed (PermissionError)" in reason(spawn(world))
+    _two(_main("security-review", "models", "--transcript", str(world.tp)), capsys,
+         "helpers' folder cannot be listed (PermissionError)")
+
+
+# --- build 4, review 3 (Y1, Y2): nothing read is forgotten, and the call's own time ---------
+
+KEPT = USER + ON_B + b"\n"
+assert len(ON_B) == len(OFF_B)
+
+
+def _replace(f, data):
+    f.unlink()
+    f.write_bytes(data)
+
+
+@pytest.mark.parametrize("change", [
+    lambda f: _replace(f, KEPT), lambda f: f.write_bytes(KEPT), lambda f: os.truncate(f, len(KEPT)),
+    lambda f: f.write_bytes(KEPT + ON_B + b"\n" + b" " * 39 + b"\n"),
+    lambda f: f.write_bytes(KEPT + ON_B + b"\n" + ON_B + b"\n")],
+    ids=["replaced", "rewritten", "truncated", "same_length", "grown"])
+def test_y1_a_file_changed_in_a_wait_denies(world, change, capsys):
+    """The first read holds a whole line off the pin; the changed file holds none."""
+    pinned()
+    engine(world)
+    first = KEPT + OFF_B + b"\n" + ON_B[:40]
+    f = raw_helper(world, "c1", first)
+    seen = waits(world, lambda n: change(f))
+    r = reason(spawn(world))
+    assert "agent-c1.jsonl was changed while it was read" in r and len(seen) == 1, r
+    f.write_bytes(first)
+    _two(_main("security-review", "models", "--transcript", str(world.tp)), capsys,
+         "agent-c1.jsonl was changed while it was read")
+
+
+def test_y1_each_re_read_is_held_against_the_one_before_it(world):
+    """The last read starts with the first one's bytes, but not with the second's."""
+    pinned()
+    engine(world)
+    f = raw_helper(world, "c1", USER + ON_B[:40])
+    seen = waits(world, lambda n: add(f, ON_B[40:] + b"\n" + OFF_B + b"\n" + ON_B[:40])
+                 if n == 1 else f.write_bytes(KEPT))
+    assert "agent-c1.jsonl was changed while it was read" in reason(spawn(world))
+    assert len(seen) == 2
+
+
+def _slow_first_line(w, agent, seconds):
+    """`agent`'s first line takes `seconds` of the faked clock; every line's file, in order."""
+    clock, real, lines = [128.0], security._line_model, []
+
+    def line_model(raw, name, *a):
+        lines.append(name)
+        if lines.count(f"agent-{agent}.jsonl") == 1:
+            clock[0] = 128.0 + seconds
+        return real(raw, name, *a)
+    w.mp.setattr(security, "_line_model", line_model)
+    waits(w, clock=clock)
+    return lines
+
+
+@pytest.mark.parametrize("seconds", [2.999, 3.001])
+def test_y2_past_the_limit_no_second_file_is_read(world, seconds, capsys):
+    pinned()
+    engine(world)
+    raw_helper(world, "c1", KEPT)
+    raw_helper(world, "c2", KEPT)
+    _slow_first_line(world, "c1", seconds)
+    read = opens(world)
+    out = spawn(world)
+    if seconds < 3:
+        assert not denied(out) and read == ["agent-c1.jsonl", "agent-c2.jsonl"]
+        return
+    r = reason(out)
+    assert "the helpers' files take too long to read" in r and read == ["agent-c1.jsonl"], r
+    _slow_first_line(world, "c1", seconds)
+    _two(_main("security-review", "models", "--transcript", str(world.tp)), capsys,
+         "take too long to read")
+
+
+@pytest.mark.parametrize("filler", [b"{}\n", b"\n"], ids=["objects", "blanks"])
+@pytest.mark.parametrize("seconds", [2.999, 3.001])
+def test_y2_past_the_limit_a_file_is_not_read_to_its_end(world, seconds, filler):
+    pinned()
+    engine(world)
+    raw_helper(world, "c1", USER + filler * 1500 + ON_B + b"\n")
+    lines = _slow_first_line(world, "c1", seconds)
+    out = spawn(world)
+    if seconds < 3:
+        assert not denied(out) and len(lines) == (1502 if filler.strip() else 2)
+        return
+    assert "the helpers' files take too long to read" in reason(out)
+    assert len(lines) <= 1000
 
 
 # --- lines 6 and 7: the verb ----------------------------------------------------------------
