@@ -296,11 +296,14 @@ def cmd_guard(args) -> int:
     from . import guardread
     try:
         folder = os.getcwd()
-    except FileNotFoundError:      # as describe's and the doctor's (review 2, R2-F3)
+    except OSError as err:         # X1: a folder that is gone, or one that cannot be read
+        d = plug.no_cwd("guard")
+        if not isinstance(err, FileNotFoundError):
+            d["error"]["message"] = f"the working directory cannot be read ({err.strerror})"
         if args.json:
-            print(plug.dumps(plug.no_cwd("guard")))
+            print(plug.dumps(d))
         else:
-            print("agentik-session: guard: the working directory is gone", file=sys.stderr)
+            print(f"agentik-session: guard: {d['error']['message']}", file=sys.stderr)
         return 2
     d = guardread.read(folder, os.environ, sessionconfig.session_id())
     print(plug.dumps(plug.envelope("guard", d)) if args.json else "\n".join(guardread.lines(d)))
