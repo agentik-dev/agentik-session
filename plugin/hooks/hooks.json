@@ -1,4 +1,5 @@
 {
+  "description": "These hooks set up, meter, advise and record the session and its helpers; before each tool call they run the guards, which may refuse the call or ask first, and they may hold an automatic compaction, the end of a turn or a helper's stop.",
   "modules": ["./session.ts"],
   "hooks": {
     "SessionStart": [

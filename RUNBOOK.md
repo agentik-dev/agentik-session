@@ -186,8 +186,15 @@ there too, a helper's by its `agent_id`. It spawns no process and reads no launc
 doctor's `guard` row, after the `instructions` rows, says it is on, how many lines are gated
 here (the three layers' sum), and for the repo's newest logged session `N refusals, M guard
 errors, K gated files changed by an unread line`; it is `warn` when M or K is above 0. An old
-log's `open` lines for an unread line count as neither. Under `auto`, whether the lane may write inside a `.claude` folder is the
+log's `open` lines for an unread line count as neither. The row ends with each guard that an
+entry's title arms: the entry, the file and the line that arm it here, or `no line here arms
+it`, which is no warning. Under `auto`, whether the lane may write inside a `.claude` folder is the
 owner's test (hq design/09 §7.2, step 7).
+
+`agentik session guard [--json]` lists the line rules and the edit gates where it runs: whether
+each is armed, what arms it, and how many of its refusals this session's log holds, 64 KiB at most
+(no count with no session; a call two rules refused counts in both). It leaves out the plugin's
+other denials (a spawn's, a Workflow call's). It writes nothing and changes no guard.
 
 ## 2. Choosing a profile
 
