@@ -191,9 +191,10 @@ entry's title arms: the entry, the file and the line that arm it here, or `no li
 it`, which is no warning. Under `auto`, whether the lane may write inside a `.claude` folder is the
 owner's test (hq design/09 §7.2, step 7).
 
-`agentik session guard [--json]` names every guard where it runs: whether it is armed, what arms
-it, and how many calls of this session it refused (no count with no session; a call two rules
-refused counts in both). It writes nothing and changes no guard.
+`agentik session guard [--json]` lists the line rules and the edit gates where it runs: whether
+each is armed, what arms it, and how many of its refusals this session's log holds, 64 KiB at most
+(no count with no session; a call two rules refused counts in both). It leaves out the plugin's
+other denials (a spawn's, a Workflow call's). It writes nothing and changes no guard.
 
 ## 2. Choosing a profile
 
