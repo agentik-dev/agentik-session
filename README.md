@@ -196,7 +196,7 @@ Gates queue one per repo, under a load ceiling (RUNBOOK §5), and are cut off at
 
 ## Status
 
-Status: version `v2.0.0-alpha.219`, rendered `2026-11-17`, `7515` tests in the suite.
+Status: version `v2.0.0-alpha.220`, rendered `2026-11-17`, `7594` tests in the suite.
 
 ## Credit
 
