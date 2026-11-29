@@ -56,7 +56,7 @@ this session's own seven-day reading, and a later `--until` is cut to it.
 `--save`, `--config`, a helper, a relay child, another profile or a 200k window
 is refused, and so is a session with no seven-day reading. The word lives in
 this session's overlay with its end stamped beside it, is read again at every
-read, and ends with the sitting; under `agentik session run` the launcher hands
+read, and ends with the sitting; a launcher (`agentik session run` or `start`) hands
 it to the successor while its time is ahead. `agentik session set fill off`
 drops it, the chain's copy first; it is never refused by the seat, only with
 `--save`, `--config`, `--until` or no session. A write that fails takes back
@@ -101,12 +101,12 @@ asks nothing of you.
 Two lines arrive as hook context; act on them, do not argue with them:
 
 - **`CHECKPOINT: ...`** at the profile's `checkpoint_at` (80% by default), then
-  every tenth tool, and under `agentik session run` after a burst's `ALL IN` once
+  every tenth tool, and under a launcher after a burst's `ALL IN` once
   the context is past `burst.line` (25% by default) and no background call of the
   last 90 minutes is still out: bring the charter current, commit, and run
   `agentik-session checkpoint`. Tell the owner you are winding down at the meter's
   line, with the percent. The session must be handed off at any moment
-  from here. Under `agentik session run`, the sitting runs
+  from here. Under a launcher (`agentik session run` or `start`), the sitting runs
   `agentik session checkpoint --respawn --charter <file> --state <s>` in a foreground
   call of its own and ends the turn, and the launcher restarts it.
 - **`EXIT: ...`** at or past 100%: land the act in flight at a checkpoint, then
