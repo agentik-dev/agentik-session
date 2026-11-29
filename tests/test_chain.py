@@ -1247,6 +1247,16 @@ def test_s37_config_edit_lowering_the_floor_lifts_the_hold(fake, monkeypatch):
     assert len(fx.procs) == 2 and _held() is None
 
 
+@pytest.mark.parametrize("flags", [{}, {"floor": 900}])
+def test_fl1_the_launcher_says_when_its_floor_lifts(flags, fake, monkeypatch):
+    path, box, seen = _state() / "respawn" / "c1" / "guards.json", dict(flags), []
+    def peek(fx, p): seen.append(json.loads(path.read_text())["floor_until"] - p.start)
+    seq = [(9, peek), (99, lambda fx, p: box.update(floor=700)), (105, peek), end(7200)]
+    fx = _fx(monkeypatch, [respawn_seq(fake.charter) + seq, [(9, peek), end(10)]])
+    _chain(fx, lambda: C().guards(fake.work, dict(os.environ), box)).run()
+    assert seen == [flags.get("floor", 600), 700, 700]      # each from its sitting's own start
+
+
 # ---- S39 Amendment 1: the launcher hands the state to its successor ------------------
 
 S39_TEXT = ("# State for the successor of x, 2026-10-29 21:40\n\n## Helpers\n- none\n\n"

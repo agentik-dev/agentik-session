@@ -1707,7 +1707,12 @@ def _respawn_mark(sid: str, path: str, sha: str) -> str:
             words = room.waits_line(out, chain_mod.PAST_CEILING)
         else:
             words = room.waits_line(out) + (f", {chain_mod.when_words(until)}" if until else "")
-        return ((words if out else
+        at = chain_mod.floor_time(resolver.state_dir(os.environ), sid, os.environ, time.time())
+        if at:                                                          # fl1 G3
+            words = (f"{words}; and not before about {at} (respawn.floor)" if out else
+                     "respawn marked; the launcher restarts this sitting at about "
+                     f"{at}, when it is old enough (respawn.floor)") + ": do not exit before then"
+        return ((words if out or at else
                  "respawn marked; the launcher restarts this sitting after this turn ends")
                 + (f"; {gate.gate_words(n)}" if n else ""))     # nw2 R6
     return "respawn marked; no launcher runs this sitting: print your start line and stop"
