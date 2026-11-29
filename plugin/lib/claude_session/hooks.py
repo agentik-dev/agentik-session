@@ -3115,12 +3115,15 @@ def _all_in(sdir: Path, ats=()) -> str:
 
 
 BURST_LINE = 0.25      # bs4b C1: `burst.line`'s shipped value, for a resolved.json without it
+# bs4c R1: the seconds a job holds that CHECKPOINT: a notice inside a turn clears no record.
+BURST_JOB_S = 5400
 
 
 def _burst_checkpoint(payload: dict, env, sdir: Path) -> str:
     """bs4b C2: after ALL IN, under a launcher (CHAIN_VAR, by CHAIN_RE), in a session with the
     discipline kept and posture not `off`, with `meter.json`'s `pct_context` at or past 100
-    times `burst.line` (BURST_LINE where resolved.json has none): two newlines, then the line
+    times `burst.line` (BURST_LINE where resolved.json has none), and (bs4c) no `jobs/` record,
+    a watcher's aside, whose finite `at` is under BURST_JOB_S old: two newlines, then the line
     `_speaking` gives at that meter, words unchanged. Else, and on any fault, "". Off a
     launcher it reads no meter and no key."""
     try:
@@ -3136,6 +3139,9 @@ def _burst_checkpoint(payload: dict, env, sdir: Path) -> str:
         names = {f.name for f in dataclasses.fields(meter.Meter)}
         m = meter.Meter(**{k: v for k, v in d.items() if k in names})
         if not (_num(m.pct_context) and _num(line) and m.pct_context >= 100.0 * float(line)):
+            return ""
+        ats = [_stamp_at(r.get("at")) for _, r in _jobs_open(sdir) if r.get("watcher") is not True]
+        if any(at is not None and time.time() - at < BURST_JOB_S for at in ats):
             return ""
         said = ((_speaking(payload, env, sdir, m, resolved, None) or {})
                 .get("hookSpecificOutput") or {}).get("additionalContext")
