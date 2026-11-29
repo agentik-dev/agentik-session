@@ -471,6 +471,9 @@ def test_6_gates_alone_lists_what_is_gated_here(lane, capsys):
 
 # ---- R4: the doctor's row ---------------------------------------------------------------
 
+UNARMED = "; sweep: no line here arms it; push: no line here arms it"      # g9 R9
+
+
 def _loaded(box, sid, at):
     d = resolver.session_dir(box.state, sid)
     d.mkdir(parents=True, exist_ok=True)
@@ -488,12 +491,13 @@ def test_r4_doctor_row_counts_the_newest_session(box):
     instructionguard.log({"session_id": SID}, box.env, "open", None, why="x")
     assert instructionguard.doctor_row(box.env, box.repo) == (
         f"on; 6 gated here; session {SID}: 2 refusals, 1 guard errors, 0 gated files changed by "
-        "an unread line")
+        "an unread line" + UNARMED)
 
 
 def test_r4_doctor_row_without_a_session(box):
     assert instructionguard.doctor_row(box.env, box.repo) == (
-        f"on; 6 gated here; no session of {box.repo.resolve()} has a log to count its refusals")
+        f"on; 6 gated here; no session of {box.repo.resolve()} has a log to count its refusals"
+        + UNARMED)
 
 
 def test_r4_doctor_row_in_the_report(machine):  # noqa: F811
@@ -506,7 +510,7 @@ def test_r4_doctor_row_in_the_report(machine):  # noqa: F811
     rows = [c for c in rep.checks if c.name == "guard"]
     assert rep.ok and len(rows) == 1 and rows[0].ok and not rows[0].warn
     assert re.fullmatch(rf"on; \d+ gated here; session {SID}: 0 refusals, 0 guard errors, 0 "
-                        r"gated files changed by an unread line", rows[0].detail), rows[0].detail
+                        rf"gated files changed by an unread line{UNARMED}", rows[0].detail), rows[0].detail
 
 
 # ---- review round 1: F1 (a subshell's or a popd's folder), F6 (an unresolved target logs) --

@@ -1148,26 +1148,53 @@ def count_here(env, cwd) -> int:
 
 # ---- R4: the doctor's line --------------------------------------------------------------
 
-def counts(sdir) -> tuple:
-    """(0, refusals, guard errors, gated files changed by an unread line) in one session's
-    guard log; the first place is g2's prompts, which the gate never makes. An `open` line
-    with a reason gc1 retired counts as neither (R5)."""
-    n = {"deny": 0, "open": 0, "changed": 0}
+def _logged(sdir) -> list:
+    """Each `deny`, `open` and `changed` line of one session's guard log, less an `open` line
+    with a reason gc1 retired (R5): the one reader, for `counts` and `refusals` (g9 R5). A line
+    that is no such object is left out, one nested past the parser among them."""
     try:
         with open(Path(sdir) / LOG, "rb") as f:
             raw = f.read(LOG_CAP + 4096)
     except OSError:
-        return 0, 0, 0, 0
+        return []
+    rows = []
     for text in raw.decode("utf-8", "replace").splitlines():
         try:
             d = json.loads(text)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
-        if isinstance(d, dict) and d.get("decision") in n:
-            if d["decision"] == "open" and d.get("why") in RETIRED:
-                continue
-            n[d["decision"]] += 1
-    return 0, n["deny"], n["open"], n["changed"]
+        if not isinstance(d, dict) or d.get("decision") not in ("deny", "open", "changed"):
+            continue
+        if d["decision"] == "open" and d.get("why") in RETIRED:
+            continue
+        rows.append(d)
+    return rows
+
+
+def counts(sdir) -> tuple:
+    """(0, refusals, guard errors, gated files changed by an unread line) in one session's
+    guard log; the first place is g2's prompts, which the gate never makes."""
+    made = [d["decision"] for d in _logged(sdir)]
+    return 0, made.count("deny"), made.count("open"), made.count("changed")
+
+
+def refusals(sdir) -> tuple:
+    """g9 R5: ({a guard's name: its refusals}, guard errors, changed files) in one session's
+    log. A `deny` counts once for each rule it names, under LIST when it has no `rule` (the edit
+    gates'), and as a guard error, beside the `open` lines, when it names `error`."""
+    by, errors, changed = {}, 0, 0
+    for d in _logged(sdir):
+        if d["decision"] != "deny":
+            errors += d["decision"] == "open"
+            changed += d["decision"] == "changed"
+            continue
+        rule = [LIST] if d.get("rule") is None else d["rule"]
+        for name in {r for r in rule if isinstance(r, str)} if isinstance(rule, list) else ():
+            if name == "error":
+                errors += 1
+            else:
+                by[name] = by.get(name, 0) + 1
+    return by, errors, changed
 
 
 def doctor_row(env, cwd) -> str:
@@ -1177,8 +1204,20 @@ def doctor_row(env, cwd) -> str:
 
 
 def guard_row(env, cwd) -> tuple:
-    """(the doctor's line, warn): warn when the newest session logged a guard error or a gated
-    file changed by an unread line (gc1 R5)."""
+    """(the doctor's line, warn): the gates' line, then (g9 R9) each titled guard and the line
+    that arms it where `cwd` is. A fault in the second part leaves the first alone, and an
+    unarmed guard is no warning."""
+    text, warn = _gates_row(env, cwd)
+    try:
+        from . import guardread
+        return "; ".join([text, *guardread.titled(os.path.abspath(str(cwd)), env)]), warn
+    except Exception:                                   # noqa: BLE001 - R9: the first part stands
+        return text, warn
+
+
+def _gates_row(env, cwd) -> tuple:
+    """(the gates' part of the line, warn): warn when the newest session logged a guard error or
+    a gated file changed by an unread line (gc1 R5)."""
     from . import instructions
     try:
         n = count_here(env, cwd)

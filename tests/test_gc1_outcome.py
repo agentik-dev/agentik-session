@@ -214,6 +214,9 @@ def test_6_a_helpers_change_is_logged_and_said_to_the_main_thread_once(gb, event
 
 # ---- 7: doctor --------------------------------------------------------------------------------
 
+UNARMED = "; sweep: no line here arms it; push: no line here arms it"      # g9 R9
+
+
 def _loaded(b, sid=SID):
     d = resolver.session_dir(b.state, sid)
     d.mkdir(parents=True, exist_ok=True)
@@ -226,7 +229,8 @@ def test_7_doctor_warns_on_one_changed_line(gb):
     _run(gb, UNREAD, lambda: (gb.repo / "CLAUDE.md").write_text("y\n"))
     detail, warn = instructionguard.guard_row(gb.env, gb.repo)
     assert warn and detail.endswith(
-        f"session {SID}: 0 refusals, 0 guard errors, 1 gated files changed by an unread line")
+        f"session {SID}: 0 refusals, 0 guard errors, 1 gated files changed by an unread line"
+        + UNARMED)
 
 
 def test_7_old_open_lines_alone_are_ok(gb):
@@ -235,7 +239,8 @@ def test_7_old_open_lines_alone_are_ok(gb):
         instructionguard.log({"session_id": SID}, gb.env, "open", None, why=why)
     detail, warn = instructionguard.guard_row(gb.env, gb.repo)
     assert not warn and detail.endswith(
-        f"session {SID}: 0 refusals, 0 guard errors, 0 gated files changed by an unread line")
+        f"session {SID}: 0 refusals, 0 guard errors, 0 gated files changed by an unread line"
+        + UNARMED)
     instructionguard.log({"session_id": SID}, gb.env, "open", None, why="RuntimeError")
     detail, warn = instructionguard.guard_row(gb.env, gb.repo)
     assert warn and "1 guard errors" in detail

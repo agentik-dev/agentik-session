@@ -574,8 +574,9 @@ READERS = {
         lambda m, d: m["hooks"]._unconfirmed_line({"session_id": S}, _state_env(d))),
     ("instructions", "read_log"): ("instructions.jsonl", {"at": 1.0, "file_path": "/x/CLAUDE.md"},
                                    lambda m, d: m["instructions"].read_log(d)),     # packet g1
-    ("instructionguard", "counts"): ("guard.jsonl", {"at": 1.0, "decision": "deny", "path": "/x/CLAUDE.md"},
-                                     lambda m, d: m["instructionguard"].counts(d)),  # packet g2
+    ("instructionguard", "_logged"): (                      # packets g2 and g9: both its callers
+        "guard.jsonl", {"at": 1.0, "decision": "deny", "path": "/x/CLAUDE.md"},
+        lambda m, d: (m["instructionguard"].counts(d), m["instructionguard"].refusals(d))),
     ("instructionguard", "_compare"): (                               # packet gc1, R2
         "t1.json", {"at": 1.0, "cwd": "/w", "files": [["/nonexistent/gc1/CLAUDE.md", ["absent"]]]},
         lambda m, d: m["instructionguard"]._compare({"session_id": S, "tool_use_id": "t1"},

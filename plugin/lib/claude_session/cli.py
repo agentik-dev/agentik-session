@@ -290,6 +290,23 @@ def cmd_gates(args) -> int:
     return 0
 
 
+def cmd_guard(args) -> int:
+    """g9: which guards hold where it runs, what arms each, and this session's refusals; a read
+    that exits 0 whatever it finds. The reading and the drawing are `guardread.py`'s."""
+    from . import guardread
+    try:
+        folder = os.getcwd()
+    except FileNotFoundError:      # as describe's and the doctor's (review 2, R2-F3)
+        if args.json:
+            print(plug.dumps(plug.no_cwd("guard")))
+        else:
+            print("agentik-session: guard: the working directory is gone", file=sys.stderr)
+        return 2
+    d = guardread.read(folder, os.environ, sessionconfig.session_id())
+    print(plug.dumps(plug.envelope("guard", d)) if args.json else "\n".join(guardread.lines(d)))
+    return 0
+
+
 def cmd_install_cli(args) -> int:
     """Freeze this code and write the launcher, the old name's link where ours stands, and the
     door (design/04 §3); a newer command install-cli wrote is left, unless --force (row
@@ -3143,6 +3160,11 @@ def build_parser() -> argparse.ArgumentParser:
     emx.add_argument("--expect", metavar="HASH", help="write, when the file and the draft "
                      "are as the preview hashed them")
     eg.set_defaults(func=cmd_gates)
+
+    gd = sub.add_parser("guard", help="which guards hold here, the file and line that arm each, "
+                        "and how many calls each refused this session; a read, no setting")
+    gd.add_argument("--json", action="store_true")
+    gd.set_defaults(func=cmd_guard)
 
     hk = sub.add_parser(           # internal: invoked by Claude Code hooks
         "hook", description="The plugin's hook handler, run by Claude Code with an event's name. "

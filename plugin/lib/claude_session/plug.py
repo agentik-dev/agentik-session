@@ -28,7 +28,8 @@ SUMMARY = "Runs Claude Code sittings on named profiles and meters each one's bud
 REPO, PLUGIN = "agentik-dev/agentik-session", doctor.PLUGIN_ID
 SCHEMAS = {"meter": "agentik.session.meter/1", "gate": "agentik.session.gate/1",
            "unattended": "agentik.session.unattended/1", "doctor": "agentik.doctor/1",
-           "sittings": "agentik.session.sittings/1"}
+           "sittings": "agentik.session.sittings/1", "guard": "agentik.guard/1"}
+TOP = ("guard",)                         # g9 R8: the first-level verbs claimed at the suite's top
 LAYERS = ("default", "user-defaults", "profile", "user", "repo", "local", "launch", "session")
 NOT_SETTINGS = ("description", "subagents", "ceilings_1m", "tiers")
 MAPPINGS = ("admission", "reconcile")      # a row a leaf a layer sets, none when unset
@@ -142,7 +143,7 @@ def describe(parser) -> dict:
     """R3: `parser` is the CLI's own; its first-level verbs in help's order, `hook` left out."""
     act = parser._subparsers._group_actions[0]
     helps = {a.dest: a.help for a in act._choices_actions}
-    verbs = [{"name": n, "summary": helps.get(n) or "", "top": False}
+    verbs = [{"name": n, "summary": helps.get(n) or "", "top": n in TOP}
              for n in act.choices if n != "hook"]
     needs = [{"name": "claude", "kind": "program", "optional": False,
               "why": "starts the sessions this tool configures, meters and checks"},
@@ -156,7 +157,8 @@ def describe(parser) -> dict:
              {"kind": "status", "name": "gate", "argv": ["gate", "status", "--json"]},
              {"kind": "status", "name": "unattended", "argv": ["unattended", "status", "--json"]},
              {"kind": "status", "name": "sittings", "argv": ["status", "--all", "--json"]},
-             {"kind": "status", "name": "charter", "argv": ["charter", "show", "--json"]}]
+             {"kind": "status", "name": "charter", "argv": ["charter", "show", "--json"]},
+             {"kind": "status", "name": "guard", "argv": ["guard", "--json"]}]
     return {"schema": "agentik.describe/1", "ok": True, "tool": TOOL, "version": SEMVER,
             "summary": SUMMARY, "repo": REPO, "plugin": PLUGIN, "needs": needs,
             "verbs": verbs, "reads": reads}
