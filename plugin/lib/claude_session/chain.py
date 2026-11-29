@@ -547,7 +547,7 @@ def launcher_guards(state, name: str, sid: str) -> dict | None:
                 isinstance(d.get(k), int) and not isinstance(d.get(k), bool) and d[k] >= 0
                 for k in ("settle", HOLD_MAX)):
             return None
-        return {"settle": d["settle"], HOLD_MAX: d[HOLD_MAX]}
+        return {k: d[k] for k in ("settle", HOLD_MAX, "floor_until") if k in d}    # fl1 G2
     except Exception:                                   # noqa: BLE001
         return None
 
@@ -580,6 +580,14 @@ def mark_until(state, sid: str, env, cwd=None):
         return first + hm if _num(hm) and hm > 0 and first is not None else None
     except Exception:                                   # noqa: BLE001 - the mark is written
         return None
+
+
+def floor_time(state, sid: str, env, now) -> str | None:
+    """fl1 G3: the HH:MM, rounded up, at which the launcher's floor lets the sitting go;
+    None unless that moment is known and later than `now`. Never raises."""
+    at = (launcher_guards(state, env.get(hooks.CHAIN_VAR) or "", sid) or {}).get("floor_until")
+    ahead = _num(at) and now < at <= now + resolver.RESPAWN_MAX     # past it, no floor of ours
+    return _hhmm(-(-at // 60) * 60) if ahead else None
 
 
 def _json(path: Path):
@@ -743,6 +751,7 @@ class Chain:
         self._since = None              # and since when they hold
         self._until_said = None         # nw6b H3: and the `until` it said
         self._sid = self._guards_said = None    # nw6b H4: the sitting, and guards.json's doc
+        self._began = 0.0               # fl1 G1: and the `start` that check (e) tests
         self._ids = None                # the ids those labels were last read for (Z4)
         self._want = None               # and the ids of this poll's read
         self._pid_started = None        # this launcher's start time, beside its pid (Z3)
@@ -854,6 +863,7 @@ class Chain:
         while True:
             n += 1
             start = self.fx.now()
+            self._began = start
             self._hand_state(prev, sid)
             self._hand_fill(prev, sid)
             self._hand_cap(prev, sid)
@@ -1032,6 +1042,7 @@ class Chain:
         and when a resolve changes them. A failed write is tried at the next change."""
         sid = self._sid
         doc = {"session": sid, "settle": self.g.get("settle"), HOLD_MAX: self.g.get(HOLD_MAX, 0)}
+        doc["floor_until"] = self._began + self.g["floor"]      # fl1 G1: the floor holds to it
         if sid is None or doc == self._guards_said:
             return
         try:

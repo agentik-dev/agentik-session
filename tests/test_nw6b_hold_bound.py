@@ -498,6 +498,23 @@ def test_y4_the_mark_says_when_only_under_the_launchers_guards(cli_env, monkeypa
     assert _mark() == f"{AT174_MARK}, or at {_hm(first + 1800)} whatever is out"
 
 
+@pytest.mark.parametrize("until,sid", [(MARKED + 60.5, SID), (MARKED + 60.5, "another-sess"), *(
+    (v, SID) for v in (MARKED, MARKED - 1, "x", True, float("nan"), float("inf"), 10 ** 400))])
+def test_fl1_the_mark_names_the_floors_wait_while_it_holds(until, sid, cli_env, monkeypatch):
+    monkeypatch.setenv(hooks.CHAIN_VAR, "c1")
+    monkeypatch.setattr(time, "time", lambda: MARKED)
+    _launcher_guards(0)
+    (resolver.state_dir(os.environ) / "respawn/c1/guards.json").write_text(json.dumps(
+        {"session": sid, "settle": 60, "hold_max": 0, "floor_until": until}))
+    at = _hm(MARKED + 120) if (until, sid) == (MARKED + 60.5, SID) else None
+    assert _mark() == (LAUNCHER if not at else f"{LAUNCHER[:50]} at about {at}, when it is old "
+                       "enough (respawn.floor): do not exit before then")
+    _ledger(_spawn(SID, "a1", "build nw6", MARKED - 60))
+    _open("a1", "toolu_01", MARKED - 50)
+    assert _mark() == AT174_MARK + (f"; and not before about {at} (respawn.floor): do not exit "
+                                    "before then" if at else "")
+
+
 def test_y5_the_marks_holders_read_no_guards(cli_env, monkeypatch):
     """The mark's read of what holds takes no `settle`: with every guards read broken it
     names the open call's helper all the same."""
