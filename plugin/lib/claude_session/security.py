@@ -281,6 +281,25 @@ def shown(text: object, limit: int = 128) -> str:
     return _SHOWN.sub("?", str(text))[:limit] or "?"
 
 
+def _helper_names(sub: Path) -> list:
+    """X3: the sorted names `agent-*.jsonl` in `sub`; none only where nothing at all is at
+    `sub`, not even a link. Unread where it cannot be listed for any other reason."""
+    try:
+        with os.scandir(sub) as found:
+            return sorted(e.name for e in found
+                          if e.name.startswith("agent-") and e.name.endswith(".jsonl"))
+    except OSError as e:
+        why = e
+    if isinstance(why, FileNotFoundError):
+        try:
+            os.lstat(sub)
+        except FileNotFoundError:
+            return []
+        except OSError as e:
+            why = e
+    raise Unread(f"the helpers' folder cannot be listed ({type(why).__name__})")
+
+
 def _helper_bytes(f: Path, total: int) -> tuple:
     """V4: (the bytes of helper file `f`, the running total), read only where `f` is a
     regular file, opened without following a link and without blocking; Unread else. X2:
@@ -350,11 +369,12 @@ def helper_models(transcript_path) -> dict:
     (`<its folder>/<its stem>/subagents/agent-*.jsonl`; a helper's own file names its
     folder): every `assistant` line's `message.model`, `<synthetic>` skipped, no content
     kept. A helper with no model line yet (every line read, none an assistant's) is left out.
-    Raises Unread where the transcript is not an absolute path to a regular file (V2), a
-    helper's file is not a regular file or a line of it cannot be read (V1, V4), or the files
-    pass HELPER_BOUND together. A file whose last line is cut is read again, whole, after
-    REREAD_WAIT, REREADS times in one call over all its helpers; then Unread (X1). Each file
-    counts once to the bound, by its last read. The proof fails closed."""
+    Raises Unread where the transcript is not an absolute path to a regular file (V2), the
+    helpers' folder is there but cannot be listed (X3), a helper's file is not a regular file
+    or a line of it cannot be read (V1, V4), or the files pass HELPER_BOUND together. A file
+    whose last line is cut is read again, whole, after REREAD_WAIT, REREADS times in one call
+    over all its helpers; then Unread (X1). Each file counts once to the bound, by its last
+    read. The proof fails closed."""
     if not (isinstance(transcript_path, str) and os.path.isabs(transcript_path)):
         raise Unread("the transcript path is not an absolute path")
     try:
@@ -365,10 +385,8 @@ def helper_models(transcript_path) -> dict:
     path = Path(transcript_path)
     sub = (path.parent if path.parent.name == "subagents"
            else path.parent / path.stem / "subagents")
-    if not sub.is_dir():
-        return {}
     out, before, left = {}, 0, REREADS
-    for f in sorted(sub.glob("agent-*.jsonl")):
+    for f in [sub / n for n in _helper_names(sub)]:
         while True:
             data, total = _helper_bytes(f, before)
             try:

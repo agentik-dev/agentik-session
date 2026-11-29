@@ -240,16 +240,20 @@ def test_v1_a_helper_line_not_read_denies_and_the_verb_exits_2(world, case, caps
          "agent-b5b6.jsonl")
 
 
-@pytest.mark.parametrize("case", ["missing_file", "missing_dir", "relative", "a_folder"])
+@pytest.mark.parametrize("case", ["missing_file", "missing_dir", "relative", "a_folder",
+                                  "a_link_to_a_file"])
 def test_v2_a_transcript_path_with_no_regular_file_denies(world, case):
     pinned()
     engine(world)
     helper(world, "c3d4", "claude-opus-5-5")             # off the pin, in the real folder
     (world.tmp / "projects" / "-made-up" / "other-sid.jsonl").mkdir()
+    (world.tmp / "projects" / "-made-up" / "linked-sid.jsonl").symlink_to(world.tp)
     tp = {"missing_file": str(world.tmp / "elsewhere" / f"{SID}.jsonl"),
           "missing_dir": str(world.tmp / "projects" / "-made-up" / "gone-sid.jsonl"),
           "relative": f"{SID}.jsonl",
-          "a_folder": str(world.tmp / "projects" / "-made-up" / "other-sid.jsonl")}[case]
+          "a_folder": str(world.tmp / "projects" / "-made-up" / "other-sid.jsonl"),
+          "a_link_to_a_file": str(world.tmp / "projects" / "-made-up" / "linked-sid.jsonl"),
+          }[case]
     world.mp.chdir(world.tp.parent)
     out = hooks.pre_tool_use({"tool_name": "Agent", "session_id": SID, "tool_input": {
         "prompt": "p", "description": "d", "subagent_type": TYPE}, "transcript_path": tp},
@@ -275,7 +279,7 @@ def _models_in_a_child(tp):
     code = ("import sys; sys.path.insert(0, %r); from claude_session import security\n"
             "try: print(security.helper_models(%r))\n"
             "except security.Unread as e: print('Unread', e)") % (lib, str(tp))
-    return subprocess.run([sys.executable, "-c", code], timeout=10, capture_output=True,
+    return subprocess.run([sys.executable, "-B", "-c", code], timeout=10, capture_output=True,
                           text=True).stdout
 
 
@@ -327,7 +331,7 @@ def test_v6_an_escape_in_an_agent_id_never_reaches_the_engine(world):
     assert "\x1b" not in r and "ab7" in r, r
 
 
-# --- build 3, review 2 (X1, X2): a line still being written, the read's end --------
+# --- build 3, review 2 (X1 to X3): a line still being written, the read's end, the folder ----
 
 USER = b'{"type":"user","message":{}}\n'
 ON_B = json.dumps({"type": "assistant", "message": {"model": PIN, "id": "m1", "content": []}}
@@ -509,6 +513,51 @@ def test_x2_a_short_read_denies(world):
     seen = waits(world)
     r = reason(spawn(world))
     assert "not read whole" in r and "agent-c1.jsonl" in r and seen == [], r
+
+
+@pytest.mark.parametrize("case,mode", [
+    ("subagents", 0), ("subagents", 0o100), (SID, 0), ("a_file", None), ("dangling", None),
+    ("to_itself", None)], ids=["no_access", "search_only", "session_no_access", "a_file",
+                               "dangling", "to_itself"])
+def test_x3_a_folder_not_listed_denies_and_the_verb_exits_2(world, case, mode, capsys):
+    pinned()
+    engine(world)
+    sid = world.tp.parent / SID
+    sub = sid / "subagents"
+    if mode is not None:
+        helper(world, "c3d4", "claude-opus-5-5")
+        locked = sub if case == "subagents" else sid
+    else:
+        sid.mkdir()
+        if case == "a_file":
+            sub.write_text("x")
+        else:
+            sub.symlink_to(sub if case == "to_itself" else world.tmp / "gone")
+    try:
+        if mode is not None:
+            locked.chmod(mode)
+            if os.access(locked, os.R_OK):              # a root run lists it regardless
+                pytest.skip("this user lists a folder of mode 000")
+        r = reason(spawn(world))
+        assert "not read whole" in r and "helpers' folder" in r and str(sid) not in r, r
+        _two(_main("security-review", "models", "--transcript", str(world.tp)), capsys,
+             "helpers' folder")
+    finally:
+        if mode is not None:
+            locked.chmod(0o700)
+
+
+@pytest.mark.parametrize("case", ["no_session_folder", "absent", "empty", "other_names"])
+def test_x3_no_folder_and_no_helper_file_read_as_none(world, case):
+    pinned()
+    engine(world)
+    if case == "absent":
+        (world.tp.parent / SID).mkdir()
+    elif case != "no_session_folder":
+        sub = subagents(world)
+        for name in ("agent-x.meta.json", "x-agent-y.jsonl") * (case == "other_names"):
+            (sub / name).write_text("junk")
+    assert security.helper_models(str(world.tp)) == {} and not denied(spawn(world))
 
 
 # --- lines 6 and 7: the verb ----------------------------------------------------------------
