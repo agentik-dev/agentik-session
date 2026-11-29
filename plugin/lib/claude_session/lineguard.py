@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 
 from . import instructionguard, resolver, shellreader, store
 
@@ -80,10 +81,17 @@ def _fence(line: str):
 
 
 def _title_in(path: str, title: str):
-    """(N, line number) of the first line of a file that arms `title`, or None (R7)."""
+    """(N, line number) of the first line of a file that arms `title`, or None (R7). Only a
+    regular file is read, or a link to one; a pipe never holds the open (g9 X2)."""
     try:
-        with open(path, "rb") as f:
-            raw = f.read(ARM_BYTES)
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return None
+            with open(fd, "rb", closefd=False) as f:
+                raw = f.read(ARM_BYTES)
+        finally:
+            os.close(fd)
     except OSError:
         return None
     entry = re.compile(r"(\d+)\. \*\*" + re.escape(title) + r"\.\*\*")
