@@ -182,7 +182,7 @@ GOLDEN = ["balance",                                     # the pin's text, `4a5d
           "spent: mix off",
           "queue",
           "trees",
-          "  tree-a: run (w-open waits); rows waits 1, briefed 1; top S3"]
+          "  tree-a: run (w-open waits); rows waits 1, briefed 1; top S2"]
 
 
 GOLDEN_JSON = (                                          # the pin's JSON, `4a5d4c61`
@@ -195,13 +195,13 @@ GOLDEN_JSON = (                                          # the pin's JSON, `4a5d
     '"level": "S2", "family": "fable"}]}, "spent": {"mix": "off", "weight": null, "trees": []}, '
     '"queue": {"unread": null, "repos": [], "holds": [], "held": []}, '
     '"trees": [{"tree": "TREE", "live": false, "sitting": null, "rows": {"waits": 1, "briefed": 1}, '
-    '"rows_word": null, "top_level": "S3", "word": "run", "why": "w-open waits"}]}')
+    '"rows_word": null, "top_level": "S2", "word": "run", "why": "w-open waits"}]}')
 
 
 @pytest.mark.parametrize("asks", [NO_KEY, "x", {"a": 1}, []])
 def test_op3b_3_q1_absent(env, tmp_path, asks):
     mac(-5.0)
-    t = tree(tmp_path, "tree-a", [row("w-open"), row("b-old", "briefed", "S3")], asks)
+    t = tree(tmp_path, "tree-a", [row("w-open"), row("b-old", "briefed", "S2")], asks)
     trees(t)
     d = gather(env)
     tr = by_name(d)["tree-a"]
@@ -209,7 +209,7 @@ def test_op3b_3_q1_absent(env, tmp_path, asks):
         assert tr.pop("asks") == []                      # Q4: the list as the tool gave it
     assert list(tr) == PIN_TREE_KEYS
     assert tr == {"tree": str(t), "live": False, "sitting": None,
-                  "rows": {"waits": 1, "briefed": 1}, "rows_word": None, "top_level": "S3",
+                  "rows": {"waits": 1, "briefed": 1}, "rows_word": None, "top_level": "S2",
                   "word": "run", "why": "w-open waits"}
     assert d["balance"]["rows"] == [{"tree": str(t), "row": "w-open", "state": "waits",
                                      "level": "S2", "family": "fable"}]
