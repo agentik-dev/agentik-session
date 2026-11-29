@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import codecs
 import copy
+import dataclasses
 import fnmatch
 import hashlib
 import json
@@ -3025,6 +3026,36 @@ def _all_in(sdir: Path, ats=()) -> str:
     return "ALL IN: none out" + _jobs_clause(sdir)
 
 
+BURST_LINE = 0.25      # bs4b C1: `burst.line`'s shipped value, for a resolved.json without it
+
+
+def _burst_checkpoint(payload: dict, env, sdir: Path) -> str:
+    """bs4b C2: after ALL IN, under a launcher (CHAIN_VAR, by CHAIN_RE), in a session with the
+    discipline kept and posture not `off`, with `meter.json`'s `pct_context` at or past 100
+    times `burst.line` (BURST_LINE where resolved.json has none): two newlines, then the line
+    `_speaking` gives at that meter, words unchanged. Else, and on any fault, "". Off a
+    launcher it reads no meter and no key."""
+    try:
+        if not CHAIN_RE.match(str(env.get(CHAIN_VAR) or "")):
+            return ""
+        resolved = _load_json(sdir / "resolved.json")
+        s = resolved.get("session") or {}
+        if not discipline(s) or s.get("posture") == "off":
+            return ""
+        b = s.get("burst")
+        line = b.get("line") if isinstance(b, dict) and "line" in b else BURST_LINE
+        d = meter.load(sdir) or {}
+        names = {f.name for f in dataclasses.fields(meter.Meter)}
+        m = meter.Meter(**{k: v for k, v in d.items() if k in names})
+        if not (_num(m.pct_context) and _num(line) and m.pct_context >= 100.0 * float(line)):
+            return ""
+        said = ((_speaking(payload, env, sdir, m, resolved, None) or {})
+                .get("hookSpecificOutput") or {}).get("additionalContext")
+        return f"\n\n{said}" if isinstance(said, str) and said else ""
+    except Exception:                                   # noqa: BLE001
+        return ""
+
+
 def _burst_line(payload: dict, env) -> str | None:
     """bs4a L2: on a main-thread prompt holding a notice block, in a session `room` reads (the
     discipline kept, a meter there): `burst: <n> out (<label>, ...); not the last`, at most
@@ -3041,7 +3072,7 @@ def _burst_line(payload: dict, env) -> str | None:
         if out is None or sdir is None:
             return None
         if not out:
-            return _all_in(sdir, _ended_ats(sdir).values())
+            return _all_in(sdir, _ended_ats(sdir).values()) + _burst_checkpoint(payload, env, sdir)
         names = ", ".join(out[:JOBS_NAMED])
         if len(out) > JOBS_NAMED:
             names += f" and {len(out) - JOBS_NAMED} more"
@@ -3076,7 +3107,8 @@ def _burst_stop(payload: dict, env, start=None) -> dict:
             return {}
         if state(sid, env)[0].posture == "off" or room.burst_out(sid, env) != []:
             return {}
-        return {"decision": "block", "reason": _all_in(sdir, ended.values())}
+        reason = _all_in(sdir, ended.values())
+        return {"decision": "block", "reason": reason + _burst_checkpoint(payload, env, sdir)}
     except Exception:                                   # noqa: BLE001
         return {}
 

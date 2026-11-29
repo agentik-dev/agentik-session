@@ -113,15 +113,15 @@ A repo that always orchestrates names it in `.claude/agentik/config.local.yaml`:
 
 ## Budget
 
-- The meter: after every tool the PostToolUse hook reads the transcript's new lines and writes `meter.json`, the used share of two ceilings, context and turns. It re-picks the window, engine's first, and records `window_source` and `limits_source`.
-- Zones, by the larger share: clear from 0%, notice from 80%, wind-down from 90%, reserve from 92%, exhausted at 100%.
-- `CHECKPOINT: ...` arrives at the profile's `checkpoint_at` (80%), then every tenth tool: bring the charter current, commit, run `agentik session checkpoint`.
-- `EXIT: ...` arrives at 100%: land the act in flight and exit.
-- A RESPAWN close is the sitting's last act, through Bash: `agentik-session checkpoint --respawn --charter <file>` reads only the charter's `## Next act`, whose first line opens on `RESPAWN` (else exit 2, nothing written), checkpoints and writes `sessions/<session_id>/respawn.json`; the sitting ends its turn. `--state <s>` hands the successor a checked state file. PostToolUse confirms the mark only for the main thread's own Bash call.
-- The `respawn` key (`cap: 20`, `floor: 600`, `settle: 60`) holds a chain's guards and layers like every session key.
-- `agentik session run` is the respawn chain: the same `claude` arguments at each start, a fresh `--session-id`. Once a RESPAWN close is confirmed and the turn stood `settle` seconds with no helper call open, `run` ends the sitting, waits 10 s, writes a restart line and starts the next; it never compacts, resumes or restarts a crash. The cap (restarts in any 24 h), the floor (a sitting's minimum age) or a STOP file (`respawn/STOP`, `respawn/<chain>/STOP`) holds a restart, which `status` names. With no first prompt or `--model`, `run` adds `run.prompt` or `run.model` (`null`: the profile's).
-- The spawn gate is the PreToolUse hook, by posture: `off` is silent; `signal` (the default) speaks and never blocks; `ask` asks before a spawn from wind-down on; `deny` also refuses a spawn in the reserve.
-- `agentik session status` prints the one-line meter. `agentik session report` reads the ledger, `<state>/ledger.jsonl`, one row per ended session (a resumed one: its last), from the SessionEnd hook. `report --chains` prints a chain's restart and stop lines. `report --hooks` prints per-event count, p50, p95 and nonzero exits from `hooks.jsonl`, then `claude_md_bytes`. Only this plugin's hooks are measured.
+- After each tool the PostToolUse hook reads the transcript's new lines, writes `meter.json` (the used share of the context and turns ceilings), re-picks the window, engine's first, and records `window_source` and `limits_source`.
+- Zones, by the larger share: clear from 0%, notice 80%, wind-down 90%, reserve 92%, exhausted 100%.
+- `CHECKPOINT: ...`, at the profile's `checkpoint_at` (80%), then every tenth tool: bring the charter current, commit, run `agentik session checkpoint`. Under `agentik session run`, a burst's `ALL IN` past `burst.line` (25% of context) brings it too.
+- `EXIT: ...`, at 100%: land the act in flight, exit.
+- A RESPAWN close is the sitting's last act, by Bash: `agentik-session checkpoint --respawn --charter <file>` reads only its `## Next act`, whose first line opens on `RESPAWN` (else exit 2, no write), checkpoints and writes `sessions/<session_id>/respawn.json`; then end the turn. `--state <s>` hands the successor a checked state file. PostToolUse confirms the mark only for the main thread's own Bash.
+- `respawn` (`cap: 40`, `floor: 600`, `settle: 60`) holds a chain's guards and layers like any session key.
+- `agentik session run` is the respawn chain: the same `claude` arguments at each start, a fresh `--session-id`. Once a RESPAWN is confirmed and the turn stood `settle` seconds, no helper call open, it ends the sitting, waits 10 s, writes a restart line, starts the next; it never compacts, resumes or restarts a crash. The cap (restarts in any 24 h), floor (a sitting's minimum age) or a STOP file (`respawn/STOP`, `respawn/<chain>/STOP`) holds a restart; `status` names it. With no first prompt or `--model`, it adds `run.prompt` or `run.model` (`null`: the profile's).
+- The spawn gate (PreToolUse hook), by posture: `off` is silent; `signal` (default) speaks, never blocks; `ask` asks first from wind-down on; `deny` also refuses a spawn in the reserve.
+- `agentik session status` prints the one-line meter. `agentik session report` reads the SessionEnd hook's ledger, `<state>/ledger.jsonl`, one row per ended session (if resumed, its last). `report --chains` prints a chain's restart and stop lines. `report --hooks` prints only this plugin's hooks: per-event count, p50, p95 and nonzero exits from `hooks.jsonl`, then `claude_md_bytes`.
 
 ## Priority and pacing
 
@@ -197,7 +197,7 @@ Gates queue: one per repo under a load ceiling (RUNBOOK §5), cut at `gate.wall`
 
 ## Status
 
-Status: version `v2.0.0-alpha.208`, rendered `2026-11-17`, `7171` tests in the suite.
+Status: version `v2.0.0-alpha.209`, rendered `2026-11-17`, `7185` tests in the suite.
 
 ## Credit
 
