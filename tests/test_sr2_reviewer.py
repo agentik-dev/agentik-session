@@ -1,6 +1,6 @@
 """Packet sr2-reviewer: the `security-reviewer` helper type, its five area briefs and the
 `session:security-review` skill ship in the plugin; a PreToolUse rule holds that type to `Read`,
-`Grep`, `Glob` and `Write`, and its `Write` to `<slug>.md` directly in the folder
+`Grep`, `Glob`, `Write` and `SubagentHandback`, and its `Write` to `<slug>.md` directly in the folder
 AGENTIK_SECURITY_RUN names; SubagentStart tells that type its own closing text.
 
 Every state is under the per-test temp roots (conftest); no test starts a `claude` or a helper.
@@ -269,8 +269,24 @@ def test_r4_held_paths(run, tmp_path, monkeypatch):
         assert denied(out) and out["systemMessage"] == \
             f"agentik-session: denied a security reviewer's {tool} call.", tool
         assert out["hookSpecificOutput"]["permissionDecisionReason"] == (
-            "agentik-session: a security reviewer uses only Read, Grep, Glob and Write, so it "
-            f"reaches no shell, no network and no other helper: {tool} is denied."), tool
+            "agentik-session: a security reviewer uses only Read, Grep, Glob, Write and "
+            "SubagentHandback, so it reaches no shell, no network and no other helper: "
+            f"{tool} is denied."), tool
+
+
+@pytest.mark.parametrize("tool", [
+    "SubagentHandback", "SendMessage", "Agent", "Task", "Bash", "SubagentHandback2",
+    "subagenthandback", "SubagentHandback "])
+def test_rv1_handback(run, tool):
+    for kind in ("session:security-reviewer", "security-reviewer"):
+        for env in (_env(run), _env()):
+            out = call(tool, kind=kind, env=env)
+            if tool == "SubagentHandback":
+                assert not denied(out) and not allowed(out)
+                continue
+            assert denied(out)
+            assert "uses only Read, Grep, Glob, Write and SubagentHandback, so" in \
+                out["hookSpecificOutput"]["permissionDecisionReason"]
 
 
 def test_r4_others(run, tmp_path):
