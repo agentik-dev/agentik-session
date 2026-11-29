@@ -209,7 +209,9 @@ def start_prompt(cwd, env) -> str:
 def no_launcher(args, cfg, env) -> str | None:
     """Packet rs2-start-launcher R3: why no launcher holds this start, or None, in the order
     of the packet's settled point 1. `env` is this process's, with the started profile's
-    name. A dry run skips the terminal check alone. Makes nothing and refuses nothing."""
+    name. A dry run skips the terminal check alone. Makes nothing and refuses nothing.
+    With None, `args.run_prompt` is the `run.prompt` judged here, the one read of it (Z4):
+    a restart sends that value."""
     from . import chain, security
     if args.no_launcher:
         return "--no-launcher"
@@ -231,7 +233,7 @@ def no_launcher(args, cfg, env) -> str | None:
         return why
     try:
         chain.run_guards(cwd, env, {})
-        prompt = start_prompt(cwd, env)
+        args.run_prompt = prompt = start_prompt(cwd, env)
     except (resolver.ResolveError, OSError) as e:
         return str(e)
     if prompt.startswith("-") or chain.refusal([prompt], env, where=False):
@@ -239,11 +241,29 @@ def no_launcher(args, cfg, env) -> str | None:
     return None
 
 
-def _launch_start(args, cfg, l, own, turns, env) -> int:
+def _exec_start(args, cfg, l, child, why) -> int:
+    """A start that no launcher holds, for the reason `why`, found by `no_launcher` or by
+    the chain before its first spawn (Z2): the warning, then claude in this process's place
+    at depth `child`, or with `-n` its command."""
+    from . import chain
+    l.env[launch.DEPTH_VAR] = str(child)        # a launched start sets none (settled point 3)
+    if cfg.name in RESPAWNS and not args.no_launcher and not chain.prints(args.claude_args):
+        print("warning: no launcher holds this start, so a RESPAWN close will not restart "
+              f"the sitting; the launcher's reason: {why}", file=sys.stderr)
+    if args.dry_run:
+        print(l.shell_preview())
+        return 0
+    sessionconfig.set_active(cfg.name)
+    launch.exec_launch(l)
+    return 0            # not reached
+
+
+def _launch_start(args, cfg, l, own, turns, env, child) -> int:
     """Packet rs2-start-launcher R2, R3 and R5: the start under its launcher, or with `-n`
     its first command. A restart sends `own` (launch.build's options, which end at the value
     of `--name`), `run.prompt`, the person's arguments less their positional words, then
-    `turns`."""
+    `turns`. A chain that cannot begin gives way to `_exec_start`, in the environment found
+    here."""
     from . import chain
     cwd = os.getcwd()
     name = chain.default_name(cwd, env)
@@ -253,20 +273,27 @@ def _launch_start(args, cfg, l, own, turns, env) -> int:
             {**l.env, "CLAUDE_SESSION_PROFILE": cfg.name, hooks.CHAIN_VAR: name}
         ).shell_preview())
         return 0
-    rest = [start_prompt(cwd, env), *chain.options(args.claude_args)]
+    rest = [args.run_prompt, *chain.options(args.claude_args)]
     again = ([*own, *rest, *turns],
              ["agentik", "session", "start", cfg.name, *(["--nested"] if args.nested else []),
               *turns, "--", *rest])
+    found = os.environ.get("CLAUDE_SESSION_PROFILE")
+
+    def unheld(why: str) -> int:
+        if found is None:
+            del os.environ["CLAUDE_SESSION_PROFILE"]
+        else:
+            os.environ["CLAUDE_SESSION_PROFILE"] = found
+        return _exec_start(args, cfg, l, child, why)
     os.environ["CLAUDE_SESSION_PROFILE"] = cfg.name     # as security-review: the chain reads it
     sessionconfig.set_active(cfg.name)
     return chain.Chain(name, l.argv, resolver.state_dir(env), chain.Effects(),
                        lambda: chain.run_guards(cwd, env, {}),
                        argv=["agentik", "session", *args.raw_argv],
-                       names=l.env, again=again).run()
+                       names=l.env, again=again, unheld=unheld).run()
 
 
 def cmd_start(args) -> int:
-    from . import chain
     try:
         _, known = resolver.load_profiles(os.environ)
         cfg = sessionconfig.from_profile(args.config, os.getcwd(), os.environ) \
@@ -303,21 +330,11 @@ def cmd_start(args) -> int:
         l.env[resolver.MAX_TURNS_VAR] = str(args.max_turns)
     env = {**os.environ, "CLAUDE_SESSION_PROFILE": cfg.name}
     why = no_launcher(args, cfg, env)
-    if why is not None:
-        l.env[launch.DEPTH_VAR] = str(child)    # a launched start sets none (settled point 3)
-        if cfg.name in RESPAWNS and not args.no_launcher and not chain.prints(args.claude_args):
-            l.warnings.append("no launcher holds this start, so a RESPAWN close will not "
-                              f"restart the sitting; the launcher's reason: {why}")
     for w in l.warnings:
         print(f"warning: {w}", file=sys.stderr)
     if why is None:
-        return _launch_start(args, cfg, l, own, turns, env)
-    if args.dry_run:
-        print(l.shell_preview())
-        return 0
-    sessionconfig.set_active(cfg.name)
-    launch.exec_launch(l)
-    return 0            # not reached
+        return _launch_start(args, cfg, l, own, turns, env, child)
+    return _exec_start(args, cfg, l, child, why)
 
 
 def _fmt_value(v):

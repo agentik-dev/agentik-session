@@ -713,11 +713,12 @@ class Chain:
     again before each restart; `poll`, `grace` and `kill_grace` are seconds. Packet
     rs2-start-launcher R1, for `start` alone: `names` are laid over each child's
     environment, after the scrub; `again` is (claude's arguments at each restart, this
-    launcher's argv once one was made), in place of `args` and `argv`."""
+    launcher's argv once one was made), in place of `args` and `argv`; `unheld` answers a
+    failure before the first spawn (Z1): it takes the reason and returns `run`'s code."""
 
     def __init__(self, name, args, state, effects, guards, *, poll=2, grace=10,
                  kill_grace=30, argv=None, warnings=(), stale_call=STALE_CALL,
-                 names=None, again=None):
+                 names=None, again=None, unheld=None):
         self.name, self.args, self.state, self.fx = name, list(args), Path(state), effects
         self.warnings = list(warnings)  # said once, after the lock and the guards hold
         self._guards = guards
@@ -728,7 +729,7 @@ class Chain:
         self.went_past: list[dict] = []     # and those of the child the launcher ended
         self.argv = list(argv) if argv else ["agentik", "session", "run", "--chain", name,
                                              "--", *self.args]
-        self.names = dict(names or {})
+        self.names, self.unheld = dict(names or {}), unheld
         self.again, self.argv_again = map(list, again or (self.args, self.argv))
         self.home = self.state / "respawn" / name
         self.got: list[int] = []        # the signals the launcher took, in order
@@ -793,29 +794,45 @@ class Chain:
             self.home.mkdir(parents=True, exist_ok=True, mode=0o700)
             fd = os.open(self.home / "lock", os.O_RDWR | os.O_CREAT, 0o600)
         except OSError as e:
-            self.fx.say(f"error: agentik-session run: the chain's lock cannot be opened: {e}")
-            return 2
+            return self._cannot(f"the chain's lock cannot be opened: {e}")
         try:
-            try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError:
-                self.fx.say(f"error: agentik-session run: the chain {self.name} already runs "
-                            f"(its lock {self.home / 'lock'} is held)")
-                return 2
-            try:
-                self.g = self.guards()
-            except resolver.ResolveError as e:
-                self.fx.say(f"error: agentik-session run: {e}")
-                return 2
-            for line in self.warnings:          # a refusal above stays one line (§3.1)
-                self.fx.say(line)
-            old = self._trap()
-            try:
-                return self._chain()
-            finally:
-                self._untrap(old)
+            why = self._begin(fd)
+            if why is None:
+                for line in self.warnings:      # a refusal stays one line (§3.1)
+                    self.fx.say(line)
+                old = self._trap()
+                try:
+                    return self._chain()
+                finally:
+                    self._untrap(old)
         finally:
             os.close(fd)
+        return self._cannot(why)
+
+    def _begin(self, fd: int) -> str | None:
+        """Take the lock and resolve the guards: why the chain cannot begin, or None."""
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return (f"the chain {self.name} already runs "
+                    f"(its lock {self.home / 'lock'} is held)")
+        try:
+            self.g = self.guards()
+        except resolver.ResolveError as e:
+            return str(e)
+        except OSError as e:
+            if self.unheld is None:
+                raise
+            return str(e)
+        return None
+
+    def _cannot(self, why: str) -> int:
+        """A failure before the first spawn, the lock closed: `start`'s to answer (packet
+        rs2-start-launcher Z1), any other start's refusal."""
+        if self.unheld is not None:
+            return self.unheld(why)
+        self.fx.say(f"error: agentik-session run: {why}")
+        return 2
 
     def guards(self) -> dict:
         g = self._guards() if callable(self._guards) else self._guards
