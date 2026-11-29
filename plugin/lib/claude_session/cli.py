@@ -192,11 +192,81 @@ def profile_flags(model, effort, args) -> list:
     return out
 
 
-# The profiles whose description says they respawn; under `start` nothing restarts them.
+# The profiles whose description says they respawn: a start of one that no launcher holds says so.
 RESPAWNS = ("orchestrator", "orchestrator-opus")
 
 
+def start_prompt(cwd, env) -> str:
+    """Packet rs2-start-launcher, settled point 5: the resolved `run.prompt`, which each
+    restart of a launched start sends. Raises resolver.ResolveError."""
+    from . import chain
+    r = resolver.resolve(cwd, chain._GUARD_SESSION, env,     # st1 C4: as its chain
+                         profile=env.get("CLAUDE_SESSION_PROFILE") or None, overlay={},
+                         chain=True)
+    return r.sections["session"]["run"]["prompt"]
+
+
+def no_launcher(args, cfg, env) -> str | None:
+    """Packet rs2-start-launcher R3: why no launcher holds this start, or None, in the order
+    of the packet's settled point 1. `env` is this process's, with the started profile's
+    name. A dry run skips the terminal check alone. Makes nothing and refuses nothing."""
+    from . import chain, security
+    if args.no_launcher:
+        return "--no-launcher"
+    if cfg.lane != "seat":
+        return f"the profile runs on the {cfg.lane} lane"
+    if not statefile.main_sitting(env):
+        return "this is no main sitting: a helper's, a started or a relay sitting"
+    why = chain.refusal(args.claude_args, env)     # the person's alone, never launch.build's
+    if why:
+        return why.split("; run akt ", 1)[0]       # `akt` would meet the same refusal here
+    if not args.dry_run and not chain.on_tty():
+        return "stdin or stdout is not a terminal"
+    cwd = os.getcwd()
+    name = chain.default_name(cwd, env)
+    if not hooks.CHAIN_RE.match(name):
+        return f"the chain name {name[:80]!r} is refused"
+    why = security.held(resolver.state_dir(env), name)
+    if why:
+        return why
+    try:
+        chain.run_guards(cwd, env, {})
+        prompt = start_prompt(cwd, env)
+    except (resolver.ResolveError, OSError) as e:
+        return str(e)
+    if prompt.startswith("-") or chain.refusal([prompt], env, where=False):
+        return "run.prompt, which a restart sends, reads as an option or holds /compact"
+    return None
+
+
+def _launch_start(args, cfg, l, own, turns, env) -> int:
+    """Packet rs2-start-launcher R2, R3 and R5: the start under its launcher, or with `-n`
+    its first command. A restart sends `own` (launch.build's options, which end at the value
+    of `--name`), `run.prompt`, the person's arguments less their positional words, then
+    `turns`."""
+    from . import chain
+    cwd = os.getcwd()
+    name = chain.default_name(cwd, env)
+    if args.dry_run:
+        print(launch.Launch(
+            l.program, ["--session-id", chain.Effects().uuid(), *l.argv],
+            {**l.env, "CLAUDE_SESSION_PROFILE": cfg.name, hooks.CHAIN_VAR: name}
+        ).shell_preview())
+        return 0
+    rest = [start_prompt(cwd, env), *chain.options(args.claude_args)]
+    again = ([*own, *rest, *turns],
+             ["agentik", "session", "start", cfg.name, *(["--nested"] if args.nested else []),
+              *turns, "--", *rest])
+    os.environ["CLAUDE_SESSION_PROFILE"] = cfg.name     # as security-review: the chain reads it
+    sessionconfig.set_active(cfg.name)
+    return chain.Chain(name, l.argv, resolver.state_dir(env), chain.Effects(),
+                       lambda: chain.run_guards(cwd, env, {}),
+                       argv=["agentik", "session", *args.raw_argv],
+                       names=l.env, again=again).run()
+
+
 def cmd_start(args) -> int:
+    from . import chain
     try:
         _, known = resolver.load_profiles(os.environ)
         cfg = sessionconfig.from_profile(args.config, os.getcwd(), os.environ) \
@@ -223,23 +293,25 @@ def cmd_start(args) -> int:
         l = launch.build(cfg, args.claude_args)
     except (launch.LaunchError, ValueError) as e:
         _die(str(e))
-    l.env[launch.DEPTH_VAR] = str(child)
+    own, turns = l.argv[:len(l.argv) - len(args.claude_args)], []
     if args.max_turns is not None:
         # review r6 E5: the meter's turn ceiling follows N. claude's own --max-turns works
         # in print mode only and defaults to no limit (Claude Code's "CLI reference", as of
         # 2026-10-14), so in an interactive start only the meter's ceiling and its rule apply.
-        l.argv += ["--max-turns", str(args.max_turns)]
+        turns = ["--max-turns", str(args.max_turns)]
+        l.argv += turns
         l.env[resolver.MAX_TURNS_VAR] = str(args.max_turns)
-    if cfg.name in RESPAWNS and not any(_on_line(args.claude_args, f) for f in ("-p", "--print")):
-        sub = l.env.get("CLAUDE_CODE_SUBAGENT_MODEL")       # `run` does not set it
-        l.warnings.append(
-            "`start` has no launcher, so a RESPAWN close will not restart this sitting; to "
-            f"have it restarted, run: CLAUDE_SESSION_PROFILE={cfg.name} "
-            + (f"CLAUDE_CODE_SUBAGENT_MODEL={shlex.quote(sub)} " if sub else "")
-            + shlex.join(["agentik", "session", "run", "--", *profile_flags(
-                cfg.model, cfg.effort, args.claude_args), *args.claude_args]))
+    env = {**os.environ, "CLAUDE_SESSION_PROFILE": cfg.name}
+    why = no_launcher(args, cfg, env)
+    if why is not None:
+        l.env[launch.DEPTH_VAR] = str(child)    # a launched start sets none (settled point 3)
+        if cfg.name in RESPAWNS and not args.no_launcher and not chain.prints(args.claude_args):
+            l.warnings.append("no launcher holds this start, so a RESPAWN close will not "
+                              f"restart the sitting; the launcher's reason: {why}")
     for w in l.warnings:
         print(f"warning: {w}", file=sys.stderr)
+    if why is None:
+        return _launch_start(args, cfg, l, own, turns, env)
     if args.dry_run:
         print(l.shell_preview())
         return 0
@@ -2781,12 +2853,21 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True, metavar="<command>")
 
 
-    st2 = sub.add_parser("start", help="launch claude with a named configuration")
+    st2 = sub.add_parser("start", help="launch claude with a named configuration, and "
+                                       "restart it at each RESPAWN close",
+                         description="Launch claude with a named configuration. At a "
+                                     "terminal, on the seat lane, outside any session, start "
+                                     "also restarts the sitting at each RESPAWN close, as run "
+                                     "does: a restart sends run.prompt, never the first "
+                                     "prompt. Any other start runs claude with no launcher.")
     st2.add_argument("config")
     st2.add_argument("-n", "--dry-run", action="store_true",
                      help="print the command instead of running it")
     st2.add_argument("--nested", action="store_true",
                      help="allow a start from inside a started session (depth 2 or more)")
+    st2.add_argument("--no-launcher", action="store_true",
+                     help="run claude in this process's place, so nothing restarts the "
+                          "sitting at a RESPAWN close")
     st2.add_argument("--max-turns", type=_positive_int, metavar="N",
                      help="pass --max-turns N to claude; the meter's turn ceiling "
                           "becomes the smaller of N and the profile's")

@@ -319,8 +319,10 @@ def test_a4_the_reasons_come_in_order(desk, monkeypatch):
             got.append(cli.no_launcher(args, cfg, env))
             undo()
         got.append(cli.no_launcher(args, cfg, env))
-    for words, why in zip(("--no-launcher", "local-only lane", "no main sitting", "-p",
-                           "not a terminal", "already runs"), got, strict=True):
+    want = ("--no-launcher", "local-only lane", "no main sitting", "-p", "not a terminal",
+            "already runs")
+    assert len(got) == len(want)
+    for words, why in zip(want, got):
         assert words in why
     assert cli.no_launcher(args, cfg, env) is None
 
@@ -353,7 +355,7 @@ def test_a5_the_launched_form_and_nothing_made(desk, temp_state_roots):
         **want.env, "CLAUDE_SESSION_MAX_TURNS": "5", PROFILE: "orchestrator",
         CHAIN: "work-orchestrator"}
     assert words[at + 1] == "--session-id" and len(words[at + 2]) == 36
-    assert words[at + 3:] == [*want.argv, "--max-turns", "5"] and len(out.splitlines()) >= 1
+    assert words[at + 3:] == [*want.argv, "--max-turns", "5"]
 
 
 def test_a5_no_launcher_prints_the_pin_s_form(desk):
