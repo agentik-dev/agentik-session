@@ -51,6 +51,10 @@ INHERITED = ("ANTHROPIC_MODEL", "CLAUDE_SESSION_PROFILE", "CLAUDE_SESSION_CONFIG
              # the marks of the Claude Code session the suite runs in, which `run`
              # refuses (S20 ruling 10)
              "CLAUDECODE", "CLAUDE_CODE_SESSION_ID",
+             # the marks of an engine `security-review` started, which the pin rule reads
+             # (packet sr1b G1; review 1 F8)
+             "AGENTIK_SECURITY_RUN", "CLAUDE_CODE_SUBAGENT_MODEL",
+             "CLAUDE_CODE_SUBAGENT_MODEL_FORCE",
              # the prompt cache's lifetime and the provider, which `rules.lifetime` reads (S30)
              "FORCE_PROMPT_CACHING_5M", "CLAUDE_CODE_PROMPT_CACHE_TTL", "ENABLE_PROMPT_CACHING_1H",
              "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",

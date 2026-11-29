@@ -249,6 +249,181 @@ def names(helpers_model: str, folder) -> dict:
             RUN_VAR: str(folder)}
 
 
+class Unread(Exception):
+    """sr1b G2: a helper's transcript not read whole; the rule denies on it, never passes."""
+
+
+class _Cut(Unread):
+    """X1: a file's last line, ended by no newline, is not JSON: it may be still being written."""
+
+
+# sr1b ruling 4: every spawn reads every helper's file again, with no cache, to this bound.
+HELPER_BOUND = 64 << 20
+# Review 2 X1: the wait in seconds before a cut file is read again, and one call's re-reads in all.
+REREAD_WAIT = 0.02
+REREADS = 5
+REREAD_LIMIT = 1.0  # X5: no re-read starts once the call has taken this many seconds
+CALL_LIMIT = 3.0  # Y2: the seconds one call may take, under the hook's timeout of 5
+
+
+def matches(model, pin: str) -> bool:
+    """sr1b P3: the pin, or the pin followed by `-` and digits (a dated spelling)."""
+    tail = model[len(pin) + 1:] if isinstance(model, str) else ""
+    return isinstance(model, str) and (model == pin or (
+        model.startswith(pin + "-") and tail.isascii() and tail.isdigit()))
+
+
+_SHOWN = re.compile(r"[^A-Za-z0-9_.:/-]")
+
+
+def shown(text: object, limit: int = 128) -> str:
+    """sr1b review 1 V3: a file's name or path as a printed line may hold it: every character
+    but a letter, a digit and `_.:/-` replaced by `?` (a newline, an escape, a space), cut to
+    `limit`, so the line stays one line and plants no words."""
+    return _SHOWN.sub("?", str(text))[:limit] or "?"
+
+
+def _helper_names(sub: Path) -> list:
+    """X3: the sorted names `agent-*.jsonl` in `sub`; none only where nothing at all is at
+    `sub`, not even a link. Unread where it cannot be listed for any other reason."""
+    try:
+        with os.scandir(sub) as found:
+            return sorted(e.name for e in found
+                          if e.name.startswith("agent-") and e.name.endswith(".jsonl"))
+    except OSError as e:
+        why = e
+    if isinstance(why, FileNotFoundError):
+        try:
+            os.lstat(sub)
+        except FileNotFoundError:
+            return []
+        except OSError as e:
+            why = e
+    raise Unread(f"the helpers' folder cannot be listed ({type(why).__name__})")
+
+
+def _helper_bytes(f: Path, total: int) -> tuple:
+    """V4: (the bytes of helper file `f`, the running total), read only where `f` is a
+    regular file, opened without following a link and without blocking; Unread else. X2:
+    exactly up to the size `fstat` gave, Unread where the file ends before it."""
+    try:
+        fd = os.open(f, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    except OSError as e:
+        raise Unread(f"{shown(f.name)} unreadable ({type(e).__name__})") from None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise Unread(f"{shown(f.name)} is not a regular file")
+        total += st.st_size
+        if total > HELPER_BOUND:
+            raise Unread(f"the helpers' files pass {HELPER_BOUND >> 20} MB together")
+        chunks, left = [], st.st_size
+        while left:
+            b = os.read(fd, min(1 << 20, left))
+            if not b:
+                raise Unread(f"{shown(f.name)} ended before its size")
+            chunks.append(b)
+            left -= len(b)
+        return b"".join(chunks), total
+    except OSError as e:
+        raise Unread(f"{shown(f.name)} unreadable ({type(e).__name__})") from None
+    finally:
+        os.close(fd)
+
+
+def _line_model(raw: bytes, name: str, cut: bool):
+    """V1: the model id an `assistant` line names, None for any other line; Unread where the
+    line is not a JSON object of UTF-8 text, or an `assistant` line's model is not a text.
+    X1: _Cut where it is not JSON of UTF-8 text and `cut`, a last line ended by no newline."""
+    try:
+        obj = json.loads(raw.decode("utf-8"))
+    except (ValueError, RecursionError):
+        raise (_Cut if cut else Unread)(
+            f"{name} holds a line that is not JSON of UTF-8 text") from None
+    if not isinstance(obj, dict) or not isinstance(obj.get("type", ""), str):
+        raise Unread(f"{name} holds a line whose type is not a text")
+    if obj.get("type") != "assistant":
+        return None
+    msg = obj.get("message")
+    m = msg.get("model") if isinstance(msg, dict) else None
+    if not (isinstance(m, str) and m):
+        raise Unread(f"{name} holds an assistant line whose model is not a text")
+    return m
+
+
+def _in_time(began: float) -> None:
+    """Y2: Unread where the call that began at `began` has taken more than CALL_LIMIT."""
+    if time.monotonic() - began > CALL_LIMIT:
+        raise Unread("the helpers' files take too long to read")
+
+
+def _file_models(data: bytes, name: str, began: float) -> list:
+    """The model ids a helper file's `data` names, first seen first, `<synthetic>` skipped.
+    A blank line is skipped, but never a last line ended by no newline (X1). Y2: the call's
+    time is checked every 1,000 lines, blank ones among them."""
+    lines, ids = data.splitlines(), []
+    open_at = -1 if data.endswith((b"\n", b"\r")) else len(lines) - 1
+    for i, raw in enumerate(lines):
+        if i % 1000 == 0:
+            _in_time(began)
+        if not raw.strip() and i != open_at:
+            continue
+        m = _line_model(raw, name, i == open_at)
+        if m is not None and m != "<synthetic>" and m not in ids:
+            ids.append(m)
+    return ids
+
+
+def helper_models(transcript_path) -> dict:
+    """sr1b G2, P2: {agent id: [model ids, first seen first]} of each helper of the session
+    whose transcript is `transcript_path`, found as the meter finds them
+    (`<its folder>/<its stem>/subagents/agent-*.jsonl`; a helper's own file names its
+    folder): every `assistant` line's `message.model`, `<synthetic>` skipped, no content
+    kept. A helper with no model line yet (every line read, none an assistant's) is left out.
+    Raises Unread where the transcript is not an absolute path to a regular file (V2), the
+    helpers' folder is there but cannot be listed (X3), a helper's file is not a regular file
+    or a line of it cannot be read (V1, V4), or the files pass HELPER_BOUND together. A file
+    whose last line is cut is read again, whole, after REREAD_WAIT, REREADS times in one call
+    over all its helpers, each started within REREAD_LIMIT of the call's start (X5), the
+    whole call within CALL_LIMIT (Y2); then Unread (X1). A re-read must start with all the
+    bytes of the read before it, so nothing read is forgotten; else Unread (Y1). Each file
+    counts once to the bound, by its last read. The proof fails closed."""
+    began = time.monotonic()
+    if not (isinstance(transcript_path, str) and os.path.isabs(transcript_path)):
+        raise Unread("the transcript path is not an absolute path")
+    try:
+        if not stat.S_ISREG(os.lstat(transcript_path).st_mode):
+            raise Unread("the transcript path names no regular file")
+    except (OSError, ValueError):
+        raise Unread("the transcript path names no file") from None
+    path = Path(transcript_path)
+    sub = (path.parent if path.parent.name == "subagents"
+           else path.parent / path.stem / "subagents")
+    out, before, left = {}, 0, REREADS
+    for f in [sub / n for n in _helper_names(sub)]:
+        last = b""
+        while True:
+            _in_time(began)
+            data, total = _helper_bytes(f, before)
+            if not data.startswith(last):
+                raise Unread(f"{shown(f.name)} was changed while it was read")
+            last = data
+            try:
+                ids = _file_models(data, shown(f.name), began)
+                break
+            except _Cut:
+                if not left:
+                    raise
+                left -= 1
+                time.sleep(REREAD_WAIT)
+                if time.monotonic() - began >= REREAD_LIMIT:
+                    raise
+        before = total
+        if ids:
+            out[f.stem[len("agent-"):]] = ids
+    return out
+
+
 def claude_args(given: list, folder, effort, first_prompt: str) -> list:
     """A4: `--add-dir <folder>` first, the owner's arguments, `--effort <effort>` where they
     name none, the verb's prompt last. Raises Refused where the owner's arguments carry a first

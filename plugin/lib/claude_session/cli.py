@@ -1950,13 +1950,68 @@ def cmd_run(args, extra_env=None) -> int:
                        argv=["agentik", "session", *args.raw_argv], warnings=warnings).run()
 
 
+def _security_models(args) -> int:
+    """`agentik session security-review models [--transcript <path>]` (packet sr1b P1 to P4):
+    each helper of the session and the model ids it ran on, `: ok` or `: differs` against the
+    session's resolved `helpers.model`, then `pin <id>: <n> helpers, <k> differ`. The session
+    is this one (`CLAUDE_CODE_SESSION_ID`, no newest-session fallback), its transcript
+    meter.json's; with --transcript, that file and its stem's session. Exit 0 where one or
+    more helper is found and all match, 1 where any differs or none is found, 2 with one line
+    for no session, no transcript, no pin or a read that fails."""
+    from . import security
+    name = "security-review models"
+    if args.harden or args.areas or args.dry_run or len(args.claude_args) > 1:
+        _die(f"{name}: takes --transcript <path> alone", 2)
+    env = os.environ
+    if args.transcript:
+        tp = os.path.abspath(args.transcript)          # V2: the reader takes an absolute path
+        sid = os.path.splitext(os.path.basename(tp))[0]
+    else:
+        sid = sessionconfig.session_id()
+        if not sid:
+            _die(f"{name}: no session id (CLAUDE_CODE_SESSION_ID is not set): run it in the "
+                 "review's session, or give --transcript <path>", 2)
+        m = meter.load(resolver.session_dir(resolver.state_dir(env), sid)) or {}
+        t = m.get("transcript") if isinstance(m, dict) else None
+        tp = t.get("path") if isinstance(t, dict) else None
+    if not (isinstance(tp, str) and tp and os.path.isfile(tp)):
+        _die(f"{name}: no transcript " + (f"at {security.shown(tp, 256)}"
+                                          if isinstance(tp, str) and tp else
+                                          "named by this session's meter.json"), 2)
+    pin = hooks._session_pin(sid, env)
+    if not pin:
+        _die(f"{name}: no pin: session {hooks._token(sid)}'s resolved profile sets no "
+             "helpers.model", 2)
+    try:
+        seen = security.helper_models(tp)
+    except security.Unread as e:
+        _die(f"{name}: {e}", 2)
+    differ = 0
+    for agent, ids in seen.items():
+        ok = all(security.matches(i, pin) for i in ids)
+        differ += not ok
+        print(f"{hooks._token(agent, 128)} {','.join(hooks._token(i, 128) for i in ids)}: "
+              + ("ok" if ok else "differs"))
+    print(f"pin {hooks._token(pin, 128)}: {len(seen)} helpers, {differ} differ")
+    return 0 if seen and not differ else 1
+
+
 def cmd_security_review(args) -> int:
     """`agentik session security-review` (packet sr1a-review-profile A3 to A7): a defensive
     security review of this repo, started as `run` starts a chain, from the repo's top, under
     the `security-review` profile, every helper pinned to `helpers.model`, its files in a
-    run's folder under the state root. Every refusal before the start exits 2 with one line."""
+    run's folder under the state root. Every refusal before the start exits 2 with one line.
+    Packet sr1b P1: `models`, read only as the first word after the verb, prints the
+    helpers' models instead (`_security_models`); --transcript is refused without it."""
     from . import chain, gate, security
     name = "security-review"
+    raw = list(getattr(args, "raw_argv", None) or [])
+    at = raw.index(name) + 1 if name in raw else len(raw)
+    if args.claude_args[:1] == ["models"] and raw[at:at + 1] == ["models"]:
+        return _security_models(args)
+    if args.transcript:
+        _die(f"{name}: --transcript is read only with models: agentik session security-review "
+             "models --transcript <path>", 2)
     dry = bool(args.dry_run)
     try:
         picked = security.areas(args.areas)
@@ -2877,8 +2932,12 @@ def build_parser() -> argparse.ArgumentParser:
                     help="the areas to review, comma-separated (default: all)")
     sr.add_argument("-n", "--dry-run", action="store_true",
                     help="print the first start's command and the run's folder; make nothing")
+    sr.add_argument("--transcript", metavar="PATH",
+                    help="with models: read this transcript's helpers and its stem's session")
     sr.add_argument("claude_args", nargs="*",
-                    help="claude's options after --, sent the same at every start; no prompt")
+                    help="claude's options after --, sent the same at every start; no prompt; "
+                         "or `models` alone, first: print each helper's model ids against the "
+                         "pin and exit 0, 1 on a mismatch or none found, 2 on no session")
     sr.set_defaults(func=cmd_security_review)
 
     rn = sub.add_parser("run", help="start claude, and restart it at each RESPAWN "
