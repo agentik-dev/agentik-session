@@ -1,8 +1,6 @@
-import shlex
-
 import pytest
 
-from claude_session import cli, launch
+from claude_session import chain, cli, launch
 from claude_session.sessionconfig import SessionConfig
 
 
@@ -11,7 +9,7 @@ def fake_bins(tmp_path, monkeypatch):
     """Pretend both launchers exist, so tests exercise resolution not PATH."""
     bins = {"claude": str(tmp_path / "claude"),
             "claude-local": str(tmp_path / "claude-local")}  # c13: the old lane
-    monkeypatch.setattr(launch.shutil, "which", lambda n: bins.get(n))
+    monkeypatch.setattr(launch.shutil, "which", lambda n, path=None: bins.get(n))
     return bins
 
 
@@ -179,8 +177,10 @@ def test_missing_claude_fails_clearly(monkeypatch):
 
 @pytest.fixture
 def captured_exec(monkeypatch, fake_bins):
-    """`start` end to end, with execvpe captured instead of replacing the test."""
+    """`start` end to end with no terminal, so no launcher holds it (packet
+    rs2-start-launcher), with execvpe captured instead of replacing the test."""
     calls = []
+    monkeypatch.setattr(chain, "on_tty", lambda: False)
     monkeypatch.setattr(launch.os, "execvpe",
                         lambda prog, argv, env: calls.append((prog, argv, dict(env))))
     for k in ("CLAUDE_SESSION_DEPTH", "CLAUDE_SESSION_MAX_TURNS", "CLAUDE_SESSION_CONFIG"):
@@ -257,7 +257,8 @@ def test_nested_unparsable_depth_refuses(captured_exec, monkeypatch, raw, refuse
                          ids=["unset", "empty", "blank", "zero", "one-nested", "two-nested"])
 def test_start_always_opens_a_sitting(captured_exec, monkeypatch, raw, nested):
     """The relay's Stop hook and per-session state act only in a sitting (RELAY_ROW, or
-    CLAUDE_SESSION_DEPTH >= 1; the owner, 2026-09-24): every started claude is one."""
+    CLAUDE_SESSION_DEPTH >= 1; the owner, 2026-09-24): every claude `start` runs with no
+    launcher is one."""
     if raw is not None:
         monkeypatch.setenv("CLAUDE_SESSION_DEPTH", raw)
     want = str((int(raw) if (raw or "").strip() else 0) + 1)
@@ -268,7 +269,7 @@ def test_start_always_opens_a_sitting(captured_exec, monkeypatch, raw, nested):
         assert rc == 0, err
         got = captured_exec[0][2]["CLAUDE_SESSION_DEPTH"]
         assert got.isascii() and got.isdigit() and int(got) >= 1 and got == want
-    rc, out, err = _start("frontier", *flags, "--max-turns", "5", "--dry-run")
+    rc, out, err = _start("frontier", *flags, "--max-turns", "5", "--dry-run", "--no-launcher")
     assert rc == 0, err
     assert ("CLAUDE_SESSION_DEPTH=%s" % want) in out.split()
 
@@ -279,19 +280,15 @@ def test_nested_depth_cannot_be_set_by_a_config(fake_bins):
 
 
 @pytest.mark.parametrize("name", ["orchestrator", "orchestrator-opus"])
-def test_rs1_start_warns_with_the_run_line(captured_exec, name):
+def test_rs1_start_warns_once_and_execs_once(captured_exec, name):
     prompt = "open the owner's page"
-    rc, out, err = _start("-n", name, "--", prompt)
-    assert rc == 0 and err.startswith("warning: ") and err.count("warning: ") == 1
+    rc, out, err = _start(name, "--", prompt)
+    assert (rc, out, err) == (0, "", "warning: no launcher holds this start, so a RESPAWN close "
+                              "will not restart the sitting; the launcher's reason: stdin or "
+                              "stdout is not a terminal\n")
     l = launch.build(cli.sessionconfig.from_profile(name), [prompt])
-    l.env["CLAUDE_SESSION_DEPTH"] = "1"
-    assert out == l.shell_preview() + "\n" and captured_exec == []
-    words, flags = shlex.split(err.partition(" run: ")[2]), l.argv[:4]
-    env = {**launch.os.environ, **dict(w.split("=") for w in words[:2])}
-    given, bare = (cli.run_defaults(".", env, a)[0] for a in (words[6:], [prompt]))
-    assert bare[0] == "--model" and cli.run_args(".", env, given) == [*flags, prompt]
-    assert words == [f"CLAUDE_SESSION_PROFILE={name}", "CLAUDE_CODE_SUBAGENT_MODEL=opus",
-                     "agentik", "session", "run", "--", *flags, prompt]
+    ((prog, argv, env),) = captured_exec
+    assert (prog, argv) == (l.program, [l.program, *l.argv]) and env["CLAUDE_SESSION_DEPTH"] == "1"
 
 
 @pytest.mark.parametrize("argv", [["frontier"], ["mine"], ["orchestrator", "--", "-p", "x"],
@@ -299,9 +296,10 @@ def test_rs1_start_warns_with_the_run_line(captured_exec, name):
 def test_rs1_start_warns_for_no_other_start(captured_exec, temp_state_roots, argv):
     user = temp_state_roots / ".claude" / "agentik" / "profiles.yaml"
     user.write_text("profiles:\n  mine:\n    charter: {required: true}\n")
-    assert "RESPAWN" in _start("-n", "orchestrator")[2]      # the same start, where it warns
-    rc, out, err = _start("-n", *argv)
-    assert rc == 0 and "RESPAWN" not in err and " --name " + argv[0] in out
+    assert "RESPAWN" in _start("orchestrator")[2]            # the same start, where it warns
+    rc, out, err = _start(*argv)
+    sent = captured_exec[1][1]
+    assert rc == 0 and "RESPAWN" not in err and sent[sent.index("--name") + 1] == argv[0]
 
 
 # ---- the launch's turn ceiling (review r6 E5) ---------------------------------
