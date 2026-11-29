@@ -1,6 +1,8 @@
+import shlex
+
 import pytest
 
-from claude_session import launch
+from claude_session import cli, launch
 from claude_session.sessionconfig import SessionConfig
 
 
@@ -274,6 +276,32 @@ def test_start_always_opens_a_sitting(captured_exec, monkeypatch, raw, nested):
 def test_nested_depth_cannot_be_set_by_a_config(fake_bins):
     with pytest.raises(launch.LaunchError, match="CLAUDE_SESSION_DEPTH"):
         launch.build(SessionConfig(name="f", env={"CLAUDE_SESSION_DEPTH": "0"}))
+
+
+@pytest.mark.parametrize("name", ["orchestrator", "orchestrator-opus"])
+def test_rs1_start_warns_with_the_run_line(captured_exec, name):
+    prompt = "open the owner's page"
+    rc, out, err = _start("-n", name, "--", prompt)
+    assert rc == 0 and err.startswith("warning: ") and err.count("warning: ") == 1
+    l = launch.build(cli.sessionconfig.from_profile(name), [prompt])
+    l.env["CLAUDE_SESSION_DEPTH"] = "1"
+    assert out == l.shell_preview() + "\n" and captured_exec == []
+    words, flags = shlex.split(err.partition(" run: ")[2]), l.argv[:4]
+    env = {**launch.os.environ, **dict(w.split("=") for w in words[:2])}
+    given, bare = (cli.run_defaults(".", env, a)[0] for a in (words[6:], [prompt]))
+    assert bare[0] == "--model" and cli.run_args(".", env, given) == [*flags, prompt]
+    assert words == [f"CLAUDE_SESSION_PROFILE={name}", "CLAUDE_CODE_SUBAGENT_MODEL=opus",
+                     "agentik", "session", "run", "--", *flags, prompt]
+
+
+@pytest.mark.parametrize("argv", [["frontier"], ["mine"], ["orchestrator", "--", "-p", "x"],
+                                  ["orchestrator", "--", "--print", "x"]])
+def test_rs1_start_warns_for_no_other_start(captured_exec, temp_state_roots, argv):
+    user = temp_state_roots / ".claude" / "agentik" / "profiles.yaml"
+    user.write_text("profiles:\n  mine:\n    charter: {required: true}\n")
+    assert "RESPAWN" in _start("-n", "orchestrator")[2]      # the same start, where it warns
+    rc, out, err = _start("-n", *argv)
+    assert rc == 0 and "RESPAWN" not in err and " --name " + argv[0] in out
 
 
 # ---- the launch's turn ceiling (review r6 E5) ---------------------------------

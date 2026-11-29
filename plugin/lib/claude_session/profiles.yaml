@@ -207,7 +207,7 @@ profiles:
       build: {model: opus}
     posture: deny
   orchestrator:
-    description: The orchestrator for large, complex work, Fable on its 1M window. A continuous loop; at the checkpoint it brings its charter current and respawns.
+    description: The orchestrator for large, complex work, Fable on its 1M window. A continuous loop; at the checkpoint it brings its charter current and, under `agentik session run`, respawns.
     model: fable
     effort: high
     builders: {model: opus, max_concurrent: 3}
@@ -219,7 +219,7 @@ profiles:
     ceilings_1m: {context: 400000, turns: 400}
     helpers: {wait: refuse}
   orchestrator-opus:
-    description: The orchestrator for small and medium projects, Opus on its 1M window. A continuous loop; at the checkpoint it brings its charter current and respawns.
+    description: The orchestrator for small and medium projects, Opus on its 1M window. A continuous loop; at the checkpoint it brings its charter current and, under `agentik session run`, respawns.
     model: opus[1m]
     effort: high
     tiers:

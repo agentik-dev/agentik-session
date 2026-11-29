@@ -228,7 +228,8 @@ def test_doctor_resolves_the_new_profiles(world):
         p = profiles[name]
         assert (p["effort"], p.get("subagents"), p["posture"]) == ("high", None, "signal")
         assert p["builders"] == {"model": "opus", "max_concurrent": 3}
-        assert p["charter"] == {"required": True} and "respawns" in p["description"]
+        assert p["charter"] == {"required": True} and p["description"].endswith(
+            "brings its charter current and, under `agentik session run`, respawns.")
 
 
 # --- the meter: the window re-picked from the model it reads -------------------
