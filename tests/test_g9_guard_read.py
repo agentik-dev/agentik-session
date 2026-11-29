@@ -8,6 +8,7 @@ titles changed); N `H/tree/none` and P `H/plain` are in no checkout. Every entry
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import stat
@@ -362,6 +363,155 @@ def test_g9_7_the_launcher_and_a_folder_that_is_gone(box):
             assert p.stdout == "" and "the working directory is gone" in p.stderr
 
 
+# ---- after review 1: X1, the working folder -------------------------------------------------
+
+def _no_folder(argv, rc, out, err, message):
+    """P4's error form with `--json`, one plain line without; exit 2 and no traceback. The
+    launcher's shell may say a line of its own on stderr first, before the tool starts."""
+    assert rc == 2 and "Traceback" not in err, err
+    if argv:
+        assert json.loads(out) == {
+            "schema": "agentik.guard/1", "ok": False, "tool": "session",
+            "error": {"code": "no_cwd", "message": message, "remedy": None}}
+    else:
+        assert out == "" and err.endswith(f"agentik-session: guard: {message}\n"), err
+
+
+@pytest.mark.parametrize("argv", [["--json"], []])
+def test_x1_a_folder_above_that_cannot_be_read(box, argv):
+    tool = ROOT / "plugin" / "bin" / "agentik-session"
+    locked = box.root / "locked"
+    (locked / "in").mkdir(parents=True)
+    line = 'cd "$1/in" && chmod 0 "$1" && shift && exec "$@"'
+
+    def run(*cmd):
+        try:
+            return subprocess.run(["/bin/sh", "-c", line, "sh", str(locked), *cmd],
+                                  env={**box.env, "XDG_CACHE_HOME": str(box.root / "cache")},
+                                  capture_output=True, text=True, timeout=60)
+        finally:
+            locked.chmod(0o700)
+    if run(sys.executable, "-I", "-c", "import os; os.getcwd()").returncode == 0:
+        pytest.skip("this system names a folder under one it cannot read")
+    p = run(str(tool), "guard", *argv)
+    _no_folder(argv, p.returncode, p.stdout, p.stderr,
+               f"the working directory cannot be read ({os.strerror(errno.EACCES)})")
+
+
+@pytest.mark.parametrize("argv", [["--json"], []])
+@pytest.mark.parametrize("code", [errno.ENOENT, errno.EACCES, errno.EPERM, errno.EIO,
+                                  errno.ESTALE, errno.ENAMETOOLONG])
+def test_x1_only_a_folder_that_is_gone_is_called_gone(box, capsys, monkeypatch, code, argv):
+    def fails():
+        raise OSError(code, os.strerror(code))
+    monkeypatch.setattr(os, "getcwd", fails)
+    rc = cli.main(["guard", *argv])
+    got = capsys.readouterr()
+    message = "the working directory is gone" if code == errno.ENOENT else \
+        f"the working directory cannot be read ({os.strerror(code)})"
+    _no_folder(argv, rc, got.out, got.err, message)
+    assert got.err == ("" if argv else f"agentik-session: guard: {message}\n")
+
+
+# ---- after review 1: X2, a `CLAUDE.md` that is no regular file -------------------------------
+
+# Each reader in its own process, which its own alarm ends after 5 s: a held read is a red.
+_READER = """
+import json, os, signal, sys
+sys.path.insert(0, sys.argv[1])
+from claude_session import cli, instructionguard, lineguard
+what, cwd, payload = sys.argv[2:]
+signal.signal(signal.SIGALRM, signal.SIG_DFL)
+signal.alarm(5)
+if what == "read":
+    raise SystemExit(cli.main(["guard", "--json"]))
+env = dict(os.environ)
+print(json.dumps(instructionguard.guard_row(env, cwd) if what == "doctor"
+                 else lineguard.check(json.loads(payload), env)))
+"""
+
+
+def _reader(b, cwd, what):
+    payload = {"session_id": OTHER, "tool_name": "Bash", "tool_use_id": "toolu_1",
+               "cwd": str(cwd), "tool_input": {"command": BREAKS["sweep"]}}
+    p = subprocess.run([sys.executable, "-I", "-B", "-c", _READER, str(LIB), what, str(cwd),
+                        json.dumps(payload)], cwd=str(cwd), env=b.env, capture_output=True,
+                       text=True, timeout=60)
+    assert (p.returncode, p.stderr) == (0, ""), (what, p.returncode, p.stderr)
+    return json.loads(p.stdout)
+
+
+@pytest.mark.parametrize("above", [True, False])
+@pytest.mark.parametrize("what", ["read", "doctor", "hook"])
+@pytest.mark.parametrize("kind", ["pipe", "link", "fed"])
+def test_x2_a_pipe_holds_no_reader_and_the_next_file_arms(box, kind, what, above):
+    """`fed` is a pipe with a writer and a title in it, which arms nothing."""
+    tree = box.h / "tree" / "CLAUDE.md"
+    tree.write_text("# The tree\n\n" + ("- 36 Commits (The suite)\n" if above else ""))
+    pipe = box.root / "pipe" if kind == "link" else box.b / "CLAUDE.md"
+    os.mkfifo(pipe)
+    if kind == "link":
+        (box.b / "CLAUDE.md").symlink_to(pipe)
+    fd = os.open(pipe, os.O_RDWR | os.O_NONBLOCK) if kind == "fed" else None
+    try:
+        if fd is not None:
+            os.write(fd, b"7. **Commits.** Made up.\n")
+        got = _reader(box, box.b, what)
+    finally:
+        if fd is not None:
+            os.close(fd)
+    if what == "read":
+        [sweep] = [g for g in got["guards"] if g["name"] == "sweep"]
+        assert _where(sweep) == ((True, str(tree), "36", 3) if above else
+                                 (False, None, None, None))
+    elif what == "doctor":
+        named = f"entry 36 of {tree}, line 3" if above else "no line here arms it"
+        assert got == [f"on; 0 gated here; no session of {box.b} has a log to count its "
+                       f"refusals; sweep: {named}; push: no line here arms it", False]
+    elif above:
+        said = got["hookSpecificOutput"]
+        assert said["permissionDecision"] == "deny"
+        assert f"of {tree}, line 3" in said["permissionDecisionReason"]
+    else:
+        assert got == {}
+
+
+def test_x2_every_other_kind_of_file_reads_as_before(box):
+    """Green before the change too: the files a title was read from, and those it was not."""
+    d = box.root / "kinds"
+    d.mkdir()
+    (d / "file").write_text("# K\n\n36. **Commits.** Made up.\n")
+    (d / "link").symlink_to(d / "file")
+    (d / "chain").symlink_to(d / "link")
+    (d / "dangling").symlink_to(d / "none")
+    (d / "loop").symlink_to(d / "loop")
+    (d / "folder").mkdir()
+    (d / "to-folder").symlink_to(d / "folder")
+    (d / "empty").write_text("")
+    title = "- 5 Commits (Made up)"
+    (d / "last").write_text("x" * (lineguard.ARM_BYTES - len(title) - 1) + "\n" + title + "\n")
+    (d / "past").write_text("x" * lineguard.ARM_BYTES + "\n" + title + "\n")
+    got = {n: lineguard._title_in(str(d / n), "Commits")
+           for n in ("file", "link", "chain", "dangling", "loop", "folder", "to-folder", "empty",
+                     "last", "past", "none", "file/under")}
+    assert {n: v for n, v in got.items() if v} == {
+        "file": ("36", 3), "link": ("36", 3), "chain": ("36", 3), "last": ("5", 2)}
+    if os.geteuid() != 0:
+        (d / "file").chmod(0)
+        assert lineguard._title_in(str(d / "link"), "Commits") is None
+
+
+def test_x2_no_descriptor_is_left_open(box):
+    (box.b / "CLAUDE.md").mkdir()
+    for path in (box.a / "CLAUDE.md", box.b / "CLAUDE.md", box.root / "none"):
+        before = os.dup(0)
+        os.close(before)
+        lineguard._title_in(str(path), "Commits")
+        after = os.dup(0)
+        os.close(after)
+        assert after == before, path
+
+
 def test_g9_7_it_takes_no_operand(box, capsys):
     with pytest.raises(SystemExit) as e:
         cli.main(["guard", "x"])
@@ -478,8 +628,15 @@ def test_r10_the_doctor_counts_a_line_refusal_and_a_gate_refusal(box):
         "an unread line")
 
 
-# ---- line 11: the manifest (tests/test_mod.py's criterion 1 holds hooks.json) ---------------
+# ---- line 11: the two manifests (tests/test_mod.py's criterion 1 holds hooks.json's events) --
 
 def test_g9_11_the_manifests_keywords():
     man = json.loads((ROOT / "plugin" / ".claude-plugin" / "plugin.json").read_text())
     assert set(man["keywords"]) >= {"session", "profiles", "configuration", "budget", "guards"}
+
+
+def test_g9_11_the_hooks_description():
+    doc = json.loads((ROOT / "plugin" / "hooks" / "hooks.json").read_text())
+    said = doc["description"]
+    assert list(doc)[0] == "description" and "guards" in said and "\n" not in said
+    assert said.endswith(".") and said.count(".") == 1      # one sentence

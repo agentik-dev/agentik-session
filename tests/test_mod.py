@@ -185,9 +185,9 @@ def test_doctor_mod_row_is_ok_or_warn_never_fail(state, tmp_path):
     assert doctor.render(doctor.Report([c])).splitlines()[0].startswith("ok   mod ")
 
 
-def test_criterion_1_hooks_json_keeps_the_classic_block_and_adds_only_modules():
+def test_criterion_1_hooks_json_keeps_the_classic_block_and_adds_only_modules_and_a_description():
     doc = json.loads((HOOKS_DIR / "hooks.json").read_text())
-    assert set(doc) == {"hooks", "modules"} and doc["modules"] == ["./session.ts"]
+    assert set(doc) == {"description", "hooks", "modules"} and doc["modules"] == ["./session.ts"]
     assert set(doc["hooks"]) == set(CLASSIC)
     for event, (matcher, timeout) in CLASSIC.items():
         [entry] = doc["hooks"][event]
