@@ -175,4 +175,6 @@ plugin/lib/claude_session/schedule.py: sibling
 tests/test_sq3_schedule.py: sibling
 # op3b-asks-scheduled: the test's stub is named for the sibling rows tool's command, as sq3's test is, one line since 1947a37f (the coordinator's ruling U1).
 tests/test_op3b_asks_scheduled.py: sibling
+# rs2-start-launcher: the tests' stand-in plugin folder was named for the suite's public respeak plugin, one line in ad2b0c9f until b3b82b3e, so the tree no longer has it (the coordinator's ruling).
+tests/test_rs2_start_launcher.py: sibling
 records: out
