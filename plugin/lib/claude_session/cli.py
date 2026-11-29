@@ -230,14 +230,14 @@ def cmd_start(args) -> int:
         # 2026-10-14), so in an interactive start only the meter's ceiling and its rule apply.
         l.argv += ["--max-turns", str(args.max_turns)]
         l.env[resolver.MAX_TURNS_VAR] = str(args.max_turns)
-    if cfg.name in RESPAWNS and not (_on_line(args.claude_args, "-p")
-                                     or _on_line(args.claude_args, "--print")):
+    if cfg.name in RESPAWNS and not any(_on_line(args.claude_args, f) for f in ("-p", "--print")):
         sub = l.env.get("CLAUDE_CODE_SUBAGENT_MODEL")       # `run` does not set it
         l.warnings.append(
             "`start` has no launcher, so a RESPAWN close will not restart this sitting; to "
             f"have it restarted, run: CLAUDE_SESSION_PROFILE={cfg.name} "
             + (f"CLAUDE_CODE_SUBAGENT_MODEL={shlex.quote(sub)} " if sub else "")
-            + shlex.join(["agentik", "session", "run", "--", *args.claude_args]))
+            + shlex.join(["agentik", "session", "run", "--", *profile_flags(
+                cfg.model, cfg.effort, args.claude_args), *args.claude_args]))
     for w in l.warnings:
         print(f"warning: {w}", file=sys.stderr)
     if args.dry_run:

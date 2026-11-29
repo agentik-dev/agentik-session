@@ -2,8 +2,8 @@ import shlex
 
 import pytest
 
-from claude_session import launch
-from claude_session.sessionconfig import SessionConfig, from_profile
+from claude_session import cli, launch
+from claude_session.sessionconfig import SessionConfig
 
 
 @pytest.fixture(autouse=True)
@@ -283,12 +283,15 @@ def test_rs1_start_warns_with_the_run_line(captured_exec, name):
     prompt = "open the owner's page"
     rc, out, err = _start("-n", name, "--", prompt)
     assert rc == 0 and err.startswith("warning: ") and err.count("warning: ") == 1
-    assert shlex.split(err.partition(" run: ")[2]) == [
-        f"CLAUDE_SESSION_PROFILE={name}", "CLAUDE_CODE_SUBAGENT_MODEL=opus",
-        "agentik", "session", "run", "--", prompt]
-    l = launch.build(from_profile(name), [prompt])
+    l = launch.build(cli.sessionconfig.from_profile(name), [prompt])
     l.env["CLAUDE_SESSION_DEPTH"] = "1"
     assert out == l.shell_preview() + "\n" and captured_exec == []
+    words, flags = shlex.split(err.partition(" run: ")[2]), l.argv[:4]
+    env = {**launch.os.environ, **dict(w.split("=") for w in words[:2])}
+    given, bare = (cli.run_defaults(".", env, a)[0] for a in (words[6:], [prompt]))
+    assert bare[0] == "--model" and cli.run_args(".", env, given) == [*flags, prompt]
+    assert words == [f"CLAUDE_SESSION_PROFILE={name}", "CLAUDE_CODE_SUBAGENT_MODEL=opus",
+                     "agentik", "session", "run", "--", *flags, prompt]
 
 
 @pytest.mark.parametrize("argv", [["frontier"], ["mine"], ["orchestrator", "--", "-p", "x"],
