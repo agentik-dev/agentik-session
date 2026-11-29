@@ -5,18 +5,20 @@ import fcntl
 import io
 import os
 import shlex
+import signal
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 import pytest
 
-from claude_session import chain, cli, launch, resolver, sessionconfig
+from claude_session import chain, cli, launch, resolver, security, sessionconfig
 from test_chain import OPUS, _fx, _state, end, fake, meter_says, respawn_seq  # noqa: F401
 
 PROMPT = "Read the newest charter under history/sittings and act from its Next act."
 FIRST = "do the first thing"
 TWO = ("orchestrator", "orchestrator-opus")
 DEPTH, PROFILE, CHAIN = "CLAUDE_SESSION_DEPTH", "CLAUDE_SESSION_PROFILE", "CLAUDE_SESSION_CHAIN"
+SIGNALS = (signal.SIGINT, signal.SIGQUIT, signal.SIGHUP, signal.SIGTERM)
 
 
 @pytest.fixture
@@ -384,3 +386,289 @@ def test_r4_the_help_says_it(desk, capsys):
         cli.main(["start", "--help"])
     text = " ".join(capsys.readouterr().out.split())
     assert "--no-launcher" in text and "RESPAWN close" in text
+
+
+# ---- B1: a launched start whose chain cannot begin --------------------------------------------
+
+def _made(fault, name):
+    """One of seven faults in the chain's home or lock, each read as a free lock. Skips
+    where this user's rights pass it."""
+    home = _state() / "respawn" / name
+    lock = home / "lock"
+    if fault == "respawn-is-a-file":
+        home.parent.parent.mkdir(parents=True, exist_ok=True)
+        home.parent.write_text("")
+        return
+    home.parent.mkdir(parents=True)
+    if fault == "home-is-a-file":
+        home.write_text("")
+    elif fault == "respawn-read-only":
+        home.parent.chmod(0o500)
+        if os.access(home.parent, os.W_OK):
+            pytest.skip("this user (root) writes in a read-only folder")
+    else:
+        home.mkdir()
+        if fault == "lock-is-a-folder":
+            lock.mkdir()
+        elif fault == "lock-is-a-link-loop":
+            lock.symlink_to(lock)
+        else:
+            lock.write_text("")
+            lock.chmod({"lock-unreadable": 0o000, "lock-read-only": 0o400}[fault])
+            if os.access(lock, os.W_OK):
+                pytest.skip("this user (root) opens a file whatever its mode")
+
+
+FAULTS = ("respawn-is-a-file", "home-is-a-file", "respawn-read-only", "lock-is-a-folder",
+          "lock-is-a-link-loop", "lock-unreadable", "lock-read-only")
+RACES = {"race-lock": "already runs (its lock ", "race-guards": "respawn.cap went bad",
+         "race-guards-oserror": "the settings went away"}
+
+
+@pytest.fixture
+def writable():
+    """The state root's folders made writable again, for the temp root's removal."""
+    yield
+    if (_state() / "respawn").is_dir():
+        (_state() / "respawn").chmod(0o700)
+
+
+def _take(name):
+    """The chain's lock, taken by another open of it."""
+    fd = os.open(_state() / "respawn" / name / "lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return fd
+
+
+def _bad_guards(m, good, error):
+    """The guards resolve `good` times, then raise `error`. Returns the calls made."""
+    real, calls = chain.run_guards, []
+
+    def guards(*a):
+        calls.append(a)
+        if len(calls) > good:
+            raise error
+        return real(*a)
+    m.setattr(chain, "run_guards", guards)
+    return calls
+
+
+def _race(case, m, name):
+    if case == "race-lock":
+        real = security.held
+
+        def held(state, which):
+            why = real(state, which)
+            (_state() / "respawn" / name).mkdir(parents=True)
+            m.setattr(security, "taken", _take(name), raising=False)
+            return why
+        m.setattr(security, "held", held)
+    else:
+        kind = resolver.ResolveError if case == "race-guards" else OSError
+        _bad_guards(m, 1, kind(RACES[case]))
+
+
+@pytest.mark.parametrize("outer", [None, "builder"])
+@pytest.mark.parametrize("name", [*TWO, "frontier"])
+@pytest.mark.parametrize("case", [*FAULTS, *RACES])
+def test_b1_a_chain_that_cannot_begin_runs_as_with_no_launcher(desk, writable, monkeypatch, case,
+                                                               name, outer):
+    if outer:
+        monkeypatch.setenv(PROFILE, outer)
+    line = [name, "--max-turns", "5", "--", FIRST, "--add-dir", "a"]
+    assert _start("--no-launcher", *line) == (0, "", "")
+    want = desk.execs.pop()
+    assert want[2][DEPTH] == "1" and want[2].get(PROFILE) == outer
+    if case in FAULTS:
+        _made(case, f"work-{name}")
+    else:
+        _race(case, monkeypatch, f"work-{name}")
+    sessionconfig.set_active("another")
+    traps, seen = [signal.getsignal(s) for s in SIGNALS], []
+    real = os.execvpe
+
+    def execvpe(prog, argv, env):
+        seen.append(([signal.getsignal(s) for s in SIGNALS], os.environ.get(PROFILE)))
+        if case.startswith("race-guards"):
+            os.close(_take(f"work-{name}"))             # the chain's own is closed by now
+        real(prog, argv, env)
+    monkeypatch.setattr(launch.os, "execvpe", execvpe)
+    fx = desk.plans([end(1)])
+    environ = dict(os.environ)
+    rc, out, err = _start(*line)
+    if case == "race-lock":
+        os.close(security.taken)
+    assert (rc, out, fx.procs, fx.said) == (0, "", [], []), err
+    assert desk.execs == [want] and len(desk.chains) == 1
+    assert seen == [(traps, outer)] and dict(os.environ) == environ
+    assert sessionconfig.last_started() == name
+    assert "session run" not in err
+    if name in TWO:
+        assert err.startswith("warning: ") and err.count("warning:") == 1
+        assert len(err.splitlines()) == 1 and "RESPAWN" in err
+        assert RACES.get(case, "reason: the chain's lock cannot be opened: [Errno ") in err
+    else:
+        assert err == ""
+
+
+def test_b1_a_warning_of_the_build_is_printed_once(desk, monkeypatch):
+    real = launch.build
+
+    def build(*a):
+        made = real(*a)
+        made.warnings.append("a warning of the build")
+        return made
+    monkeypatch.setattr(launch, "build", build)
+    _made("home-is-a-file", "work-orchestrator")
+    desk.plans([end(1)])
+    rc, out, err = _start("orchestrator")
+    first, second = err.splitlines()
+    assert rc == 0 and len(desk.execs) == 1
+    assert first == "warning: a warning of the build" and "RESPAWN" in second
+
+
+# ---- B2: the same with no callable, and a failure once the chain has begun --------------------
+
+PIN = "error: agentik-session run: "
+
+
+def _refused(fx, guards, **kw):
+    return chain.Chain("c1", ["go"], _state(), fx, guards, warnings=["a warning"], **kw).run()
+
+
+@pytest.mark.parametrize("fault", FAULTS)
+def test_b2_an_open_that_fails_keeps_the_pin_s_line(desk, writable, fault):
+    _made(fault, "c1")
+    home, said = _state() / "respawn" / "c1", None
+    try:
+        home.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.open(home / "lock", os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as e:
+        said = f"{PIN}the chain's lock cannot be opened: {e}"
+    fx = desk.plans([end(1)])
+    assert _refused(fx, {}) == 2 and fx.said == [said] and fx.procs == desk.execs == []
+
+
+def test_b2_a_taken_lock_and_bad_guards_keep_the_pin_s_lines(desk):
+    def bad(error):
+        def guards():
+            raise error
+        return guards
+    home = _state() / "respawn" / "c1"
+    home.mkdir(parents=True)
+    fx = desk.plans([end(1)])
+    fd = _take("c1")
+    assert _refused(fx, {}) == 2
+    os.close(fd)
+    assert _refused(fx, bad(resolver.ResolveError("no cap"))) == 2
+    with pytest.raises(OSError, match="gone"):              # for `start` alone is it a reason
+        _refused(fx, bad(OSError("gone")))
+    assert fx.said == [f"{PIN}the chain c1 already runs (its lock {home / 'lock'} is held)",
+                       f"{PIN}no cap"]
+    assert fx.procs == desk.execs == []
+
+
+def test_b2_a_spawn_that_fails_ends_the_chain_with_no_exec(desk, monkeypatch):
+    fx = desk.plans([end(1)])
+
+    def spawn(argv, env):
+        raise OSError("no claude")
+    monkeypatch.setattr(fx, "spawn", spawn)
+    assert _start("orchestrator", "--", FIRST) == (1, "", "") and desk.execs == []
+    assert fx.said[0] == "work-orchestrator: claude did not start (no claude)"
+    assert "the chain stopped (spawn) after 0 restart(s)" in fx.said[-2]
+    assert shlex.split(fx.said[-1])[1:] == ["agentik", "session", "start", "orchestrator", "--",
+                                            FIRST]
+
+
+def test_b2_guards_that_fail_at_a_restart_reach_no_exec(desk, monkeypatch):
+    calls = _bad_guards(monkeypatch, 2, resolver.ResolveError("respawn.cap went bad"))
+    fx = desk.plans(_close(desk), [end(1)])
+    rc, out, err = _start("orchestrator", "--", FIRST)
+    assert len(calls) > 2 and len(fx.procs) == 1 and desk.execs == []
+    assert (out, err) == ("", "") and "the chain stopped" in fx.said[-2]
+
+
+# ---- B3: run.prompt is read once --------------------------------------------------------------
+
+def _changes(text):
+    """The user's file, written the moment the check ends."""
+    def before(m):
+        real = cli.no_launcher
+
+        def checked(*a):
+            why = real(*a)
+            _user(text)
+            return why
+        m.setattr(cli, "no_launcher", checked)
+    return before
+
+
+def _reads(m, second):
+    """start_prompt's calls, each after the first raising or returning `second`."""
+    real, calls = cli.start_prompt, []
+
+    def read(*a):
+        calls.append(a)
+        if len(calls) == 1:
+            return real(*a)
+        if isinstance(second, Exception):
+            raise second
+        return second
+    m.setattr(cli, "start_prompt", read)
+    return calls
+
+
+@pytest.mark.parametrize("second", ["-p go", resolver.ResolveError("run.prompt is empty")],
+                         ids=["changes", "stops-resolving"])
+def test_b3_run_prompt_is_read_once_and_that_value_sent(desk, monkeypatch, second):
+    calls = _reads(monkeypatch, second)
+    fx = desk.plans(_close(desk), [end(1)])
+    assert _start("orchestrator", "--", FIRST) == (0, "", "") and len(calls) == 1
+    own = _built("orchestrator").argv
+    assert [p.argv[3:] for p in fx.procs] == [[*own, FIRST], [*own, PROMPT]]
+    assert shlex.split(fx.said[-1])[-2:] == ["--", PROMPT] and desk.execs == []
+
+
+def test_b3_a_file_that_changes_after_the_check_changes_nothing_sent(desk, monkeypatch):
+    _changes('defaults:\n  run: {prompt: "-p go"}\n')(monkeypatch)
+    fx = desk.plans(_close(desk), [end(1)])
+    assert _start("orchestrator", "--", FIRST)[0] == 0
+    assert fx.procs[1].argv[-1] == PROMPT and "-p go" not in " ".join(fx.said)
+
+
+def test_b3_a_file_that_stops_resolving_is_one_reason_more(desk, monkeypatch):
+    """The whole file is refused, so the chain's guards are too: the exec sends what was typed."""
+    _changes('defaults:\n  run: {prompt: ""}\n')(monkeypatch)
+    fx = desk.plans([end(1)])
+    rc, out, err = _start("orchestrator", "--", FIRST)
+    assert (rc, out, fx.procs, fx.said) == (0, "", [], []) and "run.prompt is empty" in err
+    assert len(desk.execs) == 1 and desk.execs[0][1][-1] == FIRST
+
+
+# ---- B4: what review 1's F3 to F5 changed and stayed green -----------------------------------
+
+def test_b4_f3_with_no_again_the_line_after_a_restart_is_whole(desk):
+    fx = desk.plans(_close(desk), [end(1)])
+    assert chain.Chain("c1", ["--model", "m", FIRST], _state(), fx, {"floor": 0}).run() == 0
+    assert "after 1 restart(s)" in fx.said[-2]
+    assert shlex.split(fx.said[-1]) == ["agentik", "session", "run", "--chain", "c1", "--",
+                                        "--model", "m", FIRST]
+
+
+def test_b4_f4_an_option_launch_made_is_never_judged(desk):
+    _user("profiles:\n  mine: {notes: 'never type /compact here'}\n")
+    assert "never type /compact here" in " ".join(_built("mine").argv)
+    assert chain.refusal(_built("mine").argv, os.environ)          # judged, it would be refused
+    fx = desk.plans([end(1)])
+    assert _start("mine", "--", FIRST) == (0, "", "") and desk.execs == []
+    assert len(fx.procs) == 1
+
+
+def test_b4_f5_a_restart_sends_the_started_profile_s_own_prompt(desk, monkeypatch):
+    _user("profiles:\n  mine:\n    run: {prompt: 'my own act'}\n")
+    monkeypatch.setenv(PROFILE, "builder")
+    fx = desk.plans(_close(desk), [end(1)])
+    assert _start("mine", "--", FIRST) == (0, "", "")
+    assert [p.argv[-1] for p in fx.procs] == [FIRST, "my own act"]
+    assert shlex.split(fx.said[-1])[-2:] == ["--", "my own act"]
