@@ -129,12 +129,12 @@ def test_op3b_1_q2_listed(env, tmp_path):
     (t / "rows.json").write_text(json.dumps({"rows": [row("w-open")], "asks": [a1, a2]}))
     trees(t)
     d = gather(env)
-    # one order, S4 first as `LEVELS` ranks them; at one level the tree's asks before its rows
-    assert under(d) == [f"    tree-a ask S2 rule w-open {a2['file']}",
-                        "    tree-a w-open waits S2",
-                        f"    tree-a ask S1 design {a1['file']}"]
+    # one order, S1 first and no level last; at one level the tree's asks before its rows
+    assert under(d) == [f"    tree-a ask S1 design {a1['file']}",
+                        f"    tree-a ask S2 rule w-open {a2['file']}",
+                        "    tree-a w-open waits S2"]
     assert [r.get("file", r.get("row")) for r in d["balance"]["rows"]] == \
-        [a2["file"], "w-open", a1["file"]]
+        [a1["file"], a2["file"], "w-open"]
     assert by_name(d)["tree-a"]["asks"] == [a1, a2]
     mac(5.0)                                         # nothing is added under `opus next`
     assert [r["row"] for r in gather(env)["balance"]["rows"]] == []
@@ -254,8 +254,17 @@ def test_op3b_5_q2_order(env, tmp_path):
     trees(a, b)
     got = [(Path(r["tree"]).name, r.get("file", r.get("row")))
            for r in gather(env)["balance"]["rows"]]
-    assert got == [("tree-b", b3["file"]), ("tree-a", "wa"), ("tree-b", "wb"),
-                   ("tree-a", a1["file"]), ("tree-a", nolevel["file"])]
+    assert got == [("tree-a", a1["file"]), ("tree-a", "wa"), ("tree-b", "wb"),
+                   ("tree-b", b3["file"]), ("tree-a", nolevel["file"])]
+
+def test_sq6_the_highest_level_and_later(env, tmp_path):
+    mac(5.0)                                             # opus next: each item is Fable's
+    trees(*(tree(tmp_path, f"{r}-{a}", [row("w", level=r)], [ask("x", "a", level=a)])
+            for r, a in (("S3", "S1"), ("S3", None), (None, "S9"))))
+    got = {k: (t["word"], t["top_level"], t["why"]) for k, t in by_name(gather(env)).items()}
+    assert got["S3-S1"] == ("run", "S1", "ask rule DESK-2026-11-27-a.md; S1 is never later")
+    assert got["S3-None"][:2] == ("later", "S3")
+    assert got["None-S9"][:2] == ("run", None) and "S0" not in got["None-S9"][2]
 
 
 # ---- line 6, Q4: each figure of the text is the JSON's -------------------------------------------

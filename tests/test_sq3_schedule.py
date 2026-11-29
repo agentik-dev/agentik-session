@@ -484,8 +484,8 @@ def mac(gap):
 
 
 @pytest.mark.parametrize("gap,want", [
-    (5.0, ["u-built", "b-old", "r-ready"]),
-    (-5.0, ["w-open", "rul"])])
+    (5.0, ["b-old", "r-ready", "u-built"]),
+    (-5.0, ["rul", "w-open"])])
 def test_sq3_11_the_lists_under_each_word(env, tmp_path, gap, want):
     mac(gap)
     t = tree(tmp_path, "tree-a", LISTED)
