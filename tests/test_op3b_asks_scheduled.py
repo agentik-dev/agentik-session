@@ -129,12 +129,12 @@ def test_op3b_1_q2_listed(env, tmp_path):
     (t / "rows.json").write_text(json.dumps({"rows": [row("w-open")], "asks": [a1, a2]}))
     trees(t)
     d = gather(env)
-    # one order, S4 first as `LEVELS` ranks them; at one level the tree's asks before its rows
-    assert under(d) == [f"    tree-a ask S2 rule w-open {a2['file']}",
-                        "    tree-a w-open waits S2",
-                        f"    tree-a ask S1 design {a1['file']}"]
+    # one order, S1 first and no level last; at one level the tree's asks before its rows
+    assert under(d) == [f"    tree-a ask S1 design {a1['file']}",
+                        f"    tree-a ask S2 rule w-open {a2['file']}",
+                        "    tree-a w-open waits S2"]
     assert [r.get("file", r.get("row")) for r in d["balance"]["rows"]] == \
-        [a2["file"], "w-open", a1["file"]]
+        [a1["file"], a2["file"], "w-open"]
     assert by_name(d)["tree-a"]["asks"] == [a1, a2]
     mac(5.0)                                         # nothing is added under `opus next`
     assert [r["row"] for r in gather(env)["balance"]["rows"]] == []
@@ -182,7 +182,7 @@ GOLDEN = ["balance",                                     # the pin's text, `4a5d
           "spent: mix off",
           "queue",
           "trees",
-          "  tree-a: run (w-open waits); rows waits 1, briefed 1; top S3"]
+          "  tree-a: run (w-open waits); rows waits 1, briefed 1; top S2"]
 
 
 GOLDEN_JSON = (                                          # the pin's JSON, `4a5d4c61`
@@ -195,13 +195,13 @@ GOLDEN_JSON = (                                          # the pin's JSON, `4a5d
     '"level": "S2", "family": "fable"}]}, "spent": {"mix": "off", "weight": null, "trees": []}, '
     '"queue": {"unread": null, "repos": [], "holds": [], "held": []}, '
     '"trees": [{"tree": "TREE", "live": false, "sitting": null, "rows": {"waits": 1, "briefed": 1}, '
-    '"rows_word": null, "top_level": "S3", "word": "run", "why": "w-open waits"}]}')
+    '"rows_word": null, "top_level": "S2", "word": "run", "why": "w-open waits"}]}')
 
 
 @pytest.mark.parametrize("asks", [NO_KEY, "x", {"a": 1}, []])
 def test_op3b_3_q1_absent(env, tmp_path, asks):
     mac(-5.0)
-    t = tree(tmp_path, "tree-a", [row("w-open"), row("b-old", "briefed", "S3")], asks)
+    t = tree(tmp_path, "tree-a", [row("w-open"), row("b-old", "briefed", "S2")], asks)
     trees(t)
     d = gather(env)
     tr = by_name(d)["tree-a"]
@@ -209,7 +209,7 @@ def test_op3b_3_q1_absent(env, tmp_path, asks):
         assert tr.pop("asks") == []                      # Q4: the list as the tool gave it
     assert list(tr) == PIN_TREE_KEYS
     assert tr == {"tree": str(t), "live": False, "sitting": None,
-                  "rows": {"waits": 1, "briefed": 1}, "rows_word": None, "top_level": "S3",
+                  "rows": {"waits": 1, "briefed": 1}, "rows_word": None, "top_level": "S2",
                   "word": "run", "why": "w-open waits"}
     assert d["balance"]["rows"] == [{"tree": str(t), "row": "w-open", "state": "waits",
                                      "level": "S2", "family": "fable"}]
@@ -254,8 +254,17 @@ def test_op3b_5_q2_order(env, tmp_path):
     trees(a, b)
     got = [(Path(r["tree"]).name, r.get("file", r.get("row")))
            for r in gather(env)["balance"]["rows"]]
-    assert got == [("tree-b", b3["file"]), ("tree-a", "wa"), ("tree-b", "wb"),
-                   ("tree-a", a1["file"]), ("tree-a", nolevel["file"])]
+    assert got == [("tree-a", a1["file"]), ("tree-a", "wa"), ("tree-b", "wb"),
+                   ("tree-b", b3["file"]), ("tree-a", nolevel["file"])]
+
+def test_sq6_the_highest_level_and_later(env, tmp_path):
+    mac(5.0)                                             # opus next: each item is Fable's
+    trees(*(tree(tmp_path, f"{r}-{a}", [row("w", level=r)], [ask("x", "a", level=a)])
+            for r, a in (("S3", "S1"), ("S3", None), (None, "S9"))))
+    got = {k: (t["word"], t["top_level"], t["why"]) for k, t in by_name(gather(env)).items()}
+    assert got["S3-S1"] == ("run", "S1", "ask rule DESK-2026-11-27-a.md; S1 is never later")
+    assert got["S3-None"][:2] == ("later", "S3")
+    assert got["None-S9"][:2] == ("run", None) and "S0" not in got["None-S9"][2]
 
 
 # ---- line 6, Q4: each figure of the text is the JSON's -------------------------------------------

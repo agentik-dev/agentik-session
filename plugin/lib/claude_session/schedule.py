@@ -22,7 +22,8 @@ TREE_PROFILES = ("orchestrator", "orchestrator-opus", "frontier")
 OPUS_STATES = ("briefed", "built", "ready", "to fix", "train")  # a builder, a review, a landing
 FABLE_STATES = ("to rule",)                              # a ruling to make (S1)
 CLOSED_STATES = ("pushed",)                              # past every act a tree starts
-LEVELS = {"S1": 1, "S2": 2, "S3": 3, "S4": 4}
+LEVELS = {"S1": 4, "S2": 3, "S3": 2, "S4": 1}            # a level's rank, 0 for none
+LEVEL_OF = {rank: level for level, rank in LEVELS.items()}
 GAP = 3.0                                                # points either way that ask for one
 ROWS_TOOL = "agentik-decisions"
 ASK = "ask"                                              # an ask's mark among the listed (op3b)
@@ -485,11 +486,12 @@ def _word(rows, word, asks=None):
         return "run", _what(listed[0])
     if fam and len(want) == 1:
         first = fam[0]
-        if top >= 3:
+        if 0 < top <= LEVELS["S3"]:
             name = _what(first) if first.get(ASK) else first.get("row")
             return "later", (f"{name} is {_family_of(first)}'s and the balance asks "
-                             f"for {want[0]}; open to S{top}")
-        return "run", f"{_what(first)}; S{top} is never later"
+                             f"for {want[0]}; open to {LEVEL_OF[top]}")
+        return "run", (f"{_what(first)}; "
+                       + (f"{LEVEL_OF[top]} is never later" if top else "no item has a level"))
     gates = [r.get("gate") for r in rows]
     if all(isinstance(g, dict) and g.get("exit") is None for g in gates):
         return "wait", "only checks open"
@@ -569,7 +571,7 @@ def gather(env, at: datetime, tz, which=None) -> dict:
                 "rows": by if open_rows is not None else None}
         if asks is not None:                     # op3b Q4: the list as the rows tool gave it
             tree["asks"] = asks
-        trees.append({**tree, "rows_word": rows_word, "top_level": f"S{top}" if top else None,
+        trees.append({**tree, "rows_word": rows_word, "top_level": LEVEL_OF.get(top),
                       "word": w, "why": why})
         want = {"opus next": "opus", "fable next": "fable"}.get(word)
         if want == "fable":                      # op3b Q2: a level's asks before its rows
@@ -579,7 +581,7 @@ def gather(env, at: datetime, tz, which=None) -> dict:
             if want is not None and _family_of(r) == want:
                 listed.append({"tree": t["tree"], "row": r.get("row"), "state": r.get("state"),
                                "level": r.get("level"), "family": want})
-    listed.sort(key=lambda r: -LEVELS.get(r["level"], 0))
+    listed.sort(key=lambda r: -_level(r))
     return {"schema": SCHEMA, "ok": True, "advice": True, "at": _stamp(at, tz),
             "logins": logins,
             "balance": {"login": current, "gap": g, "word": word, "rows": listed},
