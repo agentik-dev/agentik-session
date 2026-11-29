@@ -1,4 +1,5 @@
-"""`agentik session run`: the launcher that restarts a RESPAWN sitting (respawn-r1 §3).
+"""The launcher that restarts a RESPAWN sitting (respawn-r1 §3), as `agentik session run`
+and `agentik session start` (packet rs2-start-launcher) use it.
 
 The launcher is the owner's foreground job. Each start runs `claude --session-id <U>
 <the owner's arguments>`, byte for byte the same every time except `--model`, which
@@ -6,7 +7,8 @@ follows the model the sitting ended on (its `meter.json`; OPEN-QUESTIONS 7, pack
 with the launcher's own environment minus `launch.scrub`'s list plus `CLAUDE_SESSION_CHAIN`. It restarts a
 sitting only on a RESPAWN close the main thread confirmed, after the turn has ended
 and stood `settle` seconds, under the cap, the floor and the stop files; it never
-compacts, resumes, detaches or reads a transcript.
+compacts, resumes, detaches or reads a transcript. Under `start`, each restart sends
+`run.prompt` in place of the person's first prompt, and each start has the profile's names.
 
 A gate job's result follows the chain (packet nw2-chain-inbox, design/31 items 9, 11 and 13):
 before each start the launcher writes the sitting's id into the chain home's `sitting.json`,
@@ -79,6 +81,7 @@ RECONCILE_WAIT = 30
 # Ctrl-C, SIGTERM or STOP file ends the pass's process within a second.
 RECONCILE_POLL = 0.2
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")    # C0, DEL and C1: never to the owner's tty
+_PRINT = re.compile(r"-c*p")
 _COMPACT = re.compile(r"(?:^|\s)/compact(?:\s|$)")     # the command, never a path's part
 
 
@@ -223,24 +226,58 @@ def long_loop(args) -> float | None:
     return minutes if minutes >= 60 else None
 
 
+def _scan(args):
+    """The one scan of claude's arguments: each with its part and its option. An "option",
+    the "value" it takes, one "more" value of a list option written apart, or a positional
+    "word", which has no option. An option off the allowlist is read as taking a value."""
+    flag, takes, lst = None, False, False
+    for a in map(str, args):
+        if takes:
+            takes = False
+            yield a, "value", flag
+        elif a.startswith("-"):
+            flag, bare = a.split("=", 1)[0], "=" in a
+            takes = not bare and flag not in _BARE
+            lst = not bare and flag in _LISTS
+            yield a, "option", flag
+        elif lst:
+            yield a, "more", flag
+        else:
+            yield a, "word", None
+
+
 def prompt_gap(args) -> str | None:
     """None when claude's arguments carry a positional first prompt (S31: a chain without
     one restarts into an idle session); else "", or the list option that reads the would-be
     prompt as one more of its values. An option's value is never a prompt: one argument
     after a valued option, and every non-option argument after a list written apart."""
-    takes, lst, gap = False, None, ""
-    for a in map(str, args):
-        if takes:
-            takes = False
-        elif a.startswith("-"):
-            flag, bare = a.split("=", 1)[0], "=" in a
-            takes = not bare and flag not in _BARE
-            lst = flag if not bare and flag in _LISTS else None
-        elif lst:
-            gap = lst
-        else:
+    gap = ""
+    for _, part, flag in _scan(args):
+        if part == "word":
             return None
+        if part == "more":
+            gap = flag
     return gap
+
+
+def options(args) -> list:
+    """claude's arguments less their positional words: what a restart of `start` keeps of
+    the person's (packet rs2-start-launcher R2). No list option is open where a word
+    stands, so none reads more once the words are out."""
+    return [a for a, part, _ in _scan(args) if part != "word"]
+
+
+def prints(args) -> bool:
+    """claude's arguments ask for print mode: `--print`, or `-p`, alone or after `-c` in one
+    word (`-cp`). The value of an option on the allowlist is not read, nor is anything after
+    `--` (n520); any other option may take no value, so what follows it is."""
+    for a, part, flag in _scan(args):
+        if part == "option" or (part == "value" and flag not in ALLOWED):
+            if a == "--":
+                return False
+            if a == "--print" or _PRINT.match(a):
+                return True
+    return False
 
 
 def reconcile_argv() -> list:
@@ -673,10 +710,14 @@ class Effects:
 class Chain:
     """One chain: start, watch, end on a confirmed RESPAWN, restart (respawn-r1 §3.3 to
     §3.7). `guards` is a mapping, or a callable that resolves one, called at the start and
-    again before each restart; `poll`, `grace` and `kill_grace` are seconds."""
+    again before each restart; `poll`, `grace` and `kill_grace` are seconds. Packet
+    rs2-start-launcher R1, for `start` alone: `names` are laid over each child's
+    environment, after the scrub; `again` is (claude's arguments at each restart, this
+    launcher's argv once one was made), in place of `args` and `argv`."""
 
     def __init__(self, name, args, state, effects, guards, *, poll=2, grace=10,
-                 kill_grace=30, argv=None, warnings=(), stale_call=STALE_CALL):
+                 kill_grace=30, argv=None, warnings=(), stale_call=STALE_CALL,
+                 names=None, again=None):
         self.name, self.args, self.state, self.fx = name, list(args), Path(state), effects
         self.warnings = list(warnings)  # said once, after the lock and the guards hold
         self._guards = guards
@@ -687,6 +728,8 @@ class Chain:
         self.went_past: list[dict] = []     # and those of the child the launcher ended
         self.argv = list(argv) if argv else ["agentik", "session", "run", "--chain", name,
                                              "--", *self.args]
+        self.names = dict(names or {})
+        self.again, self.argv_again = map(list, again or (self.args, self.argv))
         self.home = self.state / "respawn" / name
         self.got: list[int] = []        # the signals the launcher took, in order
         self.restarts = 0               # the restarts this launcher made
@@ -785,6 +828,7 @@ class Chain:
         child_env = launch.scrub(env)
         for k in (launch.DEPTH_VAR, "RELAY_ROW"):          # §3.8: never a relay sitting
             child_env.pop(k, None)
+        child_env.update(self.names)                       # rs2 R1: the scrub would take some
         child_env[hooks.CHAIN_VAR] = self.name
         self.started = self.fx.now()
         attrs = self.fx.tty_save()
@@ -872,15 +916,16 @@ class Chain:
         self.fx.say(f"{self.name}: {what}: {line}" if line else f"{self.name}: {what}")
 
     def _carry(self, sid: str) -> tuple[list, str | None, str | None]:
-        """`carry` for the ending sitting, always against the start line (S34 ruling 3):
-        its `meter.json`'s model, under the table resolved now; a resolve failure or an
-        unreadable meter carries nothing."""
+        """`carry` for the ending sitting, always against the start line (S34 ruling 3) or,
+        under `start`, against what a restart sends (rs2 R1): its `meter.json`'s model,
+        under the table resolved now; a resolve failure or an unreadable meter carries
+        nothing."""
         doc = _json(resolver.session_dir(self.state, sid) / meter.METER) or {}
         try:
             table = model_table(Path.cwd(), getattr(self, "env", {}))
         except (resolver.ResolveError, OSError):
             table = None
-        return carry(self.args, doc.get("model"), table)
+        return carry(self.again, doc.get("model"), table)
 
     # ---- the watch (§3.3) -------------------------------------------------------------
 
@@ -1258,7 +1303,7 @@ class Chain:
                             f"{gate.chain_inbox(self.state, self.name)}")
             self.fx.say(f"{self.name}: the chain stopped ({reason}) after {self.restarts} "
                         "restart(s); to start it again:")
-            self.fx.say(start_line(self.argv, env))
+            self.fx.say(start_line(self.argv_again if self.restarts else self.argv, env))
 
     def _stopping(self) -> bool:
         return signal.SIGHUP in self.got or signal.SIGTERM in self.got
