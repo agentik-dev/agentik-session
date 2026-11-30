@@ -20,7 +20,7 @@ def load_policy() -> Policy:
     p = _path(POLICY_FILE)
     if p.exists():
         try:
-            d = json.loads(p.read_text())
+            d = json.loads(store.read_regular(p))
             pol = Policy(
                 reserve_pct=float(d.get("reserve_pct", 8.0)),
                 notice_pct=float(d.get("notice_pct", 80.0)),
