@@ -37,10 +37,10 @@
 # Claude Code "Model configuration" page says Claude Code runs Fable, Sonnet 5 and later,
 # Haiku 5.5 and Opus 4.7 and later on 1M by default, needs `[1m]` for Opus 4.6 and
 # Sonnet 4.6, and auto-compacts a 1M model at about 967K tokens. So a plain `opus`,
-# `sonnet` or `haiku` may run on 1M while this table reads 200k. Only the orchestrator
-# roles differ by window (180k on 200k, 400k on 1M; every other role keeps 180k on
-# both), so the cautious reading costs an orchestrator its 400k until the first reading
-# unless its model is named `fable` or `opus[1m]`.
+# `sonnet` or `haiku` may run on 1M while this table reads 200k. A role's ceiling follows
+# the window (180k on 200k, 400k on 1M, sd1-opus-default); `builder`, what the relay
+# spawns, keeps 180k on both. So the cautious reading costs a session its 400k until the
+# first reading unless its model is named `fable` or `opus[1m]`, as the shipped default is.
 models:
   fable: 1000000
   mythos: 1000000
@@ -51,7 +51,7 @@ models:
 
 defaults:
   description: ""
-  model: opus
+  model: opus[1m]
   effort: high
   tiers:
     design: {model: fable, effort: high}
@@ -66,7 +66,7 @@ defaults:
   permission_mode: auto
   posture: signal
   ceilings: {context: 180000, turns: 400}
-  ceilings_1m: {context: 180000, turns: 400}
+  ceilings_1m: {context: 400000, turns: 400}
   checkpoint_at: 0.8
   # bs4b: past this share of the context, ALL IN under a launcher brings CHECKPOINT too.
   burst: {line: 0.25}
@@ -80,7 +80,7 @@ defaults:
   # --model where the line names none (null adds none, and the profile's model applies).
   run:
     prompt: "Read the newest charter under history/sittings and act from its Next act."
-    model: claude-fable-5-2
+    model: opus[1m]
   # The priority and pacing every sitting meets (rules.py, `agentik session rules`).
   # Each level text is quoted: it holds ": ". A layer replaces one level's text;
   # the names S1 to S4 and their count are fixed.
@@ -117,7 +117,7 @@ defaults:
 profiles:
   frontier:
     description: Everything on the seat, full effort. For work that matters.
-    model: opus
+    model: opus[1m]
     effort: high
     tiers:
       build: {model: opus}
@@ -125,7 +125,7 @@ profiles:
     permission_mode: auto
     posture: signal
     ceilings: {context: 180000, turns: 400}
-    ceilings_1m: {context: 180000, turns: 400}
+    ceilings_1m: {context: 400000, turns: 400}
     checkpoint_at: 0.8
     burst: {line: 0.25}
     builders: {model: opus, max_concurrent: 3}
@@ -206,6 +206,7 @@ profiles:
     tiers:
       build: {model: opus}
     posture: deny
+    ceilings_1m: {context: 180000, turns: 400}
   orchestrator:
     description: The orchestrator for large, complex work, Fable on its 1M window. A continuous loop; at the checkpoint it brings its charter current and, under its launcher (`agentik session run` or `start`), respawns.
     model: fable

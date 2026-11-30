@@ -129,17 +129,21 @@ def test_orchestrator_opus_on_opus_200k_is_180k(world):
     assert (s["window"], s["ceilings"], s["window_source"]) == (200000, K180, "declared:opus")
 
 
-@pytest.mark.parametrize("name", ["builder", "frontier", "balanced", "review", "packets",
-                                  "local", "local-only", "scratch"])
-def test_every_other_role_keeps_180k_on_a_1m_model(world, name):
+# sd1-opus-default D2: every role takes 400k on a 1M window from the defaults; builder,
+# what the relay spawns, states 180k on both.
+@pytest.mark.parametrize("name,ceil", [("builder", K180), ("frontier", K400), ("balanced", K400),
+                                       ("review", K400), ("packets", K400), ("local", K400),
+                                       ("local-only", K400), ("scratch", K400)])
+def test_every_other_role_s_1m_ceiling(world, name, ceil):
     s = session(world, profile=name, session_model="claude-fable-5-1")
-    assert (s["window"], s["ceilings"]) == (1000000, K180)
-    assert s["windows"]["1m"]["context"] == 180000
+    assert (s["window"], s["ceilings"]) == (1000000, ceil)
+    assert s["windows"]["1m"]["context"] == ceil["context"]
+    assert s["windows"]["200k"]["context"] == 180000
 
 
-def test_builder_on_1m_names_the_defaults(world):
+def test_builder_on_1m_names_its_role(world):
     s = session(world, profile="builder", session_model="opus[1m]")
-    assert s["limits_source"] == "defaults window:1000000"
+    assert s["limits_source"] == "role:builder window:1000000"
 
 
 def test_a_user_layer_that_sets_ceilings_wins_on_both_windows(world):
@@ -189,7 +193,7 @@ def test_the_configured_model_decides_when_the_declared_cannot(world):
 def test_window_is_no_longer_an_input(world):
     world[2]("repo", "session: {window: 1000000}\n")
     env, repo, _ = world
-    r = resolve(repo, SID, env, overlay={})
+    r = resolve(repo, SID, env, profile="builder", overlay={})     # opus: 200k by the table
     assert r.sections["session"]["window"] == 200000
     assert r.unknown == ["config.yaml: session.window"]
 
@@ -296,7 +300,7 @@ def test_meter_opus_200k_under_orchestrator_opus_is_180k(tmp_path, monkeypatch):
 def test_meter_builder_on_a_1m_model_keeps_180k(tmp_path, monkeypatch):
     m = sitting(tmp_path, monkeypatch, "builder", "claude-fable-5-1", context=144000)
     assert (m["window"], m["ceilings"], m["pct_context"]) == (1000000, K180, 80.0)
-    assert m["limits_source"] == "defaults window:1000000"
+    assert m["limits_source"] == "role:builder window:1000000"
 
 
 # F1: a helper a sitting spawns inherits CLAUDE_SESSION_PROFILE; the helper rule marks
