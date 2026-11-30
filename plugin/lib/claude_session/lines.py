@@ -22,6 +22,7 @@ sender, from any folder: `{"id", "to", "head", "sent", "form": "text"}`. The tak
 under the label every line carries, its sender's name `no checkout`, and its close records
 the close and sends no line back. A pointer with no `form` is read as before; one whose
 `form` is anything but `text` is no pointer.
+Each form also holds `by`, the id of the session that sent it, where the verb has one (ln1).
 """
 from __future__ import annotations
 
@@ -471,7 +472,8 @@ def take(root, payload: dict, env, start: bool = False) -> str | None:
     """R3 to R6: one printed line, or None. At SessionStart a taken line not yet printed
     again goes first; then the oldest waiting one. Each pointer is read, then claimed by a
     rename, and nothing is written after: the folder is its state. A pointer that is no
-    pointer's goes aside, at most ASIDE_MOST a hook, and the next is tried."""
+    pointer's goes aside, at most ASIDE_MOST a hook, and the next is tried. Before all that,
+    in both folders, one not closed that this session sent (`by`) is passed over, unchecked."""
     t = taker(payload, env)
     if t is None:
         return None
@@ -482,9 +484,9 @@ def take(root, payload: dict, env, start: bool = False) -> str | None:
     for src, dest in (((b / TAKEN, b / AGAIN),) if start else ()) + ((b, b / TAKEN),):
         for p in _oldest(src):
             ptr = _load(p)
-            by = src == b and isinstance(ptr, dict) and "closed" not in ptr and ptr.get("by") or None
-            if isinstance(by, str) and by == payload.get("session_id") and valid(ptr, p.stem, t):
-                continue                                # ln1 L2: its own, left for another session
+            by = isinstance(ptr, dict) and "closed" not in ptr and ptr.get("by") or None
+            if isinstance(by, str) and by == payload.get("session_id"):
+                continue                    # ln1 M1: its own, left as it is; `valid` is not asked
             got = _move(p, dest)
             if got is None:
                 continue

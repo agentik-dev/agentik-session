@@ -243,11 +243,14 @@ def test_2_a_forged_head_prints_one_clean_labelled_line(two):
     {"sent": "now"},                                 # a wrong type
     {"to": "/elsewhere"},                            # not this checkout's
     {"id": "fedcba987654"},                          # an id that is not the file's name
-    {"sent": "now", "by": SID},                      # not valid, though the taker's own (ln1)
+    {"closed": {"as": "done", "at": 1}, "by": "s1"},     # closed, though s1's own (ln1)
+    {"sent": "now", "by": "s1"},                     # s1 leaves its own, the next does not (ln1)
 ])
 def test_2_a_pointer_that_is_not_a_pointers_is_set_aside(two, fields):
     alpha, beta = two
     p = forge(alpha, beta, **fields)
+    call("UserPromptSubmit", alpha, session_id="s1")
+    assert p.exists() == (fields == {"sent": "now", "by": "s1"})
     assert ctx(call("UserPromptSubmit", alpha)) == ""
     assert not p.exists() and (p.parent / "aside" / p.name).exists()
 
@@ -263,7 +266,7 @@ def test_2_a_field_no_pointer_has_is_never_printed(two):
 @pytest.mark.parametrize("sid", [SID, "no/id", ""])
 def test_ln1_a_session_passes_over_the_lines_it_sent(two, sid, monkeypatch, capsys):
     a, f, root = str(two[0]), str(intake(two[0])), state() / "lines"
-    old = lines.send(state(), a, f, a, by=sid)
+    old = lines.send(state(), a, f, a, by="s2")
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", sid)
     for argv in (["send", a, "--file", f], ["send", a, "--text", "x"],
                  ["close", old, "--as", "done"], ["list"], ["list", "--json"], ["show", old]):
@@ -271,13 +274,22 @@ def test_ln1_a_session_passes_over_the_lines_it_sent(two, sid, monkeypatch, caps
     out = capsys.readouterr().out
     ids, kept = out.split()[:3], tree(root)
     assert '"by"' not in out and SID not in out
-    assert {json.loads(v).get("by") for v in kept.values() if v} == {sid if sid == SID else None}
+    assert [str(kept).count(s) for s in ('"by"', f'"{SID}"')] == ([4, 3] if sid == SID else [1, 0])
     other, mine = send(two[1], two[0]), str([call(e, two[0]) for e in EVENTS])
     assert [i for i in (*ids, other) if i in mine] == ([other] if sid == SID else ids)
     assert (kept.items() <= tree(root).items()) == (sid == SID)
-    for who, event in (("s2", "PostToolUse"), (SID, "SessionStart")):      # taken, then once more
+    for who, event in (("s2", "PostToolUse"), (SID, "SessionStart"), ("s2", "SessionStart")):
         got = str([call(event, two[0], session_id=who) for _ in range(4)])
-    assert all(i in got for i in ids)
+        assert sid != SID or [i in got for i in ids] == [who == "s2"] * 3
+
+
+def test_ln1_a_close_only_its_by_takes_over_the_bound_is_refused_whole(two):
+    a, b = (str(p.resolve()) for p in two)
+    p = forge(*two, file=f"{b}/".ljust(3846 - len(a + b), "x"))
+    kept = tree(state())
+    with pytest.raises(lines.Refused, match="over 4096"):
+        lines.close(state(), a, p.stem, "done", by="s" * 128)
+    assert tree(state()) == kept and lines.close(state(), a, p.stem, "done")[0]
 
 
 def test_2_a_newline_in_a_name_is_set_aside(two, tmp_path):
