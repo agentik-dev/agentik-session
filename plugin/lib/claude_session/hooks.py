@@ -2503,8 +2503,9 @@ def _checkpoint_out(m: meter.Meter, charter: str | None,
 
 
 def _load_json(path: Path) -> dict:
-    try:
-        d = json.loads(path.read_text())
+    try:                    # a regular file alone, opened without a wait (lp2)
+        with open(path, opener=lambda p, n: os.open(p, n | os.O_NONBLOCK)) as f:
+            d = json.loads(f.read()) if stat.S_ISREG(os.fstat(f.fileno()).st_mode) else None
     except (OSError, ValueError, RecursionError):     # too deep to parse: no parse (n99)
         return {}
     return d if isinstance(d, dict) else {}
