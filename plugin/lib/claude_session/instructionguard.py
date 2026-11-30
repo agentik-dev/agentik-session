@@ -113,8 +113,9 @@ def _read_list(path: str, cache: dict) -> list:
     if path not in cache:
         lines = []
         try:
-            with open(path, "rb") as f:
-                lines = _lines_of(f.read(LIST_CAP))
+            with open(path, "rb", opener=lambda p, n: os.open(p, n | os.O_NONBLOCK)) as f:
+                if stat.S_ISREG(os.fstat(f.fileno()).st_mode):      # lp4: a pipe holds no line
+                    lines = _lines_of(f.read(LIST_CAP))
         except OSError:
             pass
         cache[path] = lines
