@@ -1,10 +1,20 @@
-"""Private file writes for the tool's state."""
+"""Private file writes for the tool's state, and a read that never waits."""
 
 from __future__ import annotations
 
+import errno
 import os
+import stat
 import tempfile
 from pathlib import Path
+
+
+def read_regular(path: Path) -> str:
+    """`path.read_text()` of a regular file alone, opened without a wait; else OSError (lp3)."""
+    with open(path, opener=lambda p, n: os.open(p, n | os.O_NONBLOCK)) as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", str(path))
+        return f.read()
 
 
 def _write_private(path: Path, text: str) -> None:

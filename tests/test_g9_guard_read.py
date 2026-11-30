@@ -23,8 +23,8 @@ ROOT = Path(__file__).resolve().parents[1]
 LIB = ROOT / "plugin" / "lib"
 sys.path.insert(0, str(LIB))
 
-from claude_session import (cli, hooks, instructionguard, instructions, lineguard,  # noqa: E402
-                            meter, resolver)
+from claude_session import (cli, config, hooks, instructionguard, instructions,  # noqa: E402
+                            lineguard, meter, policystore, resolver, sessionconfig)
 
 SID, OTHER = "g9-sess-0000-1111", "g9-sess-2222-3333"
 GIT_RULES = ("init", "identity", "sweep", "push")
@@ -747,3 +747,40 @@ def test_lp2_a_records_temp_is_always_a_new_file(tmp_path, alarm, kind):
     assert os.lstat(folder / "r.json").st_mode == stat.S_IFREG | 0o600
     assert (folder / "r.json").read_text() == '{"a": 1}' and os.listdir(folder) == ["r.json"]
     assert kept.read_text() == "kept" and (fd is None or os.read(fd, 99) == b"")
+
+
+@pytest.mark.parametrize("name", ["configs.json", "policy.json", f"overlays/{SID}.json"])
+def test_lp3_a_pipe_as_a_configuration_never_holds_the_answer(box, name):
+    sdir, at, said = _logged(box, ""), box.state / name, []
+    (sdir / "meter.json").write_text('{"pct_context": 95, "pct_turns": 1}')
+    (sdir / "resolved.json").write_text('{"session": {"posture": "deny"}}')
+    at.parent.mkdir(exist_ok=True)
+    call = {"session_id": SID, "cwd": str(box.p), "tool_name": "Agent", "tool_input": {}}
+    env = {**box.env, "CLAUDE_PLUGIN_ROOT": str(ROOT / "plugin"),
+           **({"CLAUDE_CODE_SESSION_ID": SID} if "overlays" in name else {})}
+    for make in lambda: None, lambda: os.mkfifo(at):
+        make()
+        said.append(subprocess.run(
+            [ROOT / "plugin" / "hooks" / "run", "PreToolUse"], input=json.dumps(call), text=True,
+            env=env, capture_output=True, timeout=4).stdout)    # the hook's deadline is 4.5 s
+    assert '"deny"' in said[0] and "reserve" in said[0] and said[1] == said[0]
+
+
+@pytest.mark.parametrize("fed", [False, True])      # fed: a writer is open, its object in the pipe
+@pytest.mark.parametrize("name, load", [
+    ("configs.json", sessionconfig.stored), ("active.json", sessionconfig.last_started),
+    ("policy.json", policystore.load_policy),
+    (f"overlays/{SID}.json", lambda: sessionconfig.load_overlay(SID))])
+def test_lp3_a_pipe_as_a_configuration_is_not_read(tmp_path, monkeypatch, alarm, name, load, fed):
+    monkeypatch.setattr(config, "STATE_DIR", tmp_path)
+    at, text, none = tmp_path / name, b'{"name": {}, "reserve_pct": 7}', load()
+    at.parent.mkdir(exist_ok=True)
+    at.write_bytes(text)
+    assert load() != none               # each reads the object from a plain file
+    at.unlink()
+    os.mkfifo(at)
+    if fed:
+        fd = os.open(at, os.O_RDWR | os.O_NONBLOCK)
+        os.write(fd, text)
+    assert load() == none
+    assert not fed or os.read(fd, 99) == text

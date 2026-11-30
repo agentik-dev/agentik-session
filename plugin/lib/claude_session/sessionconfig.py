@@ -187,7 +187,7 @@ def stored() -> dict[str, SessionConfig]:
     p = _path(CONFIGS_FILE)
     if p.exists():
         try:
-            for name, d in (json.loads(p.read_text()) or {}).items():
+            for name, d in (json.loads(store.read_regular(p)) or {}).items():
                 known = {f for f in SessionConfig.__dataclass_fields__}
                 d = {k: v for k, v in (d or {}).items() if k in known}
                 d["name"] = name
@@ -225,7 +225,7 @@ def load_overlay(sid: str | None = None) -> dict:
     if not p or not p.exists():
         return {}
     try:
-        d = json.loads(p.read_text())
+        d = json.loads(store.read_regular(p))
         return d if isinstance(d, dict) else {}
     except (OSError, json.JSONDecodeError):
         return {}
@@ -289,7 +289,7 @@ def last_started() -> str | None:
     if not p.exists():
         return None
     try:
-        return (json.loads(p.read_text()) or {}).get("name")
+        return (json.loads(store.read_regular(p)) or {}).get("name")
     except (OSError, json.JSONDecodeError):
         return None
 
