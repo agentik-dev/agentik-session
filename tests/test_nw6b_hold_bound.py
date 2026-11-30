@@ -246,7 +246,8 @@ def _outputs(env, monkeypatch):
     return out
 
 
-def test_h3_at_zero_every_output_is_alpha_174s_byte_for_byte(cli_env, monkeypatch):
+def test_h3_at_zero_every_output_is_alpha_174s_byte_for_byte(cli_env, monkeypatch,
+                                                             bare_opus):   # sd1: at 180k
     """At the pin the fixture was captured by this test with NW6B_CAPTURE naming it."""
     got = _outputs(cli_env, monkeypatch)
     if os.environ.get("NW6B_CAPTURE"):
@@ -254,7 +255,12 @@ def test_h3_at_zero_every_output_is_alpha_174s_byte_for_byte(cli_env, monkeypatc
             json.dump(got, f, indent=1, sort_keys=True)
         return
     with open(AT174) as f:
-        assert got == json.load(f)
+        want = json.load(f)
+    # sd1-opus-default changed the window's label in the `model:` line, 200k to 200K; that
+    # one text of the capture is replaced, and every other byte is alpha.174's
+    assert want["status"].count("\u00b7 200k;") == 1
+    want["status"] = want["status"].replace("\u00b7 200k;", "\u00b7 200K;")
+    assert got == want
 
 
 # ---- H4, H5: the mark's own settle, a lone stamp, a label between calls -------------------------
