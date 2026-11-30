@@ -315,7 +315,7 @@ def _facts_fixture() -> tuple:
 def test_s41_python_draws_the_module_s_facts_fixture():
     from claude_session import mod
     m, x, line = _facts_fixture()
-    assert line == "opus 5.5 · 200k (engine 1M)"
+    assert line == "opus 5.5 · 200K (engine 1M)"
     assert mod.facts(m, x) == line
 
 
@@ -333,7 +333,7 @@ def test_s41_model_name(model, name):
 
 
 @pytest.mark.parametrize("window,label", [
-    (200000, "200k"), (1000000, "1M"), (128000, "128k"), (2000000, "2000k"), (200500.0, "200k"),
+    (200000, "200K"), (1000000, "1M"), (128000, "128K"), (2000000, "2000K"), (200500.0, "200K"),
     (0, None), (-1, None), (None, None), ("200000", None), (True, None), (float("nan"), None),
     (float("inf"), None),
 ])
@@ -343,11 +343,11 @@ def test_s41_window_label(window, label):
 
 
 @pytest.mark.parametrize("meter,measure,text", [
-    ({"model": "claude-opus-5-5", "window": 200000}, None, "opus 5.5 · 200k"),
-    ({"model": "claude-opus-5-5", "window": 200000}, {"context": {"window": 200000}}, "opus 5.5 · 200k"),
-    ({"model": "claude-opus-5-5", "window": 200000}, {"context": {"window": 200400}}, "opus 5.5 · 200k"),
+    ({"model": "claude-opus-5-5", "window": 200000}, None, "opus 5.5 · 200K"),
+    ({"model": "claude-opus-5-5", "window": 200000}, {"context": {"window": 200000}}, "opus 5.5 · 200K"),
+    ({"model": "claude-opus-5-5", "window": 200000}, {"context": {"window": 200400}}, "opus 5.5 · 200K"),
     ({"model": "claude-opus-5-5", "window": 200000}, {"context": {"window": 1000000}},
-     "opus 5.5 · 200k (engine 1M)"),
+     "opus 5.5 · 200K (engine 1M)"),
     ({"model": "claude-opus-5-5"}, {"context": {"window": 1000000}}, "opus 5.5 · engine 1M"),
     ({"window": 1000000}, {"context": None}, "1M"),
     ({"model": 5, "window": "x"}, {"context": "x"}, None),
@@ -370,11 +370,11 @@ def test_s41_status_prints_the_model_line_between_measure_and_mod(state, tmp_pat
     rc, out, _ = run("status")
     lines = out.splitlines()
     assert rc == 0 and lines[1].startswith("measure: ") and lines[-1].startswith("mod: "), out
-    assert lines[2] == "model: opus 5.5 · 200k; claude-opus-5-5, window from session:claude-opus-5-5"
+    assert lines[2] == "model: opus 5.5 · 200K; claude-opus-5-5, window from session:claude-opus-5-5"
     (sdir / "measure.json").write_text(json.dumps(
         {"at": "2026-10-30T10:00:00+00:00", "context": {"tokens": 9, "window": 1000000}}))
     rc, out, _ = run("status")
-    assert rc == 0 and out.splitlines()[2] == ("model: opus 5.5 · 200k (engine 1M); claude-opus-5-5, "
+    assert rc == 0 and out.splitlines()[2] == ("model: opus 5.5 · 200K (engine 1M); claude-opus-5-5, "
                                                "window from session:claude-opus-5-5"), out
     rc, out, _ = run("status", "--json")
     assert json.loads(out)["model"] == "claude-opus-5-5"            # --json stays meter.json
@@ -413,6 +413,14 @@ def test_s41_a1_python_labels_the_module_s_window_cases():
     from claude_session import mod
     cases = _twin_cases("WINDOW_CASES")
     assert [500, "500"] in cases and [0.5, None] in cases
+    assert [mod.window_label(v) for v, _ in cases] == [t for _, t in cases]
+
+
+def test_sd1_python_labels_the_module_s_ceiling_cases():
+    """Packet sd1-opus-default D4: the band's ceiling label is window_label's, twin for twin."""
+    from claude_session import mod
+    cases = _twin_cases("CEILING_CASES")
+    assert [400000, "400K"] in cases and [True, None] in cases and [-1, None] in cases
     assert [mod.window_label(v) for v, _ in cases] == [t for _, t in cases]
 
 
@@ -468,7 +476,8 @@ def test_ss1_the_band_reads_session_start_s_zero_meter(tmp_path, absent):
                          "hook_event_name": "SessionStart", "source": "startup"}, env)
     text = (resolver.session_dir(resolver.state_dir(env), SS1_SID) / "meter.json").read_text()
     drawn = _band_line(text)
-    assert "ctx 0% · turns 0%" in drawn and "doctor" not in drawn and "no meter" not in drawn, drawn
+    assert re.search(r"ctx 0% \(\d+K\) · turns 0%", drawn), drawn       # sd1 D4: the ceiling
+    assert "doctor" not in drawn and "no meter" not in drawn, drawn
 
 
 def test_ss1_no_meter_still_draws_no_meter():

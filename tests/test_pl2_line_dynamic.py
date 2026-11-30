@@ -363,6 +363,9 @@ def test_7_a_foreground_close_that_confirm_confirms_says_nothing(hk):
 
 
 def test_7_the_checkpoint_line_comes_first_and_the_pair_fits(hk):
+    d = resolver.session_dir(resolver.state_dir(os.environ), RSID)   # sd1 D2: at-80 is 80% of
+    d.mkdir(parents=True, exist_ok=True)                             # 180k, the 200k window's
+    (d / "measure.json").write_text(json.dumps({"context": {"tokens": 1, "window": 200000}}))
     t = _stamped()
     _mark(t + 1)
     out = hooks.post_tool_use({**_bash(SCRIPT), "transcript_path":
