@@ -23,7 +23,8 @@ ROOT = Path(__file__).resolve().parents[1]
 LIB = ROOT / "plugin" / "lib"
 sys.path.insert(0, str(LIB))
 
-from claude_session import cli, instructionguard, instructions, lineguard, resolver  # noqa: E402
+from claude_session import (cli, hooks, instructionguard, instructions, lineguard,  # noqa: E402
+                            meter, resolver)
 
 SID, OTHER = "g9-sess-0000-1111", "g9-sess-2222-3333"
 GIT_RULES = ("init", "identity", "sweep", "push")
@@ -680,3 +681,69 @@ def test_lp1_a_pipe_as_a_log_is_neither_read_nor_written(box, request, fed):
     assert instructionguard.counts(sdir) == (0, 0, 0, 0)
     assert instructionguard.refusals(sdir) == ({}, 0, 0) and instructions.read_log(sdir) == []
     assert [os.read(fd, 4096) for fd in fds] == [line] * len(fds)
+
+
+@pytest.mark.parametrize("name", ["model.json", "meter.json", "resolved.json",
+                                  f"../../overlays/{SID}.json", "jobs/toolu_1"])
+def test_lp2_a_pipe_as_a_record_never_holds_the_answer(box, name):
+    sdir, at, said = _logged(box, ""), _logged(box, "") / name, []
+    for rel, doc in {"model.json": {"model": "opus"},
+                     "meter.json": {"model": "opus", "pct_context": 99, "pct_turns": 1},
+                     "resolved.json": {"session": {"posture": "deny",
+                                                   "tiers": {"build": {"model": "sonnet"}}}},
+                     f"../../overlays/{SID}.json": {}, "jobs/toolu_1": {"at": 1.0}}.items():
+        (sdir / rel).parent.mkdir(exist_ok=True)
+        (sdir / rel).write_text(json.dumps(doc))
+    job = name.startswith("jobs")       # a job with no record is none: its pipe is an empty one
+    call = {"session_id": SID, "cwd": str(box.p), **(
+        {"tool_name": "Bash", "tool_input": {"command": "agentik session checkpoint --respawn"}}
+        if job else {"tool_name": "Agent", "tool_input": {"model": "haiku",
+                                                          "prompt": "tier: build"}})}
+    for make in at.touch if job else lambda: None, lambda: os.mkfifo(at):
+        at.unlink(missing_ok=True)
+        make()
+        said.append(subprocess.run(
+            [ROOT / "plugin" / "hooks" / "run", "PreToolUse"], input=json.dumps(call), text=True,
+            env={**box.env, "CLAUDE_PLUGIN_ROOT": str(ROOT / "plugin")}, capture_output=True,
+            timeout=4).stdout)          # the hook's own deadline is 4.5 s
+    assert said[0] and said[1] == said[0]
+    assert ('"deny"' in said[1]) is (name not in ("meter.json", "resolved.json"))
+
+
+@pytest.fixture
+def alarm():
+    was = signal.signal(signal.SIGALRM, lambda *_: pytest.fail("a pipe held a call"))
+    signal.alarm(5)
+    yield
+    signal.alarm(0)
+    signal.signal(signal.SIGALRM, was)
+
+
+@pytest.mark.parametrize("fed", [False, True])      # fed: a writer is open, its object in the pipe
+@pytest.mark.parametrize("load, none", [(hooks._load_json, {}), (meter._load, None)])
+def test_lp2_a_pipe_as_json_is_not_read(tmp_path, alarm, load, none, fed):
+    os.mkfifo(tmp_path / "p")
+    if fed:
+        fd = os.open(tmp_path / "p", os.O_RDWR | os.O_NONBLOCK)
+        os.write(fd, b'{"a": 1}')
+    assert load(tmp_path / "p") == none
+    assert not fed or os.read(fd, 99) == b'{"a": 1}'
+
+
+@pytest.mark.parametrize("kind", ["pipe", "pipe with a reader", "file", "link"])
+def test_lp2_a_records_temp_is_always_a_new_file(tmp_path, alarm, kind):
+    folder, kept, fd = tmp_path / "f", tmp_path / "kept", None
+    tmp = folder / f".r.json.{os.getpid()}.tmp"
+    folder.mkdir()
+    kept.write_text("kept")
+    if kind == "file":
+        tmp.write_text("left over, and longer than the record")
+    elif kind == "link":
+        tmp.symlink_to(kept)
+    else:
+        os.mkfifo(tmp)
+        fd = os.open(tmp, os.O_RDONLY | os.O_NONBLOCK) if "reader" in kind else None
+    instructionguard._write_record(folder, "r.json", {"a": 1})
+    assert os.lstat(folder / "r.json").st_mode == stat.S_IFREG | 0o600
+    assert (folder / "r.json").read_text() == '{"a": 1}' and os.listdir(folder) == ["r.json"]
+    assert kept.read_text() == "kept" and (fd is None or os.read(fd, 99) == b"")
