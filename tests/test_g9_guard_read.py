@@ -11,6 +11,7 @@ from __future__ import annotations
 import errno
 import json
 import os
+import signal
 import stat
 import subprocess
 import sys
@@ -396,6 +397,10 @@ def test_x1_a_folder_above_that_cannot_be_read(box, argv):
     p = run(str(tool), "guard", *argv)
     _no_folder(argv, p.returncode, p.stdout, p.stderr,
                f"the working directory cannot be read ({os.strerror(errno.EACCES)})")
+    for words in ["doctor"], *[["describe", "config"]] * len(argv):      # lp1: P3, as the guard
+        q = run(str(tool), *words, *argv)
+        assert (q.returncode, q.stdout, q.stderr) == (
+            2, *(text.replace("guard", words[-1]) for text in (p.stdout, p.stderr)))
 
 
 @pytest.mark.parametrize("argv", [["--json"], []])
@@ -640,3 +645,38 @@ def test_g9_11_the_hooks_description():
     said = doc["description"]
     assert list(doc)[0] == "description" and "guards" in said and "\n" not in said
     assert said.endswith(".") and said.count(".") == 1      # one sentence
+
+
+@pytest.mark.parametrize("tool, given", [("Bash", {"command": 'rm -rf "$T"/x'}),
+                                         ("Edit", {"file_path": "CLAUDE.md"})])
+def test_lp1_a_pipe_as_the_log_loses_no_refusal(box, tool, given):
+    (box.a / ".claude").mkdir()
+    (box.a / ".claude" / "edit-gates").write_text("CLAUDE.md\n")
+    log, said = _logged(box, "") / instructionguard.LOG, []
+    call = {"session_id": SID, "cwd": str(box.a), "tool_name": tool, "tool_input": given}
+    for make in log.touch, lambda: (log.unlink(), os.mkfifo(log)):
+        make()
+        said.append(subprocess.run(
+            [ROOT / "plugin" / "hooks" / "run", "PreToolUse"], input=json.dumps(call), text=True,
+            env={**box.env, "CLAUDE_PLUGIN_ROOT": str(ROOT / "plugin")}, capture_output=True,
+            timeout=30).stdout)
+    assert '"deny"' in said[0] and said[1] == said[0]
+
+
+@pytest.mark.parametrize("fed", [False, True])      # fed: the pipe has a reader, and a line in it
+def test_lp1_a_pipe_as_a_log_is_neither_read_nor_written(box, request, fed):
+    was = signal.signal(signal.SIGALRM, lambda *_: pytest.fail("a pipe held a call"))
+    request.addfinalizer(lambda: (signal.alarm(0), signal.signal(signal.SIGALRM, was)))
+    signal.alarm(5)
+    sdir, fds, line = _logged(box, ""), [], b'{"decision": "deny", "file_path": "/x"}\n'
+    (sdir / instructionguard.LOG).unlink()
+    for pipe in sdir / instructionguard.LOG, sdir / instructions.LOG:
+        os.mkfifo(pipe)
+        if fed:
+            fds.append(os.open(pipe, os.O_RDWR | os.O_NONBLOCK))
+            os.write(fds[-1], line)
+    instructionguard.log({"session_id": SID}, box.env, "deny", None)
+    instructions.record({"session_id": SID, "file_path": "/x"}, box.env)
+    assert instructionguard.counts(sdir) == (0, 0, 0, 0)
+    assert instructionguard.refusals(sdir) == ({}, 0, 0) and instructions.read_log(sdir) == []
+    assert [os.read(fd, 4096) for fd in fds] == [line] * len(fds)

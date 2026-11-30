@@ -1004,15 +1004,15 @@ def _check_records(cwd) -> Check | None:
 
 
 class NoCwd(Exception):
-    """The working directory is gone (review 2, R2-F3)."""
+    """The working directory is gone (review 2, R2-F3) or cannot be read: `getcwd`'s error."""
 
 
 def run(env=None, cwd=None) -> Report:
     env = os.environ if env is None else env
     try:
         cwd = Path(cwd or env.get("CLAUDE_PROJECT_DIR") or os.getcwd())
-    except FileNotFoundError:
-        raise NoCwd() from None
+    except OSError as err:
+        raise NoCwd(err) from None
     rep = Report()
     add = rep.checks.append
     add(_check_claude(env))
