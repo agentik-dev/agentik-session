@@ -116,3 +116,12 @@ def test_rr5c_a1_own_no_resolver_start_for_a_pointer_the_pins_test_passes(pair, 
     monkeypatch.setattr(records.subprocess, "Popen", real)
     assert got is not None and lid in got
     assert started == []
+
+
+def test_ln1_the_senders_hook_asks_no_resolver_for_its_own_line(pair, monkeypatch):
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(pair[1]))
+    lines.send(state(), str(pair[1]), str(intake(pair[2])), str(pair[1]), by="s1")
+    monkeypatch.setattr(records, "answer", (asked := []).append)
+    for who, n in (("s1", 0), ("s2", 1)):
+        call("PostToolUse", pair[1], session_id=who)
+        assert len(asked) == n
