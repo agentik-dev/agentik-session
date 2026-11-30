@@ -264,10 +264,16 @@ for (const [c, label] of JSON.parse(CEILING_CASES) as [unknown, string | null][]
   })
 }
 
-test('sd1: the owner\'s line, and no ceilings at all is the line as before', async (t: any, on: any) => {
+test('sd1: the owner\'s line', async (t: any, on: any) => {
   const m = meterWith({ pct_context: 14, window: 1000000, ceilings: { context: 400000, turns: 400 } })
   expect(await s41(t, on, m)).toBe(`session: opus 5.5 · 1M · ctx 14% (400K) · turns 6% · 207s old`)
+})
+
+test('sd1: no ceilings key: the line as before', async (t: any, on: any) => {
   expect(await s41(t, on, meterWith({ pct_context: 14 }))).toBe(`session: opus 5.5 · 200K · ctx 14% · turns 6% · 207s old`)
+})
+
+test('sd1: ceilings: null: the line as before', async (t: any, on: any) => {
   expect(await s41(t, on, meterWith({ pct_context: 14, ceilings: null }))).toBe(`session: opus 5.5 · 200K · ctx 14% · turns 6% · 207s old`)
 })
 
