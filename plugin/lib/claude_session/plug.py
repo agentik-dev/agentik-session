@@ -625,10 +625,11 @@ def layer_files(cwd, env) -> list:
     return [str(user), str(rdir / "config.yaml"), str(rdir / "config.local.yaml")]
 
 
-def no_cwd(read: str) -> dict:
-    """The envelope's error when the working directory is gone (review 2, R2-F3)."""
+def no_cwd(read: str, err: OSError) -> dict:
+    """The envelope's error when the working directory is gone (review 2, R2-F3) or unread."""
+    why = "is gone" if isinstance(err, FileNotFoundError) else f"cannot be read ({err.strerror})"
     return {"schema": f"agentik.{read}/1", "ok": False, "tool": TOOL,
-            "error": {"code": "no_cwd", "message": "the working directory is gone",
+            "error": {"code": "no_cwd", "message": f"the working directory {why}",
                       "remedy": None}}
 
 

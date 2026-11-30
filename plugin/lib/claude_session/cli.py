@@ -346,11 +346,12 @@ def _fmt_value(v):
 def cmd_doctor(args) -> int:
     try:
         rep = doctor.run()
-    except doctor.NoCwd:           # review 2, R2-F3: one line, or the envelope's error
+    except doctor.NoCwd as no:     # review 2, R2-F3: one line, or the envelope's error
+        d = plug.no_cwd("doctor", no.args[0])
         if args.json:
-            print(plug.dumps(plug.no_cwd("doctor")))
+            print(plug.dumps(d))
         else:
-            print("agentik-session: doctor: the working directory is gone", file=sys.stderr)
+            print(f"agentik-session: doctor: {d['error']['message']}", file=sys.stderr)
         return 2
     print(json.dumps(rep.as_dict(), indent=2) if args.json else doctor.render(rep))
     return 0 if rep.ok else 2
@@ -373,8 +374,8 @@ def cmd_describe(args) -> int:
         return 2
     try:
         cwd = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
-    except FileNotFoundError:      # review 2, R2-F3
-        print(plug.dumps(plug.no_cwd("config")))
+    except OSError as err:         # review 2, R2-F3
+        print(plug.dumps(plug.no_cwd("config", err)))
         return 2
     d, rc = plug.config_read(cwd, os.environ, words[1] if len(words) > 1 else None)
     print(plug.dumps(d))
@@ -398,9 +399,7 @@ def cmd_guard(args) -> int:
     try:
         folder = os.getcwd()
     except OSError as err:         # X1: a folder that is gone, or one that cannot be read
-        d = plug.no_cwd("guard")
-        if not isinstance(err, FileNotFoundError):
-            d["error"]["message"] = f"the working directory cannot be read ({err.strerror})"
+        d = plug.no_cwd("guard", err)
         if args.json:
             print(plug.dumps(d))
         else:
