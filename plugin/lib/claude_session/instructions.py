@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 import time
 from datetime import datetime
 from pathlib import Path
@@ -59,9 +60,10 @@ def record(payload: dict, env) -> None:
                          if isinstance(globs, list) else None)
         sdir = resolver.session_dir(resolver.state_dir(env), sid)
         sdir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        fd = os.open(sdir / LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        fd = os.open(sdir / LOG, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
+                     | os.O_NONBLOCK, 0o600)    # lp1: a pipe holds no hook, and takes no line
         try:
-            if os.fstat(fd).st_size < LOG_CAP:
+            if stat.S_ISREG(os.fstat(fd).st_mode) and os.fstat(fd).st_size < LOG_CAP:
                 os.write(fd, (json.dumps(line, ensure_ascii=False) + "\n").encode())
         finally:
             os.close(fd)
@@ -73,8 +75,8 @@ def read_log(sdir, limit: int = LOG_CAP + 64 * 1024) -> list[dict]:
     """The log's lines that parse as objects with a string `file_path`, in order, from its
     first `limit` bytes."""
     try:
-        with open(Path(sdir) / LOG, "rb") as f:
-            raw = f.read(limit)
+        with open(Path(sdir) / LOG, "rb", opener=lambda p, n: os.open(p, n | os.O_NONBLOCK)) as f:
+            raw = f.read(limit) if stat.S_ISREG(os.fstat(f.fileno()).st_mode) else b""
     except OSError:
         return []
     out = []

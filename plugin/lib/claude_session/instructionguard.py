@@ -534,10 +534,10 @@ def log(payload: dict, env, decision: str, path, why=None, rule=None, call=None)
         line = (json.dumps(row, ensure_ascii=False) + "\n").encode()
         sdir = resolver.session_dir(resolver.state_dir(env), sid)
         sdir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        fd = os.open(str(sdir / LOG), os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW,
-                     0o600)
+        fd = os.open(str(sdir / LOG), os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
+                     | os.O_NONBLOCK, 0o600)    # lp1: a pipe holds no refusal, and takes no line
         try:
-            if os.fstat(fd).st_size + len(line) <= LOG_CAP:
+            if stat.S_ISREG(os.fstat(fd).st_mode) and os.fstat(fd).st_size + len(line) <= LOG_CAP:
                 os.write(fd, line)
         finally:
             os.close(fd)
@@ -1153,8 +1153,8 @@ def _logged(sdir) -> list:
     with a reason gc1 retired (R5): the one reader, for `counts` and `refusals` (g9 R5). A line
     that is no such object is left out, one nested past the parser among them."""
     try:
-        with open(Path(sdir) / LOG, "rb") as f:
-            raw = f.read(LOG_CAP + 4096)
+        with open(Path(sdir) / LOG, "rb", opener=lambda p, n: os.open(p, n | os.O_NONBLOCK)) as f:
+            raw = f.read(LOG_CAP + 4096) if stat.S_ISREG(os.fstat(f.fileno()).st_mode) else b""
     except OSError:
         return []
     rows = []
