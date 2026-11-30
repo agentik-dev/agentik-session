@@ -166,3 +166,18 @@ def frontier_home(temp_state_roots):
     d.mkdir(parents=True, exist_ok=True)
     (d / "profiles.yaml").write_text(FRONTIER_USER + QUIET_GATE)
     return temp_state_roots
+
+
+BARE_OPUS = "profiles:\n  starter: {model: opus}\n  frontier: {model: opus}\n"
+
+
+@pytest.fixture
+def bare_opus(request, temp_state_roots):
+    """Packet sd1-opus-default: the temp HOME's user file names a bare `opus` for the two
+    profiles a session falls to, the model they shipped before it. With no engine reading it
+    is metered at 180k, the ceiling a module's figures are shares of; the shipped `opus[1m]`
+    is metered at 400k (tests/test_sd1_opus_default.py)."""
+    if "frontier_home" in request.fixturenames:
+        request.getfixturevalue("frontier_home")          # it writes the file whole
+    f = quiet_gate(temp_state_roots)
+    f.write_text(f.read_text() + BARE_OPUS)
