@@ -68,9 +68,8 @@ charter.
 
 A sitting has two ceilings, context and turns. Claude Code's measured window decides
 the window (the `models:` table only before the engine's first measure), and the
-profile (the role) the ceilings within it: 180k context and 400 turns on
-either window for every role but the orchestrators, which get 400k and 400 on a
-1M window. A model change moves the window, the ceilings and ctx % at the engine's
+profile (the role) the ceilings within it: 400 turns on either window, with 180k
+context on a 200k window and 400k on a 1M one; `builder` keeps 180k on both. A model change moves the window, the ceilings and ctx % at the engine's
 next measure. A helper (`CLAUDE_SESSION_HELPER=1`) resolves as `builder` whatever
 role it inherits, and keeps its 200k ceilings on either window.
 `meter.json` names the source (`limits_source`, e.g.
@@ -307,7 +306,7 @@ are one). `run` says `est <m> min` on stderr, and `status` ends a line `; est <m
 the median of the key's last five greens, none under three. A WAITING line's `est` on a
 gate is worked from it: the gate's start, or now while it queues, plus `est <m> min`.
 
-The band: the plugin's hooks module draws `session: <model> · <window> · ctx <c>% · turns <t>% · <zone>` above the prompt (e.g. `session: opus 5.5 · 1M · ctx 64% · turns 6% · notice`, the zone left out while `clear`: the window the ceilings apply; `1M (engine 200k)` means the meter has not caught up with the engine's latest reading, and its next tool closes it; `status` prints the same as `model: …`, with the id and the window's source) and, at session start, runs `agentik-session mod start --session <id>` (it writes `mod.json`; `status` and `doctor` then print `mod: seen`, else `mod: not seen`).
+The band: the plugin's hooks module draws `session: <model> · <window> · ctx <c>% (<ceiling>) · turns <t>% · <zone>` above the prompt (e.g. `session: opus 5.5 · 1M · ctx 64% (400K) · turns 6% · notice`, the zone left out while `clear`: the window the ceilings apply, and beside ctx the context ceiling, left out where `meter.json` has none; `1M (engine 200K)` means the meter has not caught up with the engine's latest reading, and its next tool closes it; `status` prints the same as `model: …`, with the id and the window's source) and, at session start, runs `agentik-session mod start --session <id>` (it writes `mod.json`; `status` and `doctor` then print `mod: seen`, else `mod: not seen`).
 
 Admission, in `observe` (it records and never refuses): the same module hands each session's start, rate-limit readings, helper spawns, SendMessage resumes, helper turns and end to `agentik-session admission record --session <id>` (one JSON object on stdin; exit 0, 2 refused, 3 the lock held past 2 s), one line each in the machine's `<state>/admission/ledger.jsonl` (rotated past 29 h to `ledger.1.jsonl`). An `end` marks that session's open spawns done (`swept`). No prompt or message text is sent; a failed record is one debug-log line.
 

@@ -59,7 +59,7 @@ export const limitNote = (limited: string | null, turnEnded: string | null): str
 // Packet S41: the model and the window at the head of the line, the twin of mod.py's
 // model_name, window_label and facts (one fixture in session.test.ts pins both). The model
 // is meter.json's, `claude-<family>-<major>-<minor>` shortened, any other id as given and
-// clipped; the window is meter.json's (the one its ceilings apply), `1M`, `<n>k`, or under
+// clipped; the window is meter.json's (the one its ceilings apply), `1M`, `<n>K`, or under
 // 1000 the figure, and the engine's (measure.json's context.window) beside it in brackets
 // when the two labels differ: the meter takes the engine's window, so the brackets mean it
 // has not caught up with the latest reading, and its next tool closes them (window-r1 R8).
@@ -74,7 +74,7 @@ export const modelName = (v: unknown): string | null => {
 }
 export const windowLabel = (v: unknown): string | null => {
   if (typeof v !== 'number' || !Number.isFinite(v) || v < 1) return null
-  return v === 1000000 ? '1M' : v < 1000 ? `${Math.floor(v)}` : `${Math.floor(v / 1000)}k`
+  return v === 1000000 ? '1M' : v < 1000 ? `${Math.floor(v)}` : `${Math.floor(v / 1000)}K`
 }
 const obj = (v: unknown): any => (v && typeof v === 'object' && !Array.isArray(v) ? v : null)
 export const lineFacts = (m: any, measure: any): string | null => {
@@ -115,7 +115,9 @@ export const bandLine = (meter: string | null, respawn: boolean | string, nowMs:
   const facts = lineFacts(m, x)
   // Packet pl1 R2: the zone's word is said unless it is `clear`; `status` keeps `zone clear`.
   const zone = note ?? (m.zone === 'clear' ? null : m.zone)
-  let line = `session: ${facts ? `${facts} · ` : ''}ctx ${pct(m.pct_context)} · turns ${pct(m.pct_turns)}${zone === null ? '' : ` · ${zone}`}`
+  // Packet sd1-opus-default D4: the context ceiling the percent is a share of, in brackets.
+  const ceil = windowLabel(obj(m.ceilings)?.context)
+  let line = `session: ${facts ? `${facts} · ` : ''}ctx ${pct(m.pct_context)}${ceil === null ? '' : ` (${ceil})`} · turns ${pct(m.pct_turns)}${zone === null ? '' : ` · ${zone}`}`
   if (respawn) line += ` · ${typeof respawn === 'string' ? respawn : 'respawn marked'}`
   const age = Math.floor((nowMs - Date.parse(String(m.ts))) / 1000)
   if (Number.isFinite(age) && age > STALE_S) line += ` · ${age}s old`

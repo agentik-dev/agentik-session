@@ -11,7 +11,7 @@ import pytest
 from claude_session import charter, config, hooks, ledger, meter, resolver
 
 # packet st1-starter: these cases assert the fallback before st1, frontier
-pytestmark = pytest.mark.usefixtures("frontier_home")
+pytestmark = pytest.mark.usefixtures("frontier_home", "bare_opus")   # sd1: shares of 180k
 
 ROOT = Path(__file__).resolve().parents[1]
 FIX = ROOT / "tests" / "fixtures" / "meter"

@@ -16,7 +16,7 @@ from test_install import BARE, OLD, _bins, _plugin, _session_start, _verb
 
 ROOT = Path(__file__).resolve().parents[1]
 PROMPT = "Read the newest charter under history/sittings and act from its Next act."
-MODEL = "claude-fable-5-2"
+MODEL = "opus[1m]"                  # sd1-opus-default D1: the shipped run.model
 NO_SETUP = "no agentik setup here"
 MAKE_ONE = 'agentik session charter open "<goal>"'
 # R4a: the respoken lines, whole, as `_die` prints them.
@@ -150,7 +150,7 @@ def test_akt_4_a_null_model_adds_none_and_the_profile_applies(box):
     (d / "config.yaml").write_text("session:\n  run: {model: null}\n")
     rc, out, err = _run(box, box["crate"], "run", "--dry-run", "--", "do X")
     assert rc == 0, err
-    assert _argv(out)[3:] == ["--model", "opus", "--effort", "high", "do X"]
+    assert _argv(out)[3:] == ["--model", "opus[1m]", "--effort", "high", "do X"]   # frontier's, D1
 
 
 @pytest.mark.parametrize("text,said", [

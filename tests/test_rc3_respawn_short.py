@@ -26,7 +26,7 @@ FIX = ROOT / "tests" / "fixtures" / "meter"
 
 
 @pytest.fixture
-def hk(frontier_home, monkeypatch):
+def hk(frontier_home, bare_opus, monkeypatch):   # sd1: the fixtures are shares of 180k
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SID)
     monkeypatch.delenv("CLAUDE_SESSION_CONFIG", raising=False)
     monkeypatch.delenv(hooks.CHAIN_VAR, raising=False)

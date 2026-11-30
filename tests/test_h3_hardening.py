@@ -102,7 +102,7 @@ def _post(monkeypatch, capsys, sid, resolved_text):
     return json.loads(capsys.readouterr().out)
 
 
-def test_n99_post_tool_use_still_speaks_over_a_deep_resolved_json(monkeypatch, capsys):
+def test_n99_post_tool_use_still_speaks_over_a_deep_resolved_json(monkeypatch, capsys, bare_opus):
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
     bad = _post(monkeypatch, capsys, "h3bb0000-0000-4000-8000-000000000099", "not json{")
     deep = _post(monkeypatch, capsys, "h3bb0000-0000-4000-8000-000000000098", DEEP)

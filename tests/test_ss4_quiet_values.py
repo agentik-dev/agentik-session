@@ -281,7 +281,7 @@ def test_a_charter_dir_of_another_kind_is_named_by_its_kind(box, tmp_path, where
     rc, out, err = _hook(box)
     assert rc == 0 and MARK not in out + err, (out, err)
     assert f"charter: none open today under ? (session.charter.dir holds {kind}), run " in out, out
-    t = transcript(tmp_path, 179000)
+    t = transcript(tmp_path, 399000)                   # sd1: under the shipped 400k ceiling
     rc, out, err = _hook(box, "PostToolUse", transcript=str(t))
     assert rc == 0 and MARK not in out + err, (out, err)
     line = json.loads(out)["hookSpecificOutput"]["additionalContext"]

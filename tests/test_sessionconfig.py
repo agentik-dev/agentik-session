@@ -18,7 +18,7 @@ def isolated(tmp_path, monkeypatch):
 def test_shipped_configs_cover_the_stated_use_cases():
     c = sessionconfig.load_configs()
     assert {"frontier", "local", "local-only", "scratch", "review"} <= set(c)
-    assert c["frontier"].lane == "seat" and c["frontier"].model == "opus"
+    assert c["frontier"].lane == "seat" and c["frontier"].model == "opus[1m]"
     # "run my entire infrastructure on just the local llm"
     assert c["local-only"].lane == "local-only"
     assert c["local-only"].model == "local/default"
@@ -93,7 +93,7 @@ def test_saving_a_config_roundtrips_and_is_private():
     sessionconfig.save_configs(cfgs)
     assert sessionconfig.stored()["mine"].effort == "low"   # mt1: the legacy file, read alone
     back = sessionconfig.load_configs()
-    assert "mine" not in back and back["frontier"].model == "opus"   # the profiles alone
+    assert "mine" not in back and back["frontier"].model == "opus[1m]"   # the profiles alone
     mode = (config.STATE_DIR / sessionconfig.CONFIGS_FILE).stat().st_mode & 0o777
     assert oct(mode) == "0o600"
 

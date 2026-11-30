@@ -125,7 +125,7 @@ def model_name(v) -> str | None:
 def window_label(v) -> str | None:
     """A finite window of 1 or more, read as JSON.parse reads it in the twin (a double, so
     an int past its range is no part): `1M` for exactly 1,000,000, under 1000 the figure
-    itself, else `<floor(n/1000)>k`."""
+    itself, else `<floor(n/1000)>K` (sd1-opus-default D4)."""
     if not isinstance(v, (int, float)) or isinstance(v, bool):
         return None
     try:
@@ -134,7 +134,7 @@ def window_label(v) -> str | None:
         return None
     if not math.isfinite(v) or v < 1:
         return None
-    return "1M" if v == 1_000_000 else f"{math.floor(v)}" if v < 1000 else f"{math.floor(v / 1000)}k"
+    return "1M" if v == 1_000_000 else f"{math.floor(v)}" if v < 1000 else f"{math.floor(v / 1000)}K"
 
 
 def _obj(v) -> dict | None:

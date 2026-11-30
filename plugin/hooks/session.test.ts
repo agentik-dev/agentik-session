@@ -176,7 +176,7 @@ test('overloaded is not the model\'s limit: the zone stands', async (t: any, on:
 // mod.py's facts gives FACTS_LINE for FACTS_METER and FACTS_MEASURE.
 const FACTS_METER = '{"pct_context": 64.2, "pct_turns": 6, "zone": "clear", "ts": "2026-10-12T11:56:33+00:00", "model": "claude-opus-5-5", "window": 200000, "window_source": "session:claude-opus-5-5"}'
 const FACTS_MEASURE = '{"at": "2026-10-12T11:59:50+00:00", "context": {"tokens": 128000, "window": 1000000, "percent": 12.8}, "rateLimits": [], "cost": null, "changed": ["context"]}'
-const FACTS_LINE = 'opus 5.5 · 200k (engine 1M)'
+const FACTS_LINE = 'opus 5.5 · 200K (engine 1M)'
 // pl1 R2: no word for the `clear` zone.
 const REST = 'ctx 64% · turns 6% · 207s old'
 const meterWith = (o: Record<string, unknown>): string => JSON.stringify({ ...JSON.parse(FACTS_METER), ...o })
@@ -185,7 +185,7 @@ const s41 = (t: any, on: any, m: string | null, x: string | null = null, columns
   band(t, on, { ...(m === null ? {} : { [`${DIR}/meter.json`]: m }), ...(x === null ? {} : { [`${DIR}/measure.json`]: x }) }, columns)
 
 test('s41: the line names the model and the resolved window', async (t: any, on: any) => {
-  expect(await s41(t, on, FACTS_METER)).toBe(`session: opus 5.5 · 200k · ${REST}`)
+  expect(await s41(t, on, FACTS_METER)).toBe(`session: opus 5.5 · 200K · ${REST}`)
 })
 
 test('s41: the engine measuring another window: both, the engine in brackets', async (t: any, on: any) => {
@@ -193,7 +193,7 @@ test('s41: the engine measuring another window: both, the engine in brackets', a
 })
 
 test('s41: the engine measuring the same window: the window once', async (t: any, on: any) => {
-  expect(await s41(t, on, FACTS_METER, measureWith(200000))).toBe(`session: opus 5.5 · 200k · ${REST}`)
+  expect(await s41(t, on, FACTS_METER, measureWith(200000))).toBe(`session: opus 5.5 · 200K · ${REST}`)
 })
 
 test('s41: fable on 1M, shortened', async (t: any, on: any) => {
@@ -203,20 +203,20 @@ test('s41: fable on 1M, shortened', async (t: any, on: any) => {
 
 test('s41: sonnet, and a window of another size as Nk', async (t: any, on: any) => {
   expect(await s41(t, on, meterWith({ model: 'claude-sonnet-5-5', window: 128000 })))
-    .toBe(`session: sonnet 5.5 · 128k · ${REST}`)
+    .toBe(`session: sonnet 5.5 · 128K · ${REST}`)
 })
 
 test('s41: an unknown id is shown as given', async (t: any, on: any) => {
-  expect(await s41(t, on, meterWith({ model: 'local-model' }))).toBe(`session: local-model · 200k · ${REST}`)
+  expect(await s41(t, on, meterWith({ model: 'local-model' }))).toBe(`session: local-model · 200K · ${REST}`)
 })
 
 test('s41: an unknown long id is clipped to 24 characters', async (t: any, on: any) => {
   expect(await s41(t, on, meterWith({ model: 'a-local-model-with-a-long-name-v2' })))
-    .toBe(`session: a-local-model-with-a-lo… · 200k · ${REST}`)
+    .toBe(`session: a-local-model-with-a-lo… · 200K · ${REST}`)
 })
 
 test('s41: no model: the window alone', async (t: any, on: any) => {
-  expect(await s41(t, on, meterWith({ model: null }), FACTS_MEASURE)).toBe(`session: 200k (engine 1M) · ${REST}`)
+  expect(await s41(t, on, meterWith({ model: null }), FACTS_MEASURE)).toBe(`session: 200K (engine 1M) · ${REST}`)
 })
 
 test('s41: no resolved window: the engine\'s alone', async (t: any, on: any) => {
@@ -242,7 +242,7 @@ test('s41: a measure and no meter: no meter, as before', async (t: any, on: any)
 test('s41: the line with both windows still fits bodyColumns', async (t: any, on: any) => {
   const line = await s41(t, on, FACTS_METER, FACTS_MEASURE, 30)
   expect(line.length).toBeLessThanOrEqual(30)
-  expect(line).toStartWith('session: opus 5.5 · 200k')
+  expect(line).toStartWith('session: opus 5.5 · 200K')
 })
 
 // ---- Packet S41 Amendment 1: the cases both twins read ----
@@ -250,11 +250,36 @@ test('s41: the line with both windows still fits bodyColumns', async (t: any, on
 // give each; here the line shows each. A dated id with no minor, full-width digits and 13
 // astral characters are shown as given; 25 are clipped to 23 and the ellipsis.
 const NAME_CASES = '[["claude-opus-5-5", "opus 5.5"], ["claude-opus-4-1-20250805", "opus 4.1"], ["claude-opus-4-20250514", "claude-opus-4-20250514"], ["claude-sonnet-4-20250514", "claude-sonnet-4-20250514"], ["claude-opus-５-５", "claude-opus-５-５"], ["claude-opus-5-5[1m]", "claude-opus-5-5[1m]"], ["𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚", "𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚"], ["𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚", "𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚𝐚…"]]'
-const WINDOW_CASES = '[[1000000, "1M"], [200000, "200k"], [200500, "200k"], [1000, "1k"], [999.9, "999"], [500, "500"], [1, "1"], [0.5, null], [0, null], [1e400, null]]'
+const WINDOW_CASES = '[[1000000, "1M"], [200000, "200K"], [200500, "200K"], [1000, "1K"], [999.9, "999"], [500, "500"], [1, "1"], [0.5, null], [0, null], [1e400, null]]'
+
+// ---- Packet sd1-opus-default D4: the context ceiling beside the percent ----
+// tests/test_mod.py reads this line and asserts mod.py's window_label gives each label; here
+// the band shows it in brackets after ctx, and no bracket where the label is null.
+const CEILING_CASES = '[[400000, "400K"], [180000, "180K"], [1000000, "1M"], [null, null], ["400000", null], [true, null], [0, null], [-1, null]]'
+
+for (const [c, label] of JSON.parse(CEILING_CASES) as [unknown, string | null][]) {
+  test(`sd1: a ceiling of ${JSON.stringify(c)} reads ${label === null ? 'no bracket' : label}`, async (t: any, on: any) => {
+    const m = meterWith({ pct_context: 14, ceilings: { context: c, turns: 400 } })
+    expect(await s41(t, on, m)).toBe(`session: opus 5.5 · 200K · ctx 14%${label === null ? '' : ` (${label})`} · turns 6% · 207s old`)
+  })
+}
+
+test('sd1: the owner\'s line', async (t: any, on: any) => {
+  const m = meterWith({ pct_context: 14, window: 1000000, ceilings: { context: 400000, turns: 400 } })
+  expect(await s41(t, on, m)).toBe(`session: opus 5.5 · 1M · ctx 14% (400K) · turns 6% · 207s old`)
+})
+
+test('sd1: no ceilings key: the line as before', async (t: any, on: any) => {
+  expect(await s41(t, on, meterWith({ pct_context: 14 }))).toBe(`session: opus 5.5 · 200K · ctx 14% · turns 6% · 207s old`)
+})
+
+test('sd1: ceilings: null: the line as before', async (t: any, on: any) => {
+  expect(await s41(t, on, meterWith({ pct_context: 14, ceilings: null }))).toBe(`session: opus 5.5 · 200K · ctx 14% · turns 6% · 207s old`)
+})
 
 for (const [id, name] of JSON.parse(NAME_CASES) as [string, string][]) {
   test(`s41 a1: the model ${JSON.stringify(id)} reads ${JSON.stringify(name)}`, async (t: any, on: any) => {
-    expect(await s41(t, on, meterWith({ model: id }))).toBe(`session: ${name} · 200k · ${REST}`)
+    expect(await s41(t, on, meterWith({ model: id }))).toBe(`session: ${name} · 200K · ${REST}`)
   })
 }
 

@@ -99,7 +99,7 @@ Profiles ship in `plugin/lib/claude_session/profiles.yaml`. The `defaults` entry
 - `agentik session set <knob> <value>` changes this session only. Launch-time knobs print their in-session equivalent; `set tier.<role> <model>`, `set cap <model>` (each `--until`) hold the session's tiers; `--save` writes a tier to a layer file; `posture` applies at once. `set fill <reset|opus> [--until <zoned time>]`, the owner's word alone: an orchestrator's 1M main thread, this session, never past the week's reset; `run` hands it on; `set fill off` ends it from any seat.
 - A session's profile is its role. The SessionStart hook takes the name from `CLAUDE_SESSION_PROFILE` (or `CLAUDE_SESSION_CONFIG`, which `agentik session start` sets), else `session.profile` in `config.local.yaml`, then in `config.yaml`, then the user's `defaults.profile`, else `starter`; naming `frontier` there takes up the sitting discipline. A helper (`CLAUDE_SESSION_HELPER=1`) inherits that variable but resolves as `builder`.
 - Claude Code's measured window (`context.window`) decides: a model change moves window, ceilings and ctx % at its next measure. Before the first, `profiles.yaml`'s `models:` table does: fable and mythos 1M; a bare `opus` 200k, or 1M as `opus[1m]`; sonnet and haiku 200k; Opus by the SessionStart payload's `model`, the profile's, `ANTHROPIC_MODEL`, the settings'.
-- The role decides the ceilings: `ceilings` on a 200k window, `ceilings_1m` on 1M. Every role gets 180000 context tokens and 400 turns on both windows, except the two orchestrators, which get 400000 and 400 on 1M.
+- The role decides the ceilings: `ceilings` on a 200k window, `ceilings_1m` on 1M. Every role gets 400 turns on both windows, with 180000 context tokens on 200k and 400000 on 1M, except `builder`, which keeps 180000 on both.
 - Precedence: a user or project layer that sets `ceilings` (both windows) or `ceilings_1m` (1M) wins, field by field; then the role's ceilings for the resolved window; then the shipped defaults; the turn cap (`CLAUDE_SESSION_MAX_TURNS`) applies last.
 
 Start an orchestrator session (quote `opus[1m]`: zsh reads brackets as a glob):
@@ -197,7 +197,7 @@ Gates queue: one per repo under a load ceiling (RUNBOOK §5), cut at `gate.wall`
 
 ## Status
 
-Status: version `v2.0.0-alpha.227`, rendered `2026-11-17`, `7646` tests in the suite.
+Status: version `v2.0.0-alpha.229`, rendered `2026-11-30`, `7660` tests in the suite.
 
 ## Credit
 

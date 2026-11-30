@@ -21,7 +21,7 @@ LINE46 = "session meter: 46% of context, 1% of turns; the checkpoint comes at 80
 
 
 @pytest.fixture
-def env(tmp_path, monkeypatch):
+def env(tmp_path, monkeypatch, bare_opus):   # sd1: the figures are shares of 180k
     monkeypatch.delenv("CLAUDE_SESSION_CONFIG", raising=False)
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SID)
     config.ensure_dirs()

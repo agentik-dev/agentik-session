@@ -35,8 +35,9 @@ def run(world, **kw):
 def test_defaults_alone(world):
     r = run(world)
     s = r.sections["session"]
-    assert s["profile"] == "starter" and s["model"] == "opus"   # st1: the fallback
-    assert s["ceilings"] == {"context": 180000, "turns": 400}
+    assert s["profile"] == "starter" and s["model"] == "opus[1m]"   # st1: the fallback; sd1 D1
+    assert s["ceilings"] == {"context": 400000, "turns": 400}       # sd1 D2: its 1M window
+    assert s["windows"]["200k"]["context"] == 180000
     assert s["push"] == "never" and s["device"] == "never"
     assert r.sections["relay"]["enabled"] == "auto"
     assert "decisions" not in r.sections                # ss3 R4: no tool read it

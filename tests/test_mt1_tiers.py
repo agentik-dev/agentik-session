@@ -311,7 +311,7 @@ def test_7_start_passes_the_profile_s_model_and_effort():
 
 def test_7_run_s_first_command_carries_the_profile(world):
     assert cli.run_args(str(world), dict(os.environ), ["go"]) == \
-        ["--model", "opus", "--effort", "high", "go"]
+        ["--model", "opus[1m]", "--effort", "high", "go"]       # frontier's model, sd1 D1
     assert cli.run_args(str(world), dict(os.environ), ["--model", "x", "go"]) == \
         ["--model", "x", "go"]
 

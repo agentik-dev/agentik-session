@@ -82,7 +82,7 @@ def test_a_a_p_child_on_opus_1m_takes_the_repo_1m_ceiling(world):
 def test_b_without_a_repo_layer_the_builder_keeps_its_own_1m_ceiling(world):
     s, _, _ = start(world, {"CLAUDE_SESSION_MODEL": ENV_MODEL})
     assert (s["window"], s["ceilings"]) == (1000000, K180)          # entry 17
-    assert s["limits_source"] == "defaults window:1000000"
+    assert s["limits_source"] == "role:builder window:1000000"      # sd1-opus-default D2
     assert s["session_model_source"] == "CLAUDE_SESSION_MODEL"
 
 

@@ -626,7 +626,7 @@ def test_s31_no_prompt_is_refused(fake, monkeypatch):
 
 
 @pytest.mark.parametrize("args,sent", [
-    (["go on"], ["--model", "claude-fable-5-2", "go on"]),   # akt-run R1: run.model
+    (["go on"], ["--model", "opus[1m]", "go on"]),   # akt-run R1: run.model (sd1 D1)
     (["--model", "opus", "go on"], ["--model", "opus", "go on"]),     # the line's wins
     (["--model", "opus"], None),                       # opus is --model's value, not a prompt
 ])
