@@ -784,3 +784,41 @@ def test_lp3_a_pipe_as_a_configuration_is_not_read(tmp_path, monkeypatch, alarm,
         os.write(fd, text)
     assert load() == none
     assert not fed or os.read(fd, 99) == text
+
+
+@pytest.mark.parametrize("at, tool, given, times", [     # the folder whose list is a pipe
+    ("h", "Edit", {"file_path": "link.md"}, 8),          # its two paths are tried in any order
+    ("h", "Bash", {"command": "echo x > free.md; echo x > CLAUDE.md"}, 1),
+    ("h/tree/a", "Edit", {"file_path": "folder.md"}, 1),
+    ("h/tree", "Edit", {"file_path": "user.md"}, 1)])
+def test_lp4_a_pipe_as_a_list_never_holds_the_answer(box, at, tool, given, times):
+    for d, line in ("h", "~/tree/a/user.md"), ("h/tree", "a/folder.md"), ("h/tree/a", "CLAUDE.md"):
+        (box.root / d / ".claude").mkdir(exist_ok=True)
+        (box.root / d / ".claude" / "edit-gates").write_text(line + "\n")
+    (box.a / "link.md").symlink_to("CLAUDE.md")
+    pipe, said = box.root / at / ".claude" / "edit-gates", []
+    pipe.unlink()
+    call = {"session_id": SID, "cwd": str(box.a), "tool_name": tool, "tool_input": given}
+    for make in [lambda: None, lambda: os.mkfifo(pipe)] + [lambda: None] * (times - 1):
+        make()
+        said.append(subprocess.run(
+            [ROOT / "plugin" / "hooks" / "run", "PreToolUse"], input=json.dumps(call), text=True,
+            env={**box.env, "CLAUDE_PLUGIN_ROOT": str(ROOT / "plugin")}, capture_output=True,
+            timeout=4).stdout)          # the hook's own deadline is 4.5 s
+    assert '"deny"' in said[0] and " is gated" in said[0] and set(said) == {said[0]}
+
+
+@pytest.mark.parametrize("fed", [False, True])      # fed: a writer is open, its line in the pipe
+def test_lp4_a_pipe_as_a_list_is_not_read(tmp_path, alarm, fed):
+    at, cache = str(tmp_path / "p"), {}
+    os.mkfifo(at)
+    if fed:
+        fd = os.open(at, os.O_RDWR | os.O_NONBLOCK)
+        os.write(fd, b"CLAUDE.md\n")
+    free = os.dup(0)
+    os.close(free)
+    assert instructionguard._read_list(at, cache) == [] and cache == {at: []}
+    now = os.dup(0)
+    os.close(now)
+    assert now == free                  # no descriptor is left open
+    assert not fed or os.read(fd, 99) == b"CLAUDE.md\n"
