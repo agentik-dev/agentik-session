@@ -33,7 +33,7 @@ def _out(box) -> Path:
     """The box's queue and packets moved under a records folder in another repository; the
     repo keeps neither, and names the folder in its config."""
     hold = box.tmp / "hold"
-    rec = hold / "repos" / "demo"
+    rec = hold / "repos" / box.repo.name           # the records folder bears the repo's name
     rec.mkdir(parents=True)
     subprocess.run(["git", "init", "-q", "-b", "main", str(hold)], check=True)
     _git(box.repo, "rm", "-r", "-q", "--cached", "relay", "design")
@@ -137,15 +137,15 @@ def test_d3_inside_a_packet_leaving_the_records_is_refused(box):
     for rid, pk in (("green-row", str(rec / "design" / "packets" / "green-row.md")),
                     ("max-row", "../outside.md"),
                     ("limit-row", "design/packets/link.md"),
-                    ("orch-row", "notes/only-here.md")):
+                    ("dep-row", "notes/only-here.md")):
         old = f"packet: design/packets/{rid}.md"
         assert old in text
         text = text.replace(old, f"packet: {pk}", 1)
     q.write_text(text)
-    box.go([], ["green-row", "max-row", "limit-row", "orch-row"])
+    box.go([], ["green-row", "max-row", "limit-row", "dep-row"])
     got = [(r["row"], r["state"], r["reason"]) for r in box.kind("row")]
     assert got == [(rid, "refused", "packet")
-                   for rid in ("green-row", "max-row", "limit-row", "orch-row")]
+                   for rid in ("green-row", "max-row", "limit-row", "dep-row")]
     assert box.starts == []
     assert not (box.repo / ".claude" / "worktrees").exists() or \
         list((box.repo / ".claude" / "worktrees").iterdir()) == []

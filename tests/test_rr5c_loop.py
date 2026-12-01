@@ -1,6 +1,7 @@
-"""Packet rr5c R7: the unattended loop refuses a repo whose records are not in `own`, before
-any write and before any process of a run, in one line that names the key, as the relay's
-refusal reads. Every name is made up and every repository is the test's own."""
+"""Packet rr5c R7, as packet u4-loop-records D1 moved it: the unattended loop refuses a repo
+whose records are neither `own` nor `out`, before any write and before any process of a run,
+in one line that names the state and the key; an `out` repo goes on to read its records
+folder. Every name is made up and every repository is the test's own."""
 
 import os
 import subprocess
@@ -12,8 +13,6 @@ from claude_session import records, unattended
 
 from test_rr5b_two_commits import KEY, git, run  # noqa: F401
 
-RELAY_WORDS = ("this repo keeps its records outside its clone (git config agentik.records); "
-               "the relay does not run in such a repo yet")
 
 
 @pytest.fixture
@@ -56,29 +55,41 @@ def fx(seen):
     return unattended.Fx(ps=ps, popen=popen, env=dict(os.environ), say=seen.append)
 
 
-def test_rr5c_a6_the_line_reads_as_the_relays():
-    assert unattended.RECORDS_REFUSAL == RELAY_WORDS.replace("the relay does", "the loop does")
-    assert records.KEY in unattended.RECORDS_REFUSAL
+def test_rr5c_a6_the_line_names_the_state_and_the_key():
+    said = unattended.RECORDS_REFUSAL.format(state="broken")
+    assert records.KEY in said and "records state is broken " in said
 
 
-@pytest.mark.parametrize("state", ["out", "unset", "broken"])
+@pytest.mark.parametrize("state", ["unset", "broken"])
 def test_rr5c_a6_run_refuses_before_any_write_or_process(repo, state):
     r = repo(state)
     seen = []
     env = dict(os.environ)
     with pytest.raises(unattended.UnattendedError) as e:
         unattended.run(r, None, fx=fx(seen))
-    assert str(e.value) == unattended.RECORDS_REFUSAL and seen == []
+    assert str(e.value) == unattended.RECORDS_REFUSAL.format(state=state) and seen == []
     assert not unattended.runs_dir(env).exists()
 
 
-@pytest.mark.parametrize("state", ["out", "unset", "broken"])
+@pytest.mark.parametrize("state", ["unset", "broken"])
 def test_rr5c_a6_the_cli_says_one_line_exit_2(repo, state):
     r = repo(state)
     rc, out, err = run("unattended", "run", str(r))
     assert rc == 2 and out == ""
-    assert err.strip().endswith(f"unattended run: {unattended.RECORDS_REFUSAL}")
+    assert err.strip().endswith(f"unattended run: {unattended.RECORDS_REFUSAL.format(state=state)}")
     assert len(err.strip().splitlines()) == 1
+
+
+def test_u4_d1_out_goes_on_past_the_refusal(repo):
+    """u4 D1: an `out` repo is not refused for its state; this one's records folder holds no
+    queue, so the run stops at the queue's read, under that folder."""
+    r = repo("out")
+    seen = []
+    with pytest.raises(unattended.UnattendedError) as e:
+        unattended.run(r, None, fx=fx(seen))
+    rec = os.path.realpath(r.parent / "hold" / "repos" / "demo")
+    assert str(e.value) == f"queue: {rec}/relay/queue.yaml: FileNotFoundError"
+    assert seen == ["ps"] and not unattended.runs_dir(dict(os.environ)).exists()
 
 
 def test_rr5c_a6_own_goes_on_to_the_pins_refusals(repo):

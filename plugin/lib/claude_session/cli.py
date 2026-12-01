@@ -3246,7 +3246,10 @@ def build_parser() -> argparse.ArgumentParser:
     nt = sub.add_parser("unattended", help="the unattended loop: one claude -p builder per queue "
                                        "row, landed through the gate, to a stop")
     nsub = nt.add_subparsers(dest="unattended_verb", required=True, metavar="run|status|report")
-    nr = nsub.add_parser("run", help="run <repo>/relay/queue.yaml's rows in file order")
+    nr = nsub.add_parser("run", help="run <repo>/relay/queue.yaml's rows in file order",
+                         description="An out repo's queue and packets are read under its "
+                                     "records folder (git config agentik.records), its "
+                                     "worktrees, branches and land staying the repo's.")
     nr.add_argument("repo", help="the repo whose queue runs")
     nr.add_argument("--rows", metavar="A,B", help="only these row ids")
     nr.add_argument("--until", metavar="HH:MM", help="start no row at or past this time "
