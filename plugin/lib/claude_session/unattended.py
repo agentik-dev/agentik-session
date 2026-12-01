@@ -1,7 +1,7 @@
 """`agentik session unattended`: the unattended loop beside the relay.
 
-hq design/07 §2. `run` reads `<repo>/relay/queue.yaml` in the relay's
-schema and, for each row in file order, asks admission, stages a worktree, spawns one
+hq design/07 §2. `run` reads `<base>/relay/queue.yaml` in the relay's
+schema, the base being the repo, or its records folder where they are out (packet u4), and, for each row in file order, asks admission, stages a worktree, spawns one
 `claude -p` builder in it, reads its stream as it comes, and judges the row: `built
 <sha>`, `red <reason>`, `skip <reason>`, `refused <reason>` or `limit`. One JSON line per
 event goes to the run's `ledger.jsonl`; `status` reads the newest. Standard library,
@@ -32,9 +32,10 @@ from . import admission, gate, records, resolver, yamlsubset
 from .shellreader import _NEST, _SUB_OUT, _Bound, _sinks, commands  # g8a R9: the one walk
 
 QUEUE = Path("relay") / "queue.yaml"
-# Packet rr5c R7, the coordinating repo's entry 65 taken for the loop: as the relay's own line
-RECORDS_REFUSAL = (f"this repo keeps its records outside its clone (git config {records.KEY}); "
-                   "the loop does not run in such a repo yet")
+# Packet u4 D1, after rr5c R7: a repo whose records are neither `own` nor `out` in a folder
+# the loop can read is refused, in one line naming the state and the key.
+RECORDS_REFUSAL = ("this repo's records state is {state} (git config " + records.KEY + "); "
+                   "the loop runs only where they are own, or out in a folder it can read")
 CONTEXT_CEILING = 180000          # the builder profile's (hq NICE n3: never budget.context)
 STALL = 2700.0                    # the relay's watchdog
 POLL = 30.0
@@ -402,17 +403,34 @@ def _num(v) -> bool:
     return type(v) in (int, float) and v > 0
 
 
-def _packet_file(repo: Path, pk) -> str | None:
-    """The packet's real path: relative, inside the repo, a file; else None."""
+def base_of(repo: Path) -> Path:
+    """Packet u4 D1: the folder a run reads its queue and packets from, the repo for `own` and
+    its records folder for `out`; UnattendedError naming the state for any other answer, or
+    for an `out` folder the loop cannot read."""
+    a = records.answer(str(repo))
+    state = records.state(a)
+    if state == "own":
+        return repo
+    if state == "out":
+        top = Path(os.path.realpath(a["records"]))
+        if top.is_dir() and os.access(top, os.R_OK | os.X_OK):
+            return top
+    raise UnattendedError(RECORDS_REFUSAL.format(state=state))
+
+
+def _packet_file(base: Path, pk) -> str | None:
+    """The packet's real path: relative, inside the base (the repo, or its records folder),
+    a file; else None."""
     if not isinstance(pk, str) or not pk or os.path.isabs(pk):
         return None
-    real, top = os.path.realpath(repo / pk), os.path.realpath(repo)
+    real, top = os.path.realpath(base / pk), os.path.realpath(base)
     return real if real.startswith(top + os.sep) and os.path.isfile(real) else None
 
 
-def judge_row(p: dict, repo: Path, landed=frozenset()):
-    """(state, reason) for a row that does not run, else None: `refused` or `skip`. A `base`
-    or a `depends_on` id is good when it landed earlier in this run (`landed`)."""
+def judge_row(p: dict, base: Path, landed=frozenset()):
+    """(state, reason) for a row that does not run, else None: `refused` or `skip`. The packet
+    is read under `base` (packet u4 D3). A row's `base` or a `depends_on` id is good when it
+    landed earlier in this run (`landed`)."""
     rid = p["id"]
     if not isinstance(rid, str) or not ROW_ID.match(rid):
         return "refused", "id"
@@ -422,7 +440,7 @@ def judge_row(p: dict, repo: Path, landed=frozenset()):
         return "refused", "kind"
     if type(p["context"]) is int and p["context"] > CONTEXT_CEILING:
         return "refused", "context"
-    if _packet_file(repo, p["packet"]) is None:
+    if _packet_file(base, p["packet"]) is None:
         return "refused", "packet"
     if p["base"] not in (None, "main") and not (isinstance(p["base"], str) and p["base"] in landed):
         return "refused", "base"
@@ -830,10 +848,10 @@ def unbounded_item(lines: list) -> str | None:
     return None
 
 
-def early_word(p: dict, repo: Path) -> str | None:
+def early_word(p: dict, base: Path) -> str | None:
     """Packet u3 R7: why the row's turn will refuse it for its acceptance cell, else None;
-    a packet the row's turn refuses for its path is left to that turn."""
-    real = _packet_file(repo, p["packet"])
+    a packet the row's turn refuses for its path is left to that turn (u4 D3: under `base`)."""
+    real = _packet_file(base, p["packet"])
     if real is None:
         return None
     try:
@@ -1373,6 +1391,11 @@ class _Run:
     cur: _Row | None = None                          # the running row's tally
     noted: set = field(default_factory=set)          # u3 R2: the row's unlinked names
     rid: str | None = None
+    base: Path | None = None                         # u4 D1: the queue's folder; None is the repo
+
+    def packet_text(self, p) -> str:
+        """Packet u4 D3: the row's packet, read under the base, never the repo's copy."""
+        return ((self.base or self.repo) / p["packet"]).read_text(errors="replace")
 
     def unlinked(self, name: str) -> None:
         """Packet u3 R2: a `.venv*` directory a tree does not ignore; one log line a row."""
@@ -1476,7 +1499,7 @@ class _Run:
 
     def merge_file(self, p, sha: str, sid: str) -> Path:
         rid, path = p["id"], self.dir / f"{p['id']}.merge.txt"
-        h = heading((self.repo / p["packet"]).read_text(errors="replace"), rid) or p["packet"]
+        h = heading(self.packet_text(p), rid) or p["packet"]
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as fh:
             fh.write(f"Merge {rid}: {h}\n\nRow {rid}, packet {p['packet']}, built by {self.nid} "
@@ -1545,11 +1568,11 @@ class _Run:
     def do_row(self, p) -> str | None:
         """The row, start to end; the run's stop reason, or None to go on."""
         self.cur, self.rid, self.noted = None, p["id"], set()
-        j = judge_row(p, self.repo, self.landed)
+        j = judge_row(p, self.base, self.landed)
         if j:
             self.row(p, *j)
             return None
-        text = (self.repo / p["packet"]).read_text(errors="replace")
+        text = self.packet_text(p)
         try:
             lines = acceptance(text)
         except AcceptanceError as e:
@@ -1691,25 +1714,24 @@ def run(repo, keep=None, fx: Fx | None = None, stall: float = STALL, poll: float
     repo = Path(os.path.realpath(repo))
     if max_rows is not None and (type(max_rows) is not int or max_rows <= 0):
         raise UnattendedError(f"max-rows: {max_rows!r} is not a positive count")
-    if records.state(records.answer(str(repo))) != "own":    # rr5c R7: before any write or ps
-        raise UnattendedError(RECORDS_REFUSAL)
+    base = base_of(repo)                    # u4 D1, after rr5c R7: before any write or ps
     at, lp = refusals(repo, fx, until, land)
     try:
-        text = (repo / QUEUE).read_text()
+        text = (base / QUEUE).read_text()
     except (OSError, UnicodeDecodeError) as e:
-        raise UnattendedError(f"queue: {repo / QUEUE}: {e.__class__.__name__}") from None
+        raise UnattendedError(f"queue: {base / QUEUE}: {e.__class__.__name__}") from None
     pending: list = []
     rows = plan(read_queue(text), keep, pending.append)
     nid, d = new_run(fx.env, fx.now())
-    N = _Run(repo, nid, d, fx, stall, poll, land=lp, until=at, max_rows=max_rows)
+    N = _Run(repo, nid, d, fx, stall, poll, land=lp, until=at, max_rows=max_rows, base=base)
     N.record(START, pid=os.getpid())        # packet su4, R2: the loop's own pid, once
 
 
     for line in pending:
         N.log(line)
-    fx.say(f"{nid}: {len(rows)} rows from {repo / QUEUE}; ledger {d / 'ledger.jsonl'}")
+    fx.say(f"{nid}: {len(rows)} rows from {base / QUEUE}; ledger {d / 'ledger.jsonl'}")
     for p in rows:                                       # packet u3 R7: the early word
-        why = None if p["parked"] else early_word(p, repo)
+        why = None if p["parked"] else early_word(p, base)
         if why:
             fx.say(f"{p['id']}: its turn refuses it, {why}")
 
