@@ -1711,7 +1711,11 @@ def _build_band(d: Path, now: datetime, settings: dict, env=None) -> None:
     mx = _user_mix(env) if env is not None else None       # F5: the user layer's, each write
     if mx:
         settings = {**settings, "mix": mx, "mix_carry": _load_carry(d), "mix_out": {}}
-    store._write_private(d / BAND, json.dumps(bands(rows, now, settings), allow_nan=False) + "\n")
+    out = bands(rows, now, settings)
+    sub = subs(rows, now, settings["seeds"])        # packet al15c-band-words: each session's
+    if sub:
+        out = {**out, "subs": sub}
+    store._write_private(d / BAND, json.dumps(out, allow_nan=False) + "\n")
     if mx:
         try:
             _save_carry(d, settings["mix_carry"], settings["mix_out"], now)
@@ -1925,13 +1929,13 @@ def _week_part(v, now: datetime):
     return None if w is None else f"week resets {_weekday(v)} {w[0]}:{w[1]} {week_left(w[2], now)}"
 
 
-def _line_none(b: dict, now: datetime, head: str = "no 5h window", lane=None) -> list:
+def _line_none(b: dict, now: datetime, head: str = "no 5h window", lane=None, sub=None) -> list:
     """A `none` entry's parts (packet S43): `no 5h window · 7d P7% · resets N · week resets
     Ddd HH:MM (NdHh) · n helpers`, each left out with no figure (the time left, packet pl2
     R3); `until` first, else `resetsAt`,
     both the week's; the band (packet S44) is `status`'s since pl1. No countdown,
     ceiling, room or deferred. `head` is `5h no reading` on a five-hour login's week
-    (packet S51)."""
+    (packet S51). Packet al15c-band-words: `sub N` in the helpers' place when `sub` is given."""
     parts = [head]
     p7, running = _real(b.get("P7")), _real(b.get("running"))
     if p7 is not None:
@@ -1942,7 +1946,9 @@ def _line_none(b: dict, now: datetime, head: str = "no 5h window", lane=None) ->
         if part is not None:
             parts.append(part)
             break
-    if running is not None:                     # the band's word left (pl1 R1): `status`
+    if sub is not None:                         # packet al15c-band-words B1: this session's
+        parts.append(f"sub {sub}")
+    elif running is not None:                   # the band's word left (pl1 R1): `status`
         parts.append(_count(running, "helper", "helpers"))
     if lane:                                    # packet al5-band: after the helpers
         parts.append(lane)
@@ -2033,10 +2039,10 @@ def _api_no_constant(name):
 
 
 def api_part(texts, now: datetime) -> str | None:
-    """`3 api (2 explore, 1 review)` from the live records' texts: a record counts when its
-    schema is API_SCHEMA, its `ended` is present and null and its beat is within API_BEAT_S of
-    now; its agents are the entries of `running` with a type; records are summed; the types
-    by count, most first, then name. None when nothing counts."""
+    """`api 3` from the live records' texts: a record counts when its schema is API_SCHEMA,
+    its `ended` is present and null and its beat is within API_BEAT_S of now; its agents are
+    the entries of `running` with a type; records are summed. None when nothing counts. The
+    kinds left the band with packet al15c-band-words B2: `agents status` lists them."""
     now_ms = (now - _EPOCH) // timedelta(milliseconds=1)
     by: dict = {}
     for text in texts or []:
@@ -2054,14 +2060,47 @@ def api_part(texts, now: datetime) -> str | None:
             typ = a.get("type") if isinstance(a, dict) else None
             if isinstance(typ, str) and _API_TYPE.match(typ):
                 by[typ] = by.get(typ, 0) + 1
-    if not by:
-        return None
-    kinds = ", ".join(f"{n} {k}" for k, n in sorted(by.items(), key=lambda kv: (-kv[1], kv[0])))
-    return f"{sum(by.values())} api ({kinds})"
+    return f"api {sum(by.values())}" if by else None
+
+
+# ---- This session's helpers in flight, the band's `sub N` (packet al15c-band-words) ----
+SUBS_MAX = 64                       # sessions band.json's `subs` names, by id
+
+
+def subs(rows, now: datetime, seeds: dict) -> dict:
+    """{session: n}, each session's helpers in flight by `running`'s own rule (`_in_flight`:
+    no done, not aged out) over every line, a run matched to its session by its spawn line's
+    `agentId` or `tool_use_id`; a session with none is left out, at most SUBS_MAX by id. Pure."""
+    of: dict = {}
+    for r in rows:
+        sid = r.get("session") if r.get("kind") == "spawn" else None
+        if isinstance(sid, str) and sid:
+            for key in (_str(r.get("agentId")), _str(r.get("tool_use_id"))):
+                if key:
+                    of.setdefault(key, sid)
+    rs = runs(rows)
+    n: dict = {}
+    for r, _, _ in _in_flight(rs, lives(rs), now, seeds):
+        sid = of.get(r["agentId"] or "") or of.get(r["tool_use_id"] or "")
+        if sid:
+            n[sid] = n.get(sid, 0) + 1
+    return {k: n[k] for k in sorted(n)[:SUBS_MAX]}
+
+
+def sub_count(b, sid) -> int:
+    """band.json's `subs[sid]`, the band's `sub N`; 0 where the map, the key or a whole number
+    at or above 0 is missing (B4: what cannot be read draws 0, never a failure). The Mod's
+    subCount is its twin."""
+    of = b.get("subs") if isinstance(b, dict) else None
+    n = of.get(sid) if isinstance(of, dict) and isinstance(sid, str) else None
+    if isinstance(n, bool) or not isinstance(n, (int, float)) or not math.isfinite(n) \
+            or n < 0 or n != int(n):
+        return 0
+    return int(n)
 
 
 def band_line(b: dict, now: datetime | None = None, columns: int = 0,
-              api=None) -> str:
+              api=None, sub=None) -> str:
     """§3.5's line from band.json: `5h P% → peak% · resets HH:MM (h:mm) · helpers n/m ·
     d deferred · 7d P7%`, the mix's parts, `week resets Ddd HH:MM (NdHh)` from
     `week_resets`, then the age past 120 s (no mode's word since pl1). A part with no
@@ -2072,14 +2111,17 @@ def band_line(b: dict, now: datetime | None = None, columns: int = 0,
     string `none` draws `_line_none` instead, as does a `five_hour` one with no five-hour
     figure and no ceiling, under `5h no reading` (packet S51). Packet al5-band: `api`, the
     lane's live records' texts, draws `api_part` after the helpers part, or where it would
-    stand; with none counting the line is as before. admissionLine is its twin."""
+    stand; with none counting the line is as before. Packet al15c-band-words: `sub`, this
+    session's helpers in flight (`sub_count`), draws `sub N` in the helpers part's place, the
+    owner's band's form; with none given (the prompt hook's line, the model's) the login's
+    `helpers n/m` stands. admissionLine is its twin."""
     now = now or datetime.now(timezone.utc)
     lane = api_part(api, now) if api else None
     if b.get("window") == "none":
-        return clip(" · ".join(_line_none(b, now, lane=lane)), columns)
+        return clip(" · ".join(_line_none(b, now, lane=lane, sub=sub)), columns)
     P, peak, c = _real(b.get("P")), _real(b.get("peak")), _real(b.get("ceiling"))
     if b.get("window") == "five_hour" and P is None and c is None:
-        return clip(" · ".join(_line_none(b, now, "5h no reading", lane)), columns)
+        return clip(" · ".join(_line_none(b, now, "5h no reading", lane, sub)), columns)
     parts = ["5h no reading" if P is None
              else f"5h {_pct(P)}%" + (f" → {_pct(peak)}%" if peak is not None else "")]
     w, u = _wall(b.get("resetsAt")), _wall(b.get("until"))
@@ -2094,7 +2136,9 @@ def band_line(b: dict, now: datetime | None = None, columns: int = 0,
     elif w is not None:
         parts.append(f"resets {w[0]}:{w[1]} {left(w)}")
     running, room = _real(b.get("running")), _real(b.get("room"))
-    if running is not None and room is not None:
+    if sub is not None:                     # packet al15c-band-words B1, B3
+        parts.append(f"sub {sub}")
+    elif running is not None and room is not None:
         parts.append(f"helpers {_pct(running)}/{int(_pct(running)) + int(_pct(room))}")
     elif running is not None:
         parts.append(_count(running, "helper", "helpers"))

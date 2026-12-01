@@ -561,9 +561,9 @@ def test_api_part_draws_the_module_s_cases():
     for entry, recs, line in cases:
         assert admission.band_line(entry, now, api=_texts(recs)) == line, line
     lines = [c[2] for c in cases]
-    assert any(" · 3 api (2 explore, 1 review) · " in x for x in lines)
-    assert any(x.endswith(" · 1 api (1 review)") for x in lines)
-    assert any("4 api (2 explore, 2 review)" in x for x in lines)        # two records summed
+    assert any(" · api 3 · " in x for x in lines)
+    assert any(x.endswith(" · api 1") for x in lines)
+    assert any("api 4" in x for x in lines)        # two records summed
 
 
 def test_api_part_stands_after_the_helpers_part_in_each_form():
@@ -574,7 +574,7 @@ def test_api_part_stands_after_the_helpers_part_in_each_form():
                "beat": "2026-10-12T11:59:50Z", "ended": None}
         line = admission.band_line(entry, now, api=[json.dumps(rec)])
         helpers = re.search(r"helpers \d+/\d+|\d+ helpers?", pin).group(0)
-        assert line == pin.replace(helpers, helpers + " · 1 api (1 review)", 1)
+        assert line == pin.replace(helpers, helpers + " · api 1", 1)
 
 
 def test_api_none_draws_the_pin_s_line_in_all_three_forms():
@@ -604,7 +604,7 @@ def test_api_none_holds_what_the_mod_refuses_beats_of_other_digits_and_json_s_co
         rows = [t for t in texts if f'"queued": {const},' in t]
         assert len(rows) == 1, const
         assert admission.api_part(rows, now) is None
-        assert admission.api_part([rows[0].replace(const, "1")], now) == "1 api (1 review)"
+        assert admission.api_part([rows[0].replace(const, "1")], now) == "api 1"
     for entry, pin in forms:
         for recs in none[-6:]:
             assert admission.band_line(entry, now, api=_texts(recs)) == pin, recs
@@ -625,10 +625,10 @@ def test_api_part_counts_and_sums_records_read_from_a_folder(tmp_path):
     d.mkdir(parents=True)
     (d / "f1.json").write_text(_live())
     texts = admission.api_records(d)
-    assert admission.api_part(texts, datetime.now(UTC)) == "3 api (2 explore, 1 review)"
+    assert admission.api_part(texts, datetime.now(UTC)) == "api 3"
     (d / "f2.json").write_text(_live(running=[{"run": "r9", "type": "review"}]))
     texts = admission.api_records(d)
-    assert admission.api_part(texts, datetime.now(UTC)) == "4 api (2 explore, 2 review)"
+    assert admission.api_part(texts, datetime.now(UTC)) == "api 4"
 
 
 def test_api_part_folder_is_the_account_s_home_never_home_or_xdg(tmp_path):
@@ -674,7 +674,7 @@ def test_api_none_bounds_the_read_at_16_files_and_64_kb(tmp_path):
     (d / "notes.txt").write_text(_live())
     texts = admission.api_records(d)
     assert len(texts) == 16
-    assert admission.api_part(texts, datetime.now(UTC)) == "16 api (16 review)"
+    assert admission.api_part(texts, datetime.now(UTC)) == "api 16"
 
 
 def test_api_none_from_a_folder_that_cannot_be_read(tmp_path):
@@ -699,13 +699,82 @@ def test_api_none_the_prompt_hook_s_line_is_the_model_s_and_leaves_the_part_out(
     now = datetime.now(UTC)
     record({"kind": "reading", "rateLimits": lim(72, now + timedelta(hours=2))}, now)
     out = hooks.user_prompt_submit({"session_id": SID})["hookSpecificOutput"]["additionalContext"]
-    assert "5h 72% → " in out and " api (" not in out
+    assert "5h 72% → " in out and " · api " not in out
 
 
 def test_api_clip_cuts_the_line_at_80_columns_as_the_others_are():
     cases, _, _ = _api_fixture()
     _, _, now = _fixture()
-    entry, recs, line = next(c for c in cases if len(c[2]) > 80)
-    clipped = admission.band_line(entry, now, 80, api=_texts(recs))
-    assert len(clipped) == 80 and clipped == line[:79] + "…"
+    entry, recs, line = next(c for c in cases if len(c[2]) > 60)    # al15c: `api N` is short
+    clipped = admission.band_line(entry, now, 60, api=_texts(recs))
+    assert len(clipped) == 60 and clipped == line[:59] + "…"
     assert admission.band_line(entry, now, 200, api=_texts(recs)) == line
+
+
+# ---- Packet al15c-band-words: the owner's band says `sub N · api N`, this session's ----
+
+OTHER = "test-sess-9999-8888-7777"
+
+
+def _sub_cases() -> list:
+    """`SUB_CASES` from the module's test: [band.json, session, lane records, line] each."""
+    text = (HOOKS_DIR / ("session.test." + "ts")).read_text(encoding="utf-8")
+    return json.loads(re.search(r"^const SUB_CASES = '(.*)'$", text, re.M).group(1))
+
+
+def _theirs(t, aid, sid=OTHER):
+    return {**spawn(t, aid), "session": sid}
+
+
+def test_b1_b2_b3_python_draws_the_module_s_sub_cases():
+    _, _, now = _fixture()
+    cases = _sub_cases()
+    assert len(cases) >= 12
+    for raw, sid, recs, line in cases:
+        b = admission.session_band(raw, sid)
+        got = admission.band_line(b, now, api=_texts(recs), sub=admission.sub_count(raw, sid))
+        assert got == line, line
+    lines = [c[3] for c in cases]
+    assert any(" · sub 0 · " in x for x in lines) and any(" · sub 1 · " in x for x in lines)
+    assert any(" · sub 3 · api 2 · " in x for x in lines)                   # B3: sub, then api
+    assert any(x.endswith(" · sub 2 · api 2") for x in lines)               # the `none` form
+
+
+@pytest.mark.parametrize("raw,sid,n", [
+    (None, SID, 0), ({}, SID, 0), ({"subs": None}, SID, 0), ({"subs": {SID: 2}}, None, 0),
+    ({"subs": {SID: 2}}, SID, 2), ({"subs": {SID: 2.0}}, SID, 2), ({"subs": {SID: float("inf")}}, SID, 0),
+    ({"subs": {SID: True}}, SID, 0), ({"subs": {SID: -1}}, SID, 0), ({"subs": {SID: "2"}}, SID, 0),
+])
+def test_b4_sub_count_reads_0_from_what_cannot_be_read(raw, sid, n):
+    assert admission.sub_count(raw, sid) == n
+
+
+def test_b1_subs_counts_this_session_s_helpers_in_flight_while_another_session_runs_its_own():
+    seeds = rules.admission({})["seeds"]
+    theirs = [_theirs(at(12, 40), "o1"), _theirs(at(12, 41), "o2")]
+    assert admission.subs(theirs, NOW, seeds) == {OTHER: 2}                     # zero of ours
+    one = theirs + [spawn(at(12, 45), "h1")]
+    assert admission.subs(one, NOW, seeds) == {OTHER: 2, SID: 1}
+    three = one + [spawn(at(12, 46), "h2"), spawn(at(12, 47), "h3"), spawn(at(12, 48), "h4"),
+                   done(at(12, 50), "h2", 4)]
+    assert admission.subs(three, NOW, seeds) == {OTHER: 2, SID: 3}
+    old = [spawn(at(12) - timedelta(days=2), "h9")]  # aged out, as `running` ages it out
+    assert admission.subs(old, NOW, seeds) == {}
+    assert admission.band([reading(at(12, 50), 72, RESETS)] + old, NOW, rules.admission({}), tz=UTC)["running"] == 0
+
+
+def test_b1_band_json_carries_subs_and_the_owner_s_line_reads_this_session_s():
+    _write("ledger.jsonl", [_theirs(at(12, 40), "o1"), _theirs(at(12, 41), "o2"),
+                            spawn(at(12, 45), "h1"), spawn(at(12, 46), "h2"), spawn(at(12, 47), "h3")])
+    record({"kind": "reading", "rateLimits": lim(72)}, at(12, 53))
+    raw = band_file()
+    assert raw["subs"] == {OTHER: 2, SID: 3} and raw["running"] == 5        # the login's stays
+    line = admission.band_line(admission.session_band(raw, SID), NOW, sub=admission.sub_count(raw, SID))
+    assert line.endswith(" · sub 3") and "helpers" not in line
+    model = admission.band_line(admission.session_band(raw, SID), NOW)      # the model's line
+    assert re.search(r" · helpers 5/\d+$", model) and "sub " not in model
+
+
+def test_b1_no_helper_in_flight_writes_no_subs():
+    record({"kind": "reading", "rateLimits": lim(72)}, at(12, 53))
+    assert "subs" not in band_file()
