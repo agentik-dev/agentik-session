@@ -918,14 +918,29 @@ def _walk(text: str, bodies: list, quoted: list, opers: list, st: list, fa: int,
     """g8a R3, the one walk: each command of a text (`_here_scan`'s) and each part not read, in
     the line's order, a substitution's commands right after the command whose word holds them,
     read in a subshell's folder scope at the same level; with `follow` a first-level shell's
-    script is walked at level 1 after them. `st`, `fa`: the folder states (r1 R1)."""
+    script is walked at level 1 after them. `st`, `fa`: the folder states (r1 R1).
+    g8h R1: a body `cat > f` or `tee f` wrote at level 0 to a literal path is the script of a
+    later command of the line that runs that path (`ran`), read as `bash <<EOF`'s; the paths
+    written are the cache's `written`, emptied where a walk opens a line."""
     if depth > _NEST:
         raise _Bound(text[:80])
+    if depth == 0 and level == 0:
+        cache["written"] = {}
+    written = cache.setdefault("written", {})
     key = ("split", text, bash3, ticks)
     if key not in cache:
         cache[key] = _split(text, bash3, ticks, depth)
     subs, read, err = cache[key]
     walked, subshells, pipe = set(), [], []
+
+    def as_script(d):                     # a body as a shell reads it, placeholders handled
+        return bodies[d] if quoted[d] else re.sub(
+            r"\\([$`\\])|\\\n", lambda m: m.group(1) or "",
+            _SUB_RE.sub(_SUB_OUT, _body(cache, bodies[d], bash3, depth)[0]))
+
+    def ran(word, folder):                # g8h R4: the bodies written to the path a word names
+        p = _resolve(word, folder, env)
+        return "\n".join(written[p]) if p in written else None
 
     def put(w):
         w = _SUB_RE.sub(lambda m: subs[int(m.group(1))][0], w)
@@ -971,9 +986,9 @@ def _walk(text: str, bodies: list, quoted: list, opers: list, st: list, fa: int,
                 script = _SUB_RE.sub(_SUB_OUT, raw[i + 1 + k])
             elif kind == "in" and docs:
                 d = used = docs[-1]
-                script = bodies[d] if quoted[d] else re.sub(
-                    r"\\([$`\\])|\\\n", lambda m: m.group(1) or "",
-                    _SUB_RE.sub(_SUB_OUT, _body(cache, bodies[d], bash3, depth)[0]))
+                script = as_script(d)
+            elif kind == "file":          # g8h R3: `bash -eu f`, a file the line wrote
+                script = ran(args[k], st[fa][0])
             elif kind == "in" and strs:
                 why, wtext, strs = "piped", strs[-1], strs[:-1]
             elif kind == "in" and before in ("|", "|&") and pipe:
@@ -992,6 +1007,13 @@ def _walk(text: str, bodies: list, quoted: list, opers: list, st: list, fa: int,
             run = None if k is None or k + 1 >= len(args) else " ".join(args[k + 1:])
             if j is not None and k is None and before in ("|", "|&") and pipe:
                 why, wtext = "piped", " ".join(pipe)     # r1 F7: `... | timeout 5 sh`
+        if script is None and not why and name is not None and (
+                name in ("source", ".") or "/" in words[i]):     # g8h R3: `. f`, `./f`
+            ops = args[1:] if args[:1] == ["--"] else args
+            word = (ops[0] if ops else None) if name in ("source", ".") else words[i]
+            script = ran(word, st[fa][0]) if word else None
+            if script is not None and level >= 1:
+                why, wtext, script = "below", script, None
         if said is not None:
             why, wtext = "eval", said
         yield _Step("", pre=words[:i], name=name, args=args, outs=outs, heres=heres, mine=mine,
@@ -1005,6 +1027,11 @@ def _walk(text: str, bodies: list, quoted: list, opers: list, st: list, fa: int,
                 yield _Step("data", text=bodies[d], level=level)
         for t in strs:                    # r1 F7: a here-string's word, as a body
             yield _Step("data", text=t, level=level)
+        if docs and level == 0 and name in ("cat", "tee"):    # g8h R2: the body, to a file
+            to = ([o.strip("`") for o in outs] if all(a == "-" for a in args) else []) \
+                if name == "cat" else [a for a in args if not a.startswith("-")]
+            for p in filter(None, (_resolve(w, st[fa][0], env) for w in to)):
+                written.setdefault(p, []).append(as_script(docs[-1]))
         pipe.append(" ".join(words + mine + strs))
         st0, fa0 = st, fa
         if name in _CDS:                  # r1 R1: behind a reserved word a `cd` may not run, so

@@ -135,7 +135,7 @@ def test_r5_a_heredoc_in_the_body_is_below_and_unread(box):
     cmds, unread = shellreader.commands("cat > run.sh " + body + "\nbash run.sh", str(box.p),
                                         box.env)
     assert ("bash", 1) in [(c.name, c.level) for c in cmds]
-    assert ("below", "echo x\n") in [(u.why, u.text) for u in unread]
+    assert ("below", "echo x") in [(u.why, u.text) for u in unread]
 
 
 # ---- R6: not covered ----------------------------------------------------------------------------
@@ -183,5 +183,7 @@ def test_r1_the_other_readers(box):
         ("write", str(box.p / "run.sh")), ("remove", None)]
     assert shellreader.bash_targets(L9_SWEEP, str(box.a), box.env) == [
         ("write", str(box.a / "s.sh"))]
-    why = unattended.unbounded("cat > m.sh <<'EOF'\nmake x\nEOF\nbash m.sh")
-    assert why.startswith("it runs `make`"), why
+    why = unattended.unbounded("cat > m.sh <<'EOF'\nmake x\nEOF\nbash m.sh")   # no folder:
+    assert why.startswith("a heredoc's body or a here-string holds `make`"), why  # data, as at
+    why = unattended.unbounded("cat > /tmp/g8/m.sh <<'EOF'\nmake x\nEOF\nbash /tmp/g8/m.sh")
+    assert why.startswith("it runs `make`"), why                     # the pin; a path: read
