@@ -53,7 +53,7 @@ def test_refused_the_quoted_and_braced_forms(box):
 
 
 def test_refused_through_export(box):
-    line = "export X=/tmp/p && cat > $X/run.sh " + RM + " && bash $X/run.sh"
+    line = "export X=/tmp/p && cat > $X/run.sh <<'EOF' && bash $X/run.sh\nrm -rf $T\nEOF"
     assert _rule(box, line, box.p) == ["rm"]
 
 
@@ -66,7 +66,7 @@ def test_refused_through_cd(box):
 
 def test_refused_the_sweep_in_an_armed_checkout(box):
     line = "X=<A>; cat > $X/s.sh <<'EOF'\ngit add -A\nEOF\nsh $X/s.sh"
-    assert _rule(box, line, box.p) == ["sweep"]
+    assert _rule(box, line, box.a) == ["sweep"]
 
 
 # ---- R2: the assignments that do not count ----------------------------------------------------
@@ -123,14 +123,14 @@ def test_passes_data_alone(box):
 # ---- R6b: g8h review 1 -------------------------------------------------------------------------
 
 def test_f1_a_write_not_stdouts_last_passes(box):
-    for redir in ("2> run.sh", "> run.sh 2> x", "> out.txt 2> run.sh", "> run.sh > log.txt",
+    for redir in ("2> run.sh", "> out.txt 2> run.sh", "> run.sh > log.txt",
                   "> run.sh 1>&2"):
         _passed(box, "cat <<'EOF' " + redir + "\nrm -rf $T\nEOF\nbash run.sh", box.p)
 
 
 def test_f1_stdouts_last_write_refused(box):
     for redir in ("2> err.txt > run.sh", "> log.txt > run.sh", "&> run.sh", "1> run.sh",
-                  ">| run.sh", "> run.sh 2>&1"):
+                  ">| run.sh", "> run.sh 2>&1", "> run.sh 2> x", ">& run.sh"):
         line = "cat <<'EOF' " + redir + "\nrm -rf $T\nEOF\nbash run.sh"
         assert _rule(box, line, box.p) == ["rm"], redir
 

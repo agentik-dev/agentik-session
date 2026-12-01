@@ -57,6 +57,11 @@ _SUB_PH = "__g8_sub_%d__"                  # g8a R6: a substitution, out of its 
 _SUB_RE = re.compile(r"__g8_sub_(\d+)__")
 _SUB_OUT = "$__g8_out"                     # a substitution's output, in the script it feeds
 _PH_ANY = re.compile(r" ?__g3_heredoc_(\d+)__ ?")
+_FOLLOW_BOUND = 64                         # g8h2 F3: writes and runs a line's walk follows
+_VAR_LEAD = re.compile(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))(?=/|\Z)")
+_SETS = re.compile(r"([A-Za-z_]\w*)(?:\[[^]]*\])?\+?=")    # an assignment, an array's or `+=`
+_DECLARES = frozenset({"local", "declare", "typeset", "readonly", "export", "let"})
+_READS_INTO = frozenset({"read", "mapfile", "readarray", "unset", "for", "select", "getopts"})
 _NEST = 32                                 # g8a R6: substitutions nested, at most
 _CDS = frozenset({"cd", "pushd", "popd"})      # in backticks, no move of the line's folder
 _PY = re.compile(r"python[0-9.]*\Z")
@@ -195,7 +200,8 @@ def _commands(text: str, bash3: bool = False, ticks: bool = True, ops: bool = Fa
     one, is no subshell's edge (r2 F2), in backticks too (r3 F1); a quoted or escaped one is a
     word (r2 F1), and a quoted or escaped backtick opens nothing (r3 F1).
     `ops` (g8a R7): each yield gains the operator before it and the command's read
-    redirections, [(operator, word)].
+    redirections, [(operator, word)]; g8h2 F1: and its write redirections in order,
+    [(descriptor or None, operator, word, or None for a `>&` that copies a descriptor)].
     A bare `{` right after `function NAME` starts a new command, as `NAME()`'s paren does (nw8),
     after words of `_LEAD` alone too (nw9)."""
     masked = _mask(text, bash3, ticks)
@@ -204,19 +210,19 @@ def _commands(text: str, bash3: bool = False, ticks: bool = True, ops: bool = Fa
     lex.whitespace = " \t\r"
     lex.whitespace_split = True
     words, outs, expect, before, ins = [], [], None, None, []
+    wr, fd = [], None
     cases: list = []                      # per open `case`: `head`, `pattern` or `body`
     ticks = 0                             # the real backticks read so far
     for tok in lex:
         if tok and set(tok) <= set(_PUNCT):
             for op in _OPS.findall(tok):
                 if op in _WRITE_OPS or op in _READ_OPS:
-                    if words and words[-1].isdigit():
-                        words.pop()               # `2>`: the descriptor, not a word
-                    expect = op
+                    fd = words.pop() if words and words[-1].isdigit() else None
+                    expect = op                   # `2>`: the descriptor, not a word
                     continue
                 if words or outs:
-                    yield (words, outs, before, ins) if ops else (words, outs)
-                words, outs, expect, before, ins = [], [], None, op, []
+                    yield (words, outs, before, ins, wr) if ops else (words, outs)
+                words, outs, expect, before, ins, wr = [], [], None, op, [], []
                 if cases and cases[-1] == "pattern" and op in "()":
                     if op == ")":
                         cases[-1] = "body"        # the pattern ends; its paren is no edge
@@ -224,13 +230,16 @@ def _commands(text: str, bash3: bool = False, ticks: bool = True, ops: bool = Fa
                 if cases and cases[-1] == "body" and op in _CASE_NEXT:
                     cases[-1] = "pattern"
                 elif op in "()":              # a subshell's bounds: its folder ends at `)`
-                    yield (op, None, before, []) if ops else (op, None)
+                    yield (op, None, before, [], []) if ops else (op, None)
             continue
         raw, tok = tok, tok.translate(_UNMASK)    # in `raw` a backtick is a real one
         ticks += raw.count("`")
         if expect is not None:
             if expect in _WRITE_OPS and not (expect == ">&" and (tok.isdigit() or tok == "-")):
                 outs.append(tok)
+                wr.append((fd, expect, tok))
+            elif expect == ">&":
+                wr.append((fd, expect, None))
             elif ops and expect in _READ_OPS:
                 ins.append((expect, tok))
             expect = None
@@ -239,8 +248,8 @@ def _commands(text: str, bash3: bool = False, ticks: bool = True, ops: bool = Fa
             end = lex.instream.tell()     # past the word, and past its one ending character
             end -= 1 + (masked[end - 1:end] in " \t\r" + _PUNCT)
             if masked[end - 1:end + 1] in (" {", "\t{", "\r{"):    # neither quoted nor escaped
-                yield (words, outs, before, ins) if ops else (words, outs)
-                words, outs, before, ins = [], [], None, []
+                yield (words, outs, before, ins, wr) if ops else (words, outs)
+                words, outs, before, ins, wr = [], [], None, [], []
         if not outs and (tok == "case" and all(w in _LEAD for w in words) or
                          raw.endswith("`case") and (ticks - raw[-4:].count("`")) % 2):
             cases.append("head")          # r3 F1: a `case` glued to its opening backtick too
@@ -252,7 +261,7 @@ def _commands(text: str, bash3: bool = False, ticks: bool = True, ops: bool = Fa
             cases[-1] = "pattern"
         words.append(tok)
     if words or outs:
-        yield (words, outs, before, ins) if ops else (words, outs)
+        yield (words, outs, before, ins, wr) if ops else (words, outs)
 
 
 def _resolve(word: str, cwd, env) -> str | None:
@@ -912,6 +921,42 @@ def _script(args: list):
     return "file", i
 
 
+def _stdout(wr: list):
+    """g8h2 F1: (operator, word) of the redirection stdout ends at, of `_commands`' write
+    redirections in order; word None where it copies a descriptor; None where there is none."""
+    last = None
+    for fd, op, word in wr:
+        if op in ("&>", "&>>") or op == ">&" and fd is None and word is not None:
+            last = (op, word)             # stdout and stderr both (`&>`, `>& f`)
+        elif (fd or ("0" if op == "<>" else "1")) == "1":
+            last = (op, word)             # `>f`, `1>>f`, `>|f`; `1>&2`, `>&2`: word None
+    return last
+
+
+def _sets(name, pre: list, args: list, lead: bool, top: bool) -> list:
+    """g8h2 R2: [(variable, value, or None where it is set otherwise)] of one command at level 0.
+    `top`: the line's own shell (depth 0, no subshell, group or function body, no pipeline
+    stage, not backgrounded). A command of plain assignments alone and `export X=v` there set
+    X to v where v expands nothing; any other assignment the walk sees leaves X unfollowed."""
+    plain = lambda v: not any(c in v for c in "$`*?[~\0")    # noqa: E731
+    if name is None and not lead and pre and all(_ASSIGN.match(w) for w in pre):
+        return [(w.partition("=")[0], w.partition("=")[2] if top and plain(
+            w.partition("=")[2]) else None) for w in pre]
+    out = [(m.group(1), None) for m in map(_SETS.match, pre) if m]
+    if name == "export" and top and not pre and not any(a.startswith(("-", "+")) for a in args):
+        out += [(w.partition("=")[0], w.partition("=")[2] if plain(w.partition("=")[2])
+                 else None) for w in args if _ASSIGN.match(w)]
+    elif name in _DECLARES:
+        out += [(m.group(1), None) for m in map(_SETS.match, args) if m]
+        out += [(a, None) for a in args if a.isidentifier() and name != "export"]
+    elif name in _READS_INTO:
+        out += [(a, None) for a in (args[:1] if name in ("for", "select") else args)
+                if a.isidentifier()]
+    elif name == "printf" and "-v" in args[:-1]:
+        out.append((args[args.index("-v") + 1], None))
+    return out
+
+
 def _walk(text: str, bodies: list, quoted: list, opers: list, st: list, fa: int, env,
           level: int, bash3: bool, ticks: bool, cache: dict, depth: int = 0,
           follow: bool = False):
@@ -921,26 +966,39 @@ def _walk(text: str, bodies: list, quoted: list, opers: list, st: list, fa: int,
     script is walked at level 1 after them. `st`, `fa`: the folder states (r1 R1).
     g8h R1: a body `cat > f` or `tee f` wrote at level 0 to a literal path is the script of a
     later command of the line that runs that path (`ran`), read as `bash <<EOF`'s; the paths
-    written are the cache's `written`, emptied where a walk opens a line."""
+    written are the cache's `written`, emptied where a walk opens a line.
+    g8h2 R1: there a word `$X` or `${X}`, alone or a path's leading part, resolves through the
+    value the line gave X by `_sets` before it (`vars`), and so does `cd $X`'s (R3); F2: a `>`
+    replaces the bodies held for a path, `>>` and `tee -a` add; F3: past `_FOLLOW_BOUND` writes
+    and runs on the line, the rest is read as before g8h."""
     if depth > _NEST:
         raise _Bound(text[:80])
     if depth == 0 and level == 0:
-        cache["written"] = {}
+        cache["written"], cache["vars"], cache["follows"] = {}, {}, [0]
     written = cache.setdefault("written", {})
+    vars_, follows = cache.setdefault("vars", {}), cache.setdefault("follows", [0])
     key = ("split", text, bash3, ticks)
     if key not in cache:
         cache[key] = _split(text, bash3, ticks, depth)
     subs, read, err = cache[key]
-    walked, subshells, pipe = set(), [], []
+    walked, subshells, pipe, groups = set(), [], [], 0
 
     def as_script(d):                     # a body as a shell reads it, placeholders handled
         return bodies[d] if quoted[d] else re.sub(
             r"\\([$`\\])|\\\n", lambda m: m.group(1) or "",
             _SUB_RE.sub(_SUB_OUT, _body(cache, bodies[d], bash3, depth)[0]))
 
+    def var(word):                        # g8h2 R1: `$X/f` through the line's X
+        m = _VAR_LEAD.match(word or "")
+        v = vars_.get(m.group(1) or m.group(2)) if m else None
+        return word if v is None else v + word[m.end():]
+
     def ran(word, folder):                # g8h R4: the bodies written to the path a word names
-        p = _resolve(word, folder, env)
-        return "\n".join(written[p]) if p in written else None
+        p = _resolve(var(word), folder, env)
+        if p not in written or follows[0] >= _FOLLOW_BOUND:
+            return None
+        follows[0] += 1
+        return "\n".join(written[p])
 
     def put(w):
         w = _SUB_RE.sub(lambda m: subs[int(m.group(1))][0], w)
@@ -950,7 +1008,7 @@ def _walk(text: str, bodies: list, quoted: list, opers: list, st: list, fa: int,
         for t in texts:
             yield from _walk(t, bodies, quoted, opers, list(st), fa, env, level, bash3, ticks,
                              cache, depth + 1, follow)
-    for words, outs, before, ins in read:
+    for n, (words, outs, before, ins, wr) in enumerate(read):
         if outs is None:                  # r1 F1, r2 F3: a subshell's `cd` and pushd end with it
             if words == "(":
                 subshells.append((st, fa))
@@ -1028,14 +1086,31 @@ def _walk(text: str, bodies: list, quoted: list, opers: list, st: list, fa: int,
         for t in strs:                    # r1 F7: a here-string's word, as a body
             yield _Step("data", text=t, level=level)
         if docs and level == 0 and name in ("cat", "tee"):    # g8h R2: the body, to a file
-            to = ([o.strip("`") for o in outs] if all(a == "-" for a in args) else []) \
-                if name == "cat" else [a for a in args if not a.startswith("-")]
-            for p in filter(None, (_resolve(w, st[fa][0], env) for w in to)):
-                written.setdefault(p, []).append(as_script(docs[-1]))
+            if name == "tee":
+                to = [a for a in args if not a.startswith("-")]
+                add = any(a == "--append" or a[:1] == "-" and a[1:2] != "-" and "a" in a
+                          for a in args)  # F2: `tee -a` adds, `tee` replaces
+            else:                         # F1: stdout's last redirection alone writes
+                last = _stdout(wr) if all(a == "-" for a in args) else None
+                ok = last is not None and last[1] is not None and not _PH_RE.match(last[1])
+                to = [put(last[1]).strip("`")] if ok else []
+                add = ok and last[0] in (">>", "&>>", "<>")    # F2: `>>` adds, `>` replaces
+            for p in filter(None, (_resolve(var(w), st[fa][0], env) for w in to)):
+                if follows[0] < _FOLLOW_BOUND:
+                    follows[0] += 1
+                    written[p] = (written.get(p, []) if add else []) + [as_script(docs[-1])]
+        if level == 0:                    # g8h2 R2: what the line's shell holds in X now
+            nxt = read[n + 1][2] if n + 1 < len(read) else None
+            top = (depth == 0 and not subshells and not groups and nxt not in ("|", "|&", "&")
+                   and before not in ("|", "|&"))
+            for x, v in _sets(name, words[:i], args, lead, top):
+                vars_[x] = v if vars_.get(x, "") is not None else None
+        groups += words[:i].count("{") - (name == "}")
         pipe.append(" ".join(words + mine + strs))
         st0, fa0 = st, fa
         if name in _CDS:                  # r1 R1: behind a reserved word a `cd` may not run, so
-            moved = [_move(name, args, s, env) for s in st]    # it adds a folder, replaces none
+            moved = [_move(name, [var(a) for a in args], s, env) for s in st]    # it adds a
+                                          # folder, replaces none; g8h2 R3: `cd $X` moves
             st, fa = _states(st + moved, len(st) + fa) if lead else _states(moved, fa)
         walked.update(ids)
         yield from under([t for k in ids for t in subs[k][1]], st0, fa0)
@@ -1053,7 +1128,7 @@ def _walk(text: str, bodies: list, quoted: list, opers: list, st: list, fa: int,
                      st, fa)
     if err is not None:
         yield _Step("split", text=put(text), err=err, level=level, top=depth == 0,
-                    first=depth == 0 and all(outs is None for _, outs, _, _ in read))
+                    first=depth == 0 and all(outs is None for _, outs, _, _, _ in read))
 
 
 def _body(cache: dict, body: str, bash3: bool, depth: int) -> tuple:
