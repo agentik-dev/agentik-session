@@ -14,16 +14,18 @@ Read the machine first:
 agentik session machine status
 ```
 
-It prints the cores, the load, memory and its pressure, each disk's free
-space, the gate's running and queued jobs and the three largest consumers.
+It prints cores, load, memory, disks, the gate's jobs and the largest
+consumers.
 `agentik session machine fits --cpu N --mem MB` exits 0 where a run fits now,
-else 75 with the why.
+else 75 and why.
 
 - Run a build through `agentik session gate run`; it holds every `make`.
   Size a heavy job: `--cpu N --mem MB` (a JVM's heap: `--jvm`); it reads
   its grant in `AGENTIK_CPUS`, `AGENTIK_MEM_MB`.
 - Never clean by hand: `agentik session machine reclaim --dry-run` lists what
   is safe to free and its command, never yours to run; `person` is the owner's.
+  `machine reclaim` runs what the owner unlocked as one gate job. The gate
+  queues it under the disk floor.
 - Never loop on a `sleep` to wait for room: queue the run and hand back.
-- For a retry of your own tool's call (a 429), wait `machine.backoff(attempt,
-  retry_after)` seconds, at most `machine.ATTEMPTS` tries.
+- A 429 to your own tool's call: wait `machine.backoff(attempt, retry_after)`
+  seconds, at most `machine.ATTEMPTS` tries.
