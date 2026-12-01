@@ -18,6 +18,8 @@ import pytest
 
 from claude_session import gate, resolver
 
+from conftest import quiet_gate
+
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "plugin" / "lib" / "agentik-session"
 SCRUB = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "CLAUDE_CODE_SESSION_ID", gate.JOB_MARK,
@@ -54,6 +56,7 @@ class Crate:
                          "GIT_CONFIG_NOSYSTEM": "1", "LAND_ORDER": str(self.order),
                          "TMPDIR": str(tmp)})
         self.root = resolver.state_dir(self.env)
+        quiet_gate(tmp)            # hw10-reclaim-run build 3: this HOME's runner meets no guard
         self.name = name
         self.repo = tmp / name
         self.bare = tmp / (name + ".git")

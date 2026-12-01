@@ -18,6 +18,8 @@ import tempfile
 import time
 import unittest
 
+from conftest import quiet_gate
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNNER = os.path.join(ROOT, "plugin", "lib", "agentik-session")
 LAND_PY = os.path.join(ROOT, "plugin", "lib", "claude_session", "land.py")
@@ -67,6 +69,9 @@ class LandCase(unittest.TestCase):
         # make's own variables stay: a landing inside a `make` run has to shrug them off (F7).
         for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "CLAUDE_CODE_SESSION_ID"):
             self.env.pop(name, None)
+        # hw10-reclaim-run build 3: the runner (d) starts reads this HOME, which conftest's
+        # temp root is not; the quiet gate keeps this Mac's load from holding its jobs.
+        quiet_gate(self.tmp)
         self.new_repo("scratch")
         self.message = os.path.join(self.tmp, "merge-message")
         # land2 R3: line 1 is `Merge <branch>: ` and text; land() writes one for its branch.
