@@ -1,0 +1,231 @@
+"""Packet hw10-reclaim-run: `machine reclaim` queues the cleanups the owner unlocked as one gate
+job, light and priority, which the disk and pressure guards never hold, and the gate queues it
+itself when the disk guard holds an entry. Each test builds its world in a temp folder: the
+worktrees are a temp repo's, the gate's queue a temp state root's, `go` a fake runner's; no test
+reads the live state, sizes a live folder or removes anything outside its temp folder."""
+import json
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from claude_session import gate, machine, resolver
+from conftest import calm_snapshot
+from test_gate import ENV
+from test_hw8_reclaim_print import OLD, _probe, _world, run, verb  # noqa: F401 - the fixture
+from test_s47 import T0, W
+
+LOW = [{"mount": "/", "free_gb": 10.0, "holds": ["job"]}]
+
+
+def _root():
+    return resolver.state_dir(dict(os.environ))
+
+
+def _branches(repo):
+    out = subprocess.run(["git", "-C", str(repo), "branch", "--format=%(refname:short)"],
+                         capture_output=True, text=True, check=True).stdout
+    return set(out.split())
+
+
+@pytest.fixture
+def queued(verb, monkeypatch):
+    spawned = []
+    monkeypatch.setattr(gate, "spawn_serve", lambda root, popen=None: spawned.append(root))
+    monkeypatch.delenv(gate.JOB_MARK, raising=False)
+    verb["spawned"] = spawned
+    return verb
+
+
+# ---- R1: the verb --------------------------------------------------------------------------
+
+def test_r1_empty(queued):
+    rc, out, err = run("machine", "reclaim")
+    assert rc == 0, err
+    lines = out.splitlines()
+    assert lines[-1] == "nothing unlocked: gate.reclaim_unattended is empty"
+    assert "by hand: go-cache: go clean -cache" in lines
+    assert any(x.startswith("by hand: merged-worktree: git -C ") for x in lines)
+    assert gate.entries(_root()) == [] and queued["spawned"] == []
+
+
+def test_r1_queue(queued):
+    queued["key"]("[merged-worktree]")
+    rc, out, err = run("machine", "reclaim")
+    assert rc == 0, err
+    lines = out.splitlines()
+    assert lines[-1].startswith("queued ")
+    gid = lines[-1].split()[1]
+    assert "by hand: go-cache: go clean -cache" in lines
+    assert any(x.startswith("by hand: gate-results: rm -rf ") for x in lines)
+    assert not any(x.startswith("by hand: merged-worktree") for x in lines)
+    (e,) = gate.entries(_root())
+    assert e["id"] == gid and e["light"] is True and e["priority"] is True
+    assert e["reclaim"] is True and tuple(e["command"][-3:]) == gate.RECLAIM_WORDS
+    assert e["wall"] <= gate.LIGHT_WALL and len(queued["spawned"]) == 1
+    rc, out, err = run("machine", "reclaim")
+    assert rc == 0 and out.splitlines()[-1] == f"open {gid}", err
+    assert [x["id"] for x in gate.entries(_root())] == [gid]
+    for p in ("landed", "ahead", "dirty"):
+        assert (queued["wts"] / p).exists()
+    rc, _, err = run("machine", "reclaim", "--run", "--dry-run")
+    assert rc == 2
+
+
+# ---- R2: --run -----------------------------------------------------------------------------
+
+def test_r2_outside(queued, monkeypatch):
+    queued["key"]("[merged-worktree, gate-results]")
+    rc, out, err = run("machine", "reclaim", "--run")
+    assert rc == 2 and out == "" and "gate" in err
+    plain = gate.enqueue(_root(), str(queued["repo"]), ["a", "x"], ENV, [], 60, "", None, T0)
+    monkeypatch.setenv(gate.JOB_MARK, plain["id"])           # a job, not the reclaim job
+    rc, out, _ = run("machine", "reclaim", "--run")
+    assert rc == 2 and out == ""
+    for p in (queued["wts"] / "landed", queued["old"]):
+        assert p.exists()
+
+
+def test_r2_only_unlocked(queued, monkeypatch):
+    queued["key"]("[merged-worktree]")
+    e, state = gate.reclaim_enqueue(_root(), {}, T0)
+    assert state == "queued"
+    monkeypatch.setenv(gate.JOB_MARK, e["id"])
+    rc, out, err = run("machine", "reclaim", "--run")
+    assert rc == 0, err
+    wts = queued["wts"]
+    assert not (wts / "landed").exists()
+    for p in (wts / "ahead", wts / "dirty", queued["old"], queued["new"], queued["cache"],
+              queued["transcripts"]):
+        assert p.exists(), p
+    assert "landed" in _branches(queued["repo"])
+    lines = out.splitlines()
+    assert lines[0].startswith(f"merged-worktree {wts / 'landed'} ")
+    assert lines[0].endswith(" removed") and len(lines) == 2
+    assert lines[-1].startswith("reclaim: 1 removed, 0 refused, ") and lines[-1].endswith(
+        " GB freed")
+
+
+# ---- R3: checked at the act ----------------------------------------------------------------
+
+def test_r3_race(tmp_path):
+    w = _world(tmp_path)
+    probe = _probe(tmp_path, w["now"])
+    rows = machine.consumers(w["roots"], probe=probe, cleanups=True)
+    (w["wts"] / "landed" / "late.txt").write_text("late\n")
+    said, pruned = [], []
+    rc = machine.reclaim_run(w["roots"], ["merged-worktree"], prune=lambda: pruned.append(1),
+                             probe=probe, rows=rows, log=said.append)
+    assert rc == 0 and (w["wts"] / "landed").exists() and pruned == []
+    assert said[0].startswith(f"merged-worktree {w['wts'] / 'landed'} ")
+    assert " refused: " in said[0] and "dirty" in said[0]
+    assert said[-1].startswith("reclaim: 0 removed, 1 refused, ")
+
+
+def test_r3_kinds(tmp_path):
+    w = _world(tmp_path)
+    root = w["gate"].parent
+    for d, ended in ((w["old"], w["now"] - OLD), (w["new"], w["now"])):
+        (d / "result.json").write_text(json.dumps({"id": d.name, "ended": ended, "exit": 0}))
+    os.utime(w["old"], (w["now"] - OLD, w["now"] - OLD))
+    calls, said = [], []
+
+    def runner(argv, timeout):
+        calls.append(list(argv))
+        return 0, ""
+    rc = machine.reclaim_run(w["roots"], ["gate-results", "go-cache"],
+                             prune=lambda: gate._prune(root, w["now"]),
+                             probe=_probe(tmp_path, w["now"]), runner=runner, log=said.append)
+    assert rc == 0, said
+    assert not w["old"].exists() and w["new"].exists() and w["cache"].exists()
+    assert calls == [["go", "clean", "-cache"]]
+    assert (w["wts"] / "landed").exists()
+    assert sorted(x.split()[0] for x in said[:-1]) == ["gate-results", "go-cache"]
+    assert said[-1].startswith("reclaim: 2 removed, 0 refused, ")
+    said.clear()
+    rc = machine.reclaim_run(w["roots"], ["go-cache"], prune=lambda: None,
+                             probe=_probe(tmp_path, w["now"]),
+                             runner=lambda argv, timeout: (1, "no go here\n"), log=said.append)
+    assert rc == 1 and said[-1].startswith("reclaim: 0 removed, 0 refused, ")
+
+
+# ---- R5: the guards ------------------------------------------------------------------------
+
+@pytest.fixture
+def ww(tmp_path):
+    return W(tmp_path)
+
+
+def _snap(**over):
+    return lambda paths: calm_snapshot(**over)
+
+
+def test_r5_guards(ww):
+    ww.plan = {"a": (10, 0)}
+    r, _ = gate.reclaim_enqueue(ww.root, ENV, ww.t)
+    a = gate.enqueue(ww.root, ww.dir("one"), ["a", "x"], ENV, [], 5400, "", None, ww.t)
+    gate.serve(ww.root, ww.fx(snapshot=_snap(
+        disks=LOW, memory={"total_mb": 65536, "pressure": "warn"})))
+    got = ww.result(r["id"])
+    assert got["started"] == T0 and got["exit"] == 0 and "over" not in got
+    held = ww.result(a["id"])
+    assert held["started"] == T0 + gate.HOLD_MAX and "disk" in held["over"]
+    assert "pressure" in held["over"]
+
+
+# ---- R6: the gate queues it ----------------------------------------------------------------
+
+def _reclaims(w):
+    return [s for s in w.spawned if tuple(s[0][-3:]) == gate.RECLAIM_WORDS]
+
+
+def test_r6_trigger(ww):
+    ww.user("gate:\n  reclaim_unattended: [merged-worktree]\n")
+    ww.plan = {"a": (10, 0)}
+    a = gate.enqueue(ww.root, ww.dir("one"), ["a", "x"], ENV, [], 5400, "", None, ww.t)
+    gate.serve(ww.root, ww.fx(snapshot=_snap(disks=LOW)))
+    assert len(_reclaims(ww)) == 1
+    said = [x for x in ww.logs if x.startswith("reclaim queued ")]
+    assert len(said) == 1 and said[0].endswith(f": the disk guard holds {a['id']}")
+    assert ww.result(a["id"])["started"] == T0 + gate.HOLD_MAX
+
+
+def test_r6_trigger_none_with_the_list_empty(ww):
+    ww.plan = {"a": (10, 0)}
+    gate.enqueue(ww.root, ww.dir("one"), ["a", "x"], ENV, [], 5400, "", None, ww.t)
+    gate.serve(ww.root, ww.fx(snapshot=_snap(disks=LOW)))
+    assert _reclaims(ww) == [] and not [x for x in ww.logs if x.startswith("reclaim")]
+
+
+def test_r6_trigger_none_after_a_recent_reclaim(ww):
+    ww.user("gate:\n  reclaim_unattended: [merged-worktree]\n")
+    ww.plan = {"a": (10, 0)}
+    gid = "20270115-080000-90"
+    gate.entry_dir(ww.root, gid).mkdir(parents=True)
+    gate.result_path(ww.root, gid).write_text(json.dumps({
+        "id": gid, "command": ["agentik-session", *gate.RECLAIM_WORDS], "exit": 0,
+        "started": T0 - 200, "ended": T0 - 100}))
+    gate.enqueue(ww.root, ww.dir("one"), ["a", "x"], ENV, [], 5400, "", None, ww.t)
+    gate.serve(ww.root, ww.fx(snapshot=_snap(disks=LOW)))
+    assert _reclaims(ww) == []
+
+
+def test_r6_trigger_once_more_after_the_hour(ww):
+    ww.user("gate:\n  reclaim_unattended: [merged-worktree]\n  disk_hold_max: 4000\n")
+    ww.plan = {"a": (10, 0)}
+    gate.enqueue(ww.root, ww.dir("one"), ["a", "x"], ENV, [], 5400, "", None, ww.t)
+    gate.serve(ww.root, ww.fx(snapshot=_snap(disks=LOW)))
+    assert len(_reclaims(ww)) == 2
+
+
+# ---- R7: the words -------------------------------------------------------------------------
+
+def test_r7_words():
+    rc, out, _ = run("machine", "reclaim", "--help")
+    flat = " ".join(out.split())
+    assert rc == 0 and "--run" in flat and "one gate job" in flat
+    skill = (Path(__file__).resolve().parents[1] / "plugin" / "skills" / "machine"
+             / "SKILL.md").read_text()
+    flat = " ".join(skill.split())
+    assert "one gate job" in flat and "disk floor" in flat and len(skill.encode()) < 1200
