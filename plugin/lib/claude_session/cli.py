@@ -3312,7 +3312,8 @@ def build_parser() -> argparse.ArgumentParser:
                                        "75 with the why on stderr")
     mft.add_argument("--cpu", type=_positive_int, required=True, metavar="N")
     mft.add_argument("--mem", type=_positive_int, required=True, metavar="MB")
-    mrc = msub.add_parser("reclaim", help="with --dry-run, the disk's known consumers by kind "
+    mrc = msub.add_parser("reclaim", help="queue the unlocked cleanups as one gate job; with "
+                                          "--dry-run, the disk's known consumers by kind "
                                           "and what auto and idle would free; it removes "
                                           "nothing",
                           description="With --dry-run, the disk's known consumers by kind and "
@@ -3320,8 +3321,13 @@ def build_parser() -> argparse.ArgumentParser:
                                       "Each row names its cleanup and the exact command it "
                                       "would run, and gate.reclaim_unattended lists the "
                                       "cleanups the owner unlocks to run unattended, none as "
-                                      "shipped.")
-    mrc.add_argument("--dry-run", action="store_true")
+                                      "shipped. Without it, reclaim queues the unlocked "
+                                      "cleanups as one gate job, which the disk and pressure "
+                                      "guards never hold, and names each locked one as by "
+                                      "hand; --run is that job's own road.")
+    mrw = mrc.add_mutually_exclusive_group()
+    mrw.add_argument("--dry-run", action="store_true")
+    mrw.add_argument("--run", action="store_true", help="the gate's reclaim job alone runs it")
     mrc.add_argument("--json", action="store_true")
     mc.set_defaults(func=cmd_machine)
 
@@ -3451,11 +3457,44 @@ def _machine_lines(doc, home) -> list[str]:
     return out
 
 
+def _machine_reclaim_queue(env, root, roots, unlocked, rows) -> int:
+    """hw10 R1: each locked cleanup's command as `by hand`; one reclaim entry queued (or
+    the open one named), none where nothing is unlocked."""
+    from . import gate, machine
+    for r in rows:
+        if r["cleanup"] is not None and not machine.unattended(r, unlocked):
+            for argv in r["commands"]:
+                print(f"by hand: {r['cleanup']}: {shlex.join(argv)}")
+    if not unlocked:
+        print("nothing unlocked: gate.reclaim_unattended is empty")
+        return 0
+    try:
+        e, state = gate.reclaim_enqueue(root, env, time.time())
+    except gate.GateError as err:
+        _die(f"machine reclaim: {err}", 2)
+    if state == "queued":
+        gate.spawn_serve(root)
+    print(f"{state} {e['id']}", flush=True)
+    return 0
+
+
+def _machine_reclaim_run(env, root, roots, unlocked) -> int:
+    """hw10 R2: the reclaim job's own road; refused, 2, outside the gate's reclaim job."""
+    from . import gate, machine
+    own = _own_entry(root, env)
+    if own is None or not gate.is_reclaim(own):
+        print("agentik-session: machine reclaim --run is the gate's reclaim job alone; "
+              "`machine reclaim` queues it", file=sys.stderr)
+        return 2
+    return machine.reclaim_run(roots, unlocked, prune=lambda: gate._prune(root, time.time()),
+                               log=lambda line: print(line, flush=True))
+
+
 def cmd_machine(args) -> int:
     """`agentik session machine status|fits|reclaim` (packet hw3-machine, M6): the module's
     snapshot joined with the gate, which the verb reads and the module never does. Each
     running job is the grant the gate's runner names (hw6 fix 1, A5). `fits` exits 0 or 75;
-    `reclaim` with no `--dry-run` exits 2, since it is not built."""
+    `reclaim` with no `--dry-run` queues the reclaim job, and `--run` is that job (hw10)."""
     from . import gate, machine
     env = dict(os.environ)
     try:
@@ -3464,9 +3503,8 @@ def cmd_machine(args) -> int:
         print(f"agentik-session: machine: the current folder is gone ({err.strerror}); run "
               "it from one that is there", file=sys.stderr)
         return 2
-    if args.machine_verb == "reclaim" and not args.dry_run:
-        print("agentik-session: machine reclaim is not built; --dry-run lists what it "
-              "would free", file=sys.stderr)
+    if args.machine_verb == "reclaim" and args.json and not args.dry_run:
+        print("agentik-session: machine reclaim: --json is for --dry-run", file=sys.stderr)
         return 2
     root = resolver.state_dir(env)
     roots = _machine_roots(env, root)
@@ -3475,7 +3513,11 @@ def cmd_machine(args) -> int:
         faults: list = []
         unlocked = resolver.gate_config(env, log=lambda text: print(
             f"agentik-session: {text}", file=sys.stderr))["reclaim_unattended"]
+        if args.run:                                    # hw10 R2
+            return _machine_reclaim_run(env, root, roots, unlocked)
         rows = machine.consumers(roots, faults=faults, cleanups=True)
+        if not args.dry_run:                            # hw10 R1
+            return _machine_reclaim_queue(env, root, roots, unlocked, rows)
         for r in rows:                                  # hw8 C4, C6: asked, never run
             r["unattended"] = machine.unattended(r, unlocked)
         sums = machine.reclaimable(rows)

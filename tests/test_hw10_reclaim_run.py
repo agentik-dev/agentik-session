@@ -128,7 +128,8 @@ def test_r3_kinds(tmp_path):
     root = w["gate"].parent
     for d, ended in ((w["old"], w["now"] - OLD), (w["new"], w["now"])):
         (d / "result.json").write_text(json.dumps({"id": d.name, "ended": ended, "exit": 0}))
-    os.utime(w["old"], (w["now"] - OLD, w["now"] - OLD))
+    for p in (w["old"] / "result.json", w["old"]):
+        os.utime(p, (w["now"] - OLD, w["now"] - OLD))
     calls, said = [], []
 
     def runner(argv, timeout):

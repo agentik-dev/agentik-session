@@ -87,8 +87,8 @@ def test_fits_exits_0_or_75_with_the_why_on_stderr(verb):
 
 
 def test_reclaim_is_a_dry_run_alone(verb):
-    rc, out, err = run("machine", "reclaim")
-    assert rc == 2 and "not built" in err and out == ""
+    rc, out, err = run("machine", "reclaim")           # hw10 R1: nothing unlocked, nothing queued
+    assert rc == 0 and out.splitlines()[-1] == "nothing unlocked: gate.reclaim_unattended is empty"
     rc, out, err = run("machine", "reclaim", "--dry-run")
     assert rc == 0, err
     assert out.splitlines()[0] == "auto: 0, 0 GB"
