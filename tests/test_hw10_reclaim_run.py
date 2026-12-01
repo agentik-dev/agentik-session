@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from claude_session import gate, machine, resolver
+from claude_session import cli, gate, machine, resolver
 from conftest import calm_snapshot
 from test_gate import ENV
 from test_hw8_reclaim_print import OLD, _probe, _world, run, verb  # noqa: F401 - the fixture
@@ -208,7 +208,7 @@ def test_r6_trigger_none_after_a_recent_reclaim(ww):
     gate.entry_dir(ww.root, gid).mkdir(parents=True)
     gate.result_path(ww.root, gid).write_text(json.dumps({
         "id": gid, "command": ["agentik-session", *gate.RECLAIM_WORDS], "exit": 0,
-        "started": T0 - 200, "ended": T0 - 100}))
+        "started": T0 - 200, "ended": T0 - 100, "reclaim": True}))
     gate.enqueue(ww.root, ww.dir("one"), ["a", "x"], ENV, [], 5400, "", None, ww.t)
     gate.serve(ww.root, ww.fx(snapshot=_snap(disks=LOW)))
     assert _reclaims(ww) == []
@@ -316,3 +316,83 @@ def test_f2_gate_results_kept_are_refused(tmp_path):
     rc = machine.reclaim_run(w["roots"], ["gate-results"], prune=lambda: None,
                              probe=_probe(tmp_path, w["now"]), log=said.append)
     assert rc == 0 and said[-1] == "reclaim: 0 removed, 1 refused, 0 GB freed", said
+
+
+def test_f3_a_persons_refused_job_is_no_reclaim(ww):
+    """A person's own `gate run ... -- agentik session machine reclaim --run`, refused by R2
+    with exit 2 ten minutes ago, carries no reclaim mark: R6 still queues one."""
+    ww.user("gate:\n  reclaim_unattended: [merged-worktree]\n")
+    ww.plan = {"a": (10, 0)}
+    gid = "20270115-080000-90"
+    gate.entry_dir(ww.root, gid).mkdir(parents=True)
+    gate.result_path(ww.root, gid).write_text(json.dumps({
+        "id": gid, "command": ["agentik", "session", *gate.RECLAIM_WORDS], "exit": 2,
+        "started": T0 - 700, "ended": T0 - 600}))
+    a = gate.enqueue(ww.root, ww.dir("one"), ["a", "x"], ENV, [], 5400, "", None, ww.t)
+    gate.serve(ww.root, ww.fx(snapshot=_snap(disks=LOW)))
+    (r,) = _reclaims(ww)
+    ran = [ww.result(n) for n in os.listdir(gate.gate_dir(ww.root)) if gate.ID.match(n)]
+    marked = [x for x in ran if x and x.get("reclaim") is True]
+    assert len(marked) == 1 and "reclaim" not in ww.result(a["id"])
+
+
+def test_f4_not_queued_said_once(ww):
+    """The queue cannot take the reclaim entry for a hold of twenty minutes: one line."""
+    ww.user("gate:\n  reclaim_unattended: [merged-worktree]\n")
+    ww.plan = {"a": (10, 0)}
+    a = gate.enqueue(ww.root, ww.dir("one"), ["a", "x"], ENV, [], 5400, "", None, ww.t)
+    c = gate.gate_dir(ww.root) / "counter"
+    c.unlink()
+    c.mkdir()                                       # the counter cannot be written
+    (c / "x").write_text("x")
+    gate.serve(ww.root, ww.fx(snapshot=_snap(disks=LOW)))
+    said = [x for x in ww.logs if x.startswith("reclaim not queued")]
+    assert ww.result(a["id"])["started"] == T0 + gate.HOLD_MAX and len(said) == 1, len(said)
+
+
+def test_f5_the_remove_has_no_force(tmp_path):
+    """The argv the act runs, not the printed command: `git worktree remove` with no --force."""
+    w = _world(tmp_path)
+    calls = []
+
+    def runner(argv, timeout):
+        calls.append(list(argv))
+        return 0, ""
+    rc = machine.reclaim_run(w["roots"], ["merged-worktree"], prune=lambda: None,
+                             probe=_probe(tmp_path, w["now"]), runner=runner, log=lambda x: 0)
+    assert rc == 0 and len(calls) == 1 and "--force" not in calls[0]
+    assert calls[0][-3:] == ["worktree", "remove", str(w["wts"] / "landed")]
+
+
+def test_f6_run_prunes_the_cli_state_root(queued, monkeypatch):
+    """`--run` binds the gate's own prune to the CLI's state root: a result there past KEEP
+    goes, one inside it stays."""
+    queued["key"]("[gate-results]")
+    e, _ = gate.reclaim_enqueue(_root(), {}, T0)
+    g = gate.gate_dir(_root())
+    roots = dict(queued["roots"], gate=str(g))
+    monkeypatch.setattr(cli, "_machine_roots", lambda env, root: dict(roots))
+    now = time.time()
+    old, new = g / "20260101-000000-7", g / "20260101-000000-8"
+    for d, ended in ((old, now - OLD), (new, now)):
+        d.mkdir()
+        (d / "result.json").write_text(json.dumps({"id": d.name, "ended": ended, "exit": 0}))
+    for p in (old / "result.json", old):
+        os.utime(p, (now - OLD, now - OLD))
+    monkeypatch.setenv(gate.JOB_MARK, e["id"])
+    rc, out, err = run("machine", "reclaim", "--run")
+    assert rc == 0, err
+    assert not old.exists() and new.exists()
+    lines = out.splitlines()
+    assert lines[0].startswith(f"gate-results {g} ") and lines[0].endswith(" removed"), lines
+    assert lines[-1].startswith("reclaim: 1 removed, 0 refused, ")
+
+
+def test_f7_a_pressure_hold_queues_none(ww):
+    """R6 reads the disk guard alone: a hold for memory pressure queues no reclaim."""
+    ww.user("gate:\n  reclaim_unattended: [merged-worktree]\n")
+    ww.plan = {"a": (10, 0)}
+    a = gate.enqueue(ww.root, ww.dir("one"), ["a", "x"], ENV, [], 5400, "", None, ww.t)
+    gate.serve(ww.root, ww.fx(snapshot=_snap(memory={"total_mb": 65536, "pressure": "warn"})))
+    assert "pressure" in ww.result(a["id"])["over"]
+    assert _reclaims(ww) == [] and not [x for x in ww.logs if x.startswith("reclaim")]

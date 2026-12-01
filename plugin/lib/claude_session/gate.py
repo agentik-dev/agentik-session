@@ -1057,21 +1057,26 @@ def reclaim_enqueue(root, env, now) -> tuple[dict, str]:
 
 
 def _reclaim_ended(root) -> float | None:
-    """The newest `ended` of a reclaim job's result among the newest `RECLAIM_READ`, by
-    its command's last words, since a result keeps no entry mark."""
+    """The newest `ended` of a reclaim job's result among the newest `RECLAIM_READ`, by the
+    entry's own `reclaim` mark, which `_marks` carries (F3): a person's `gate run` of the same
+    words is refused by R2 and is no reclaim."""
     ends = []
     for name in _result_names(root)[:RECLAIM_READ]:
-        r = _load(result_path(root, name)) or {}
-        c, ended = r.get("command"), r.get("ended")
-        if isinstance(c, list) and tuple(c[-3:]) == RECLAIM_WORDS and _number(ended):
+        r = _load(result_path(root, name))
+        ended = r.get("ended") if isinstance(r, dict) else None
+        if isinstance(r, dict) and r.get("reclaim") is True and _number(ended):
             ends.append(ended)
     return max(ends, default=None)
+
+
+_RECLAIM_SAID: dict = {}        # F4: per state root, (the last `not queued` error, when said)
 
 
 def _reclaim_due(root, fx, cfg: dict, holds: dict, now) -> dict | None:
     """hw10 R6: where the disk guard holds an entry, the owner's list is set, no reclaim
     entry is open and none ended within `RECLAIM_EVERY`, the reclaim entry queued, its line
-    in the gate's log; else None. No other trigger."""
+    in the gate's log; else None. No other trigger. F4: a queue that cannot take it is said
+    once for each distinct error, or once an hour."""
     held = next((gid for gid, h in holds.items() if h.get("disk")), None)
     if held is None or not cfg.get("reclaim_unattended") or reclaim_open(root) is not None:
         return None
@@ -1081,8 +1086,13 @@ def _reclaim_due(root, fx, cfg: dict, holds: dict, now) -> dict | None:
     try:
         e, state = reclaim_enqueue(root, fx.env, now)
     except (OSError, GateError) as err:
-        fx.log(f"reclaim not queued: {err}")
+        said = _RECLAIM_SAID.get(str(root))
+        t = now if _number(now) else 0.0
+        if said is None or said[0] != str(err) or t - said[1] >= RECLAIM_EVERY:
+            _RECLAIM_SAID[str(root)] = (str(err), t)
+            fx.log(f"reclaim not queued: {err}")        # F4: once a distinct error, or an hour
         return None
+    _RECLAIM_SAID.pop(str(root), None)
     if state == "queued":
         fx.log(f"reclaim queued {e['id']}: the disk guard holds {held}")
     return e
@@ -1570,12 +1580,15 @@ def make_env(env) -> list | None:
 
 
 def _marks(e: dict) -> dict:
-    """hw5 F3, F4: the result's `rerun_of` and `dropped`, each only where it applies."""
+    """hw5 F3, F4: the result's `rerun_of` and `dropped`, each only where it applies; hw10
+    F3: `reclaim`, the reclaim entry's own mark."""
     out = {}
     if isinstance(e.get("rerun_of"), str) and ID.match(e["rerun_of"]):
         out["rerun_of"] = e["rerun_of"]
     if e.get("dropped") is True:
         out["dropped"] = True
+    if is_reclaim(e):                                   # hw10 F3: R6 reads it, not the words
+        out["reclaim"] = True
     for k in ("over", "guard_unread"):                  # hw6 B4, R6
         if isinstance(e.get(k), str) and e[k]:
             out[k] = e[k]
