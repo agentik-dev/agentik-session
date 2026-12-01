@@ -16,6 +16,7 @@ from test_bs4a_burst_line import (BURST, M, NOW, SID, _ctx, _done, _ended, _ledg
                                   _sdir, _session, _spawn, _stop_p, fixed_now)  # noqa: F401
 
 CHAIN = "bs4b-chain"
+HEAD = "CHECKPOINT at a burst's end (ALL IN past burst.line 25% context): "     # bs5 W1
 
 
 def _meter(ctx_pct, turns_pct=4.0):
@@ -42,10 +43,13 @@ def _state(ctx_pct, turns_pct=4.0, burst=None, **kw):
     return sdir, m
 
 
-def _said(sdir, m, payload):
-    """The CHECKPOINT line `_speaking` gives at that meter, as a PostToolUse would say it."""
+def _said(sdir, m, payload, line="25"):
+    """The CHECKPOINT line `_speaking` gives at that meter, its head naming the burst (bs5 W1)."""
     resolved = json.loads((sdir / "resolved.json").read_text())
-    return _ctx(hooks._speaking(payload, os.environ, sdir, m, resolved, None))
+    said = _ctx(hooks._speaking(payload, os.environ, sdir, m, resolved, None))
+    assert said.startswith("CHECKPOINT: "), said
+    return (f"CHECKPOINT at a burst's end (ALL IN past burst.line {line}% context): "
+            + said[len("CHECKPOINT: "):])
 
 
 @pytest.fixture
@@ -58,7 +62,7 @@ def launched(monkeypatch):
 def test_c2_prompt_all_in_then_the_checkpoint(launched):
     sdir, m = _state(30.0)
     want = _said(sdir, m, {"session_id": SID})
-    assert want.startswith("CHECKPOINT: 30.0% context"), want
+    assert want.startswith(HEAD + "30.0% context"), want
     ctx = _ctx(_prompt())
     assert ctx.endswith("ALL IN: none out\n\n" + want), ctx
     assert (sdir / BURST).exists()
@@ -80,7 +84,7 @@ def test_c2_prompt_at_the_line_itself(pct, past, launched):
     ctx = _ctx(_prompt())
     if past:
         want = _said(sdir, m, {"session_id": SID})
-        assert want.startswith("CHECKPOINT: 25.0% context"), want
+        assert want.startswith(HEAD + "25.0% context"), want
         assert ctx.endswith("ALL IN: none out\n\n" + want), ctx
     else:
         assert ctx.endswith("ALL IN: none out") and "CHECKPOINT" not in ctx, ctx
@@ -128,7 +132,8 @@ def test_c1_key_defaults_a_layer_and_the_refusals(tmp_path, monkeypatch):
     _state(30.0, burst=s["burst"])
     assert _ctx(_prompt()).endswith("ALL IN: none out")
     sdir, m = _state(55.0, burst=s["burst"])
-    assert _ctx(_prompt()).endswith("ALL IN: none out\n\n" + _said(sdir, m, {"session_id": SID}))
+    want = _said(sdir, m, {"session_id": SID}, "50")
+    assert _ctx(_prompt()).endswith("ALL IN: none out\n\n" + want)
     for body, words in (("{line: 0}", "burst.line must be in (0, 1]"),
                         ("{line: 2}", "burst.line must be in (0, 1]"),
                         ("{line: true}", "burst.line must be in (0, 1]"),
