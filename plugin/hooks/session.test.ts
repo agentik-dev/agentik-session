@@ -1,7 +1,7 @@
 // The band's offline tests (mod-r1 §7 criterion 6, packet M1 ruling 7), run by
 // `claude plugin test plugin`, which runs no model: the host's process, files and clock faked.
 import { test, expect } from 'claude-code/testing'
-import { register, admissionLine, mixPart } from './session'
+import { register, admissionLine, mixPart, subCount } from './session'
 
 const DIR = '/state/sessions/sess-1'
 const NOW = Date.parse('2026-10-12T12:00:00+00:00')
@@ -307,31 +307,35 @@ const lines = async (t: any, on: any, files: Record<string, string>, columns = 1
   return t.ui.render(PROPS(columns, hasSurvey))
 }
 const texts = (tree: any): any[] => (tree.children as any[]).map(c => c.type === 'Text' ? c.children[0] : c)
+// Packet al15c-band-words B1: the owner's band draws `sub N`, this session's, where the model's
+// line (these fixtures, which Python's prompt line draws) has the login's `helpers n/m`; with no
+// `subs` in band.json, N is 0.
+const sub0 = (line: string): string => line.replace(/helpers \d+\/\d+|\d+ helpers?(?= ·|$)/, 'sub 0')
 
 test('the band draws band.json as a second line, the text Python draws from the same file', async (t: any, on: any) => {
   const tree: any = await lines(t, on, { [`${DIR}/meter.json`]: METER, [BAND_JSON]: BAND })
-  expect(texts(tree)).toEqual(['session: ctx 62% · turns 31% · notice', BAND_LINE])
+  expect(texts(tree)).toEqual(['session: ctx 62% · turns 31% · notice', sub0(BAND_LINE)])
 })
 
 test('the seven-day reset bounding the horizon: week resets, as Python draws it', async (t: any, on: any) => {
   const tree: any = await lines(t, on, { [`${DIR}/meter.json`]: METER, [BAND_JSON]: BAND_WEEK })
-  expect(texts(tree)).toEqual(['session: ctx 62% · turns 31% · notice', BAND_WEEK_LINE])
+  expect(texts(tree)).toEqual(['session: ctx 62% · turns 31% · notice', sub0(BAND_WEEK_LINE)])
 })
 
 test('the second line is cut to bodyColumns: 40', async (t: any, on: any) => {   // pl2: 70 wide, so 40
   const tree: any = await lines(t, on, { [`${DIR}/meter.json`]: METER, [BAND_JSON]: BAND }, 40)
-  expect(texts(tree)[1]).toBe('5h 72% → 91% · resets 13:12 (1h12) · he…')
+  expect(texts(tree)[1]).toBe('5h 72% → 91% · resets 13:12 (1h12) · su…')
 })
 
 test('s35: two accounts: the band draws this session\'s own account, the line Python draws', async (t: any, on: any) => {
   const tree: any = await lines(t, on, { [`${DIR}/meter.json`]: METER, [BAND_JSON]: BAND_TWO })
-  expect(texts(tree)).toEqual(['session: ctx 62% · turns 31% · notice', BAND_TWO_LINE])
+  expect(texts(tree)).toEqual(['session: ctx 62% · turns 31% · notice', sub0(BAND_TWO_LINE)])
 })
 
 test('s35: a session with no account, and a band.json from before S35, draw the top level', async (t: any, on: any) => {
   const other = JSON.parse(BAND_TWO)
   other.sessions = { 'sess-2': '2026-10-21T22:00Z' }
-  expect(texts(await lines(t, on, { [`${DIR}/meter.json`]: METER, [BAND_JSON]: JSON.stringify(other) }))[1]).toBe(BAND_LINE)
+  expect(texts(await lines(t, on, { [`${DIR}/meter.json`]: METER, [BAND_JSON]: JSON.stringify(other) }))[1]).toBe(sub0(BAND_LINE))
 })
 
 test('no band.json, or an unreadable one: the session line alone', async (t: any, on: any) => {
@@ -347,22 +351,22 @@ test('band.json unparseable: the session line alone', async (t: any, on: any) =>
 test('no reading: 5h no reading', async (t: any, on: any) => {
   const tree: any = await lines(t, on, { [`${DIR}/meter.json`]: METER,
     [BAND_JSON]: JSON.stringify({ mode: 'observe', at: '2026-10-12T11:57:00+00:00' }) })
-  expect(texts(tree)[1]).toBe('5h no reading · 180s old')   // pl1 R1: no mode's word
+  expect(texts(tree)[1]).toBe('5h no reading · sub 0 · 180s old')   // pl1 R1: no mode's word
 })
 
 test('s51: a five-hour login with only its week: 5h no reading, then the week, the text Python draws', async (t: any, on: any) => {
   const tree: any = await lines(t, on, { [`${DIR}/meter.json`]: METER, [BAND_JSON]: BAND_WEEK_ONLY })
-  expect(texts(tree)[1]).toBe(BAND_WEEK_ONLY_LINE)
+  expect(texts(tree)[1]).toBe(sub0(BAND_WEEK_ONLY_LINE))
 })
 
 test('s43: a login with no five-hour window: its own line, the text Python draws', async (t: any, on: any) => {
   const tree: any = await lines(t, on, { [`${DIR}/meter.json`]: METER, [BAND_JSON]: BAND_NONE })
-  expect(texts(tree)).toEqual(['session: ctx 62% · turns 31% · notice', BAND_NONE_LINE])
+  expect(texts(tree)).toEqual(['session: ctx 62% · turns 31% · notice', sub0(BAND_NONE_LINE)])
 })
 
 test('s43: a none entry with no week reading: the parts with a figure', async (t: any, on: any) => {
   const tree: any = await lines(t, on, { [`${DIR}/meter.json`]: METER, [BAND_JSON]: BAND_NONE_BARE })
-  expect(texts(tree)[1]).toBe(BAND_NONE_BARE_LINE)
+  expect(texts(tree)[1]).toBe(sub0(BAND_NONE_BARE_LINE))
 })
 
 test('s43: a none account draws its line beside a five-hour top level', async (t: any, on: any) => {
@@ -370,13 +374,14 @@ test('s43: a none account draws its line beside a five-hour top level', async (t
   two.accounts = { k: JSON.parse(BAND_NONE) }
   two.sessions = { 'sess-1': 'k' }
   const tree: any = await lines(t, on, { [`${DIR}/meter.json`]: METER, [BAND_JSON]: JSON.stringify(two) })
-  expect(texts(tree)[1]).toBe(BAND_NONE_LINE)
+  expect(texts(tree)[1]).toBe(sub0(BAND_NONE_LINE))
 })
 
 for (const [entry, line] of JSON.parse(BAND_NONE_CASES)) {
   test(`s43: a none entry's corner, the case Python reads: ${JSON.stringify(entry)}`, async (t: any, on: any) => {
     const tree: any = await lines(t, on, { [`${DIR}/meter.json`]: METER, [BAND_JSON]: JSON.stringify(entry) })
-    expect(texts(tree)[1]).toBe(line)
+    expect(texts(tree)[1]).toBe(admissionLine(JSON.stringify(entry), NOW, 'sess-1', [], 0))
+    expect(admissionLine(JSON.stringify(entry), NOW)).toBe(line)
   })
 }
 
@@ -390,7 +395,7 @@ for (const [entry, line] of JSON.parse(MIX_CASES) as [any, string][]) {
 test('s53 n15: the band draws the mix part under the session line', async (t: any, on: any) => {
   const [entry, line] = JSON.parse(MIX_CASES)[0]
   const tree: any = await lines(t, on, { [`${DIR}/meter.json`]: METER, [BAND_JSON]: JSON.stringify(entry) })
-  expect(texts(tree)).toEqual(['session: ctx 62% · turns 31% · notice', line])
+  expect(texts(tree)).toEqual(['session: ctx 62% · turns 31% · notice', '5h no reading · sub 0 · 7d 40%'])
   expect(line).toBe('5h no reading · 7d 40%')   // pl1 R1: the shares and `next` are status's; pl2 R2: no `resets 0`
 })
 
@@ -414,7 +419,7 @@ for (const [entry, now, line] of JSON.parse(PL2_CASES) as [any, string, string][
 test("pl1 R1: the owner's state draws the owner's tidied line", async (t: any, on: any) => {
   expect(admissionLine(PL1_OWNER, NOW)).toBe(PL1_OWNER_LINE)
   const tree: any = await lines(t, on, { [`${DIR}/meter.json`]: METER, [BAND_JSON]: PL1_OWNER })
-  expect(texts(tree)).toEqual(['session: ctx 62% · turns 31% · notice', PL1_OWNER_LINE])
+  expect(texts(tree)).toEqual(['session: ctx 62% · turns 31% · notice', sub0(PL1_OWNER_LINE)])
 })
 
 test('pl1 R1: the mix off draws the line the mix on draws, less its resets count', () => {
@@ -441,7 +446,7 @@ for (const [band5, line] of [[BAND, BAND_LINE], [BAND_WEEK, BAND_WEEK_LINE], [BA
       o.window = window
       for (const a of Object.values(o.accounts ?? {})) (a as any).window = window
       const tree: any = await lines(t, on, { [`${DIR}/meter.json`]: METER, [BAND_JSON]: JSON.stringify(o) })
-      expect(texts(tree)[1]).toBe(line)
+      expect(texts(tree)[1]).toBe(sub0(line))
     })
   }
 }
@@ -459,7 +464,7 @@ test('another mod\'s line is kept under the two', async (t: any, on: any) => {
   // tree beside the band's own column (a column in a column), not through the band's `next`.
   const flat = (n: any): any[] => n?.type === 'Text' ? [n.children[0]]
     : Array.isArray(n?.children) ? (n.children as any[]).flatMap(flat) : [n]
-  expect(flat(tree)).toEqual(['session: ctx 62% · turns 31% · notice', BAND_LINE, 'other: its own line'])
+  expect(flat(tree)).toEqual(['session: ctx 62% · turns 31% · notice', sub0(BAND_LINE), 'other: its own line'])
 })
 
 // Fix round 1: the classic SessionStart hook makes the session dir after the module's
@@ -745,7 +750,7 @@ test('the mod calls the tool under its root, never by name from PATH', async (t:
 // the last six API_NONE rows are what the Mod refuses and Python once took (beats of fullwidth
 // and Arabic-Indic digits, NaN, Infinity, -Infinity).
 const API_REC = '{"schema": "agentik.api.live/1", "fanout": "f1", "running": [{"run": "r1", "type": "review"}, {"run": "r2", "type": "explore"}, {"run": "r3", "type": "explore"}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}'
-const API_CASES = '[[{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [{"schema": "agentik.api.live/1", "fanout": "f1", "running": [{"run": "r1", "type": "review"}, {"run": "r2", "type": "explore"}, {"run": "r3", "type": "explore"}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}], "5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · 3 api (2 explore, 1 review) · 1 deferred · 7d 41%"], [{"window": "none", "running": 3}, [{"schema": "agentik.api.live/1", "fanout": "f2", "running": [{"run": "r4", "type": "review"}], "queued": 1, "beat": "2026-10-12T11:59:30Z", "ended": null}], "no 5h window · 3 helpers · 1 api (1 review)"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [{"schema": "agentik.api.live/1", "fanout": "f1", "running": [{"run": "r1", "type": "review"}, {"run": "r2", "type": "explore"}, {"run": "r3", "type": "explore"}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}, {"schema": "agentik.api.live/1", "fanout": "f2", "running": [{"run": "r4", "type": "review"}], "queued": 1, "beat": "2026-10-12T11:59:30Z", "ended": null}], "5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · 4 api (2 explore, 2 review) · 1 deferred · 7d 41%"], [{"window": "none", "slot": "Fri-1300Z", "P": null, "peak": null, "room": null, "P7": 62, "ceiling_7d": 97, "resetsAt": "2026-10-16T13:00:00+00:00", "until": "2026-10-16T13:00:00+00:00", "bound": "seven_day", "running": 3, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [{"schema": "agentik.api.live/1", "fanout": "f1", "running": [{"run": "r1", "type": "review"}, {"run": "r2", "type": "explore"}, {"run": "r3", "type": "explore"}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}], "no 5h window · 7d 62% · week resets Fri 13:00 (4d1h) · 3 helpers · 3 api (2 explore, 1 review)"], [{"window": "five_hour", "slot": "Mon-1500Z", "P": null, "peak": null, "room": null, "P7": 3, "ceiling_7d": 97, "resetsAt": "2026-10-19T15:00:00+00:00", "until": "2026-10-19T15:00:00+00:00", "bound": "seven_day", "running": 0, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [{"schema": "agentik.api.live/1", "fanout": "f2", "running": [{"run": "r4", "type": "review"}], "queued": 1, "beat": "2026-10-12T11:59:30Z", "ended": null}], "5h no reading · 7d 3% · week resets Mon 15:00 (7d3h) · 0 helpers · 1 api (1 review)"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [{"schema": "agentik.api.live/1", "fanout": "f1", "running": [{"run": "r1", "type": "review"}, {"run": "r2", "type": "explore"}, {"run": "r3", "type": "explore"}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}], "5h 72% → 91% · resets 13:12 (1h12) · 3 api (2 explore, 1 review) · 1 deferred · 7d 41%"], [{"window": "none"}, [{"schema": "agentik.api.live/1", "fanout": "f2", "running": [{"run": "r4", "type": "review"}], "queued": 1, "beat": "2026-10-12T11:59:30Z", "ended": null}], "no 5h window · 1 api (1 review)"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [{"schema": "agentik.api.live/1", "fanout": "f1", "running": [{"run": "r1", "type": "review"}, {"run": "r2", "type": "explore"}, {"run": "r3", "type": "explore"}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}, {"schema": "agentik.api.live/1", "fanout": "f3", "running": [{"run": "x", "type": "review"}], "queued": 1, "beat": "2026-10-12T11:59:29Z", "ended": null}, "{not json", {"schema": "agentik.api.live/2", "fanout": "f4", "running": [{"run": "y", "type": "review"}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}], "5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · 3 api (2 explore, 1 review) · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [{"schema": "agentik.api.live/1", "fanout": "f5", "running": [{"run": "a", "type": "plan"}], "queued": 1, "beat": "2026-10-12T11:59:59.5Z", "ended": null}], "5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · 1 api (1 plan) · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [{"schema": "agentik.api.live/1", "fanout": "f6", "running": [{"run": "a"}, {"run": "b", "type": ""}, {"run": "c", "type": 7}, "d", {"run": "e", "type": "review"}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}], "5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · 1 api (1 review) · 1 deferred · 7d 41%"], [{"window": "none", "running": 1, "at": "2026-10-12T11:57:00+00:00"}, [{"schema": "agentik.api.live/1", "fanout": "f2", "running": [{"run": "r4", "type": "review"}], "queued": 1, "beat": "2026-10-12T11:59:30Z", "ended": null}], "no 5h window · 1 helper · 1 api (1 review) · 180s old"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [{"schema": "agentik.api.live/1", "fanout": "f7", "running": [{"run": "a", "type": "review"}, {"run": "b", "type": "build"}, {"run": "c", "type": "explore"}, {"run": "d", "type": "explore"}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}], "5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · 4 api (2 explore, 1 build, 1 review) · 1 deferred · 7d 41%"]]'
+const API_CASES = '[[{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [{"schema": "agentik.api.live/1", "fanout": "f1", "running": [{"run": "r1", "type": "review"}, {"run": "r2", "type": "explore"}, {"run": "r3", "type": "explore"}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}], "5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · api 3 · 1 deferred · 7d 41%"], [{"window": "none", "running": 3}, [{"schema": "agentik.api.live/1", "fanout": "f2", "running": [{"run": "r4", "type": "review"}], "queued": 1, "beat": "2026-10-12T11:59:30Z", "ended": null}], "no 5h window · 3 helpers · api 1"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [{"schema": "agentik.api.live/1", "fanout": "f1", "running": [{"run": "r1", "type": "review"}, {"run": "r2", "type": "explore"}, {"run": "r3", "type": "explore"}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}, {"schema": "agentik.api.live/1", "fanout": "f2", "running": [{"run": "r4", "type": "review"}], "queued": 1, "beat": "2026-10-12T11:59:30Z", "ended": null}], "5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · api 4 · 1 deferred · 7d 41%"], [{"window": "none", "slot": "Fri-1300Z", "P": null, "peak": null, "room": null, "P7": 62, "ceiling_7d": 97, "resetsAt": "2026-10-16T13:00:00+00:00", "until": "2026-10-16T13:00:00+00:00", "bound": "seven_day", "running": 3, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [{"schema": "agentik.api.live/1", "fanout": "f1", "running": [{"run": "r1", "type": "review"}, {"run": "r2", "type": "explore"}, {"run": "r3", "type": "explore"}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}], "no 5h window · 7d 62% · week resets Fri 13:00 (4d1h) · 3 helpers · api 3"], [{"window": "five_hour", "slot": "Mon-1500Z", "P": null, "peak": null, "room": null, "P7": 3, "ceiling_7d": 97, "resetsAt": "2026-10-19T15:00:00+00:00", "until": "2026-10-19T15:00:00+00:00", "bound": "seven_day", "running": 0, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [{"schema": "agentik.api.live/1", "fanout": "f2", "running": [{"run": "r4", "type": "review"}], "queued": 1, "beat": "2026-10-12T11:59:30Z", "ended": null}], "5h no reading · 7d 3% · week resets Mon 15:00 (7d3h) · 0 helpers · api 1"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [{"schema": "agentik.api.live/1", "fanout": "f1", "running": [{"run": "r1", "type": "review"}, {"run": "r2", "type": "explore"}, {"run": "r3", "type": "explore"}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}], "5h 72% → 91% · resets 13:12 (1h12) · api 3 · 1 deferred · 7d 41%"], [{"window": "none"}, [{"schema": "agentik.api.live/1", "fanout": "f2", "running": [{"run": "r4", "type": "review"}], "queued": 1, "beat": "2026-10-12T11:59:30Z", "ended": null}], "no 5h window · api 1"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [{"schema": "agentik.api.live/1", "fanout": "f1", "running": [{"run": "r1", "type": "review"}, {"run": "r2", "type": "explore"}, {"run": "r3", "type": "explore"}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}, {"schema": "agentik.api.live/1", "fanout": "f3", "running": [{"run": "x", "type": "review"}], "queued": 1, "beat": "2026-10-12T11:59:29Z", "ended": null}, "{not json", {"schema": "agentik.api.live/2", "fanout": "f4", "running": [{"run": "y", "type": "review"}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}], "5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · api 3 · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [{"schema": "agentik.api.live/1", "fanout": "f5", "running": [{"run": "a", "type": "plan"}], "queued": 1, "beat": "2026-10-12T11:59:59.5Z", "ended": null}], "5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · api 1 · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [{"schema": "agentik.api.live/1", "fanout": "f6", "running": [{"run": "a"}, {"run": "b", "type": ""}, {"run": "c", "type": 7}, "d", {"run": "e", "type": "review"}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}], "5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · api 1 · 1 deferred · 7d 41%"], [{"window": "none", "running": 1, "at": "2026-10-12T11:57:00+00:00"}, [{"schema": "agentik.api.live/1", "fanout": "f2", "running": [{"run": "r4", "type": "review"}], "queued": 1, "beat": "2026-10-12T11:59:30Z", "ended": null}], "no 5h window · 1 helper · api 1 · 180s old"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [{"schema": "agentik.api.live/1", "fanout": "f7", "running": [{"run": "a", "type": "review"}, {"run": "b", "type": "build"}, {"run": "c", "type": "explore"}, {"run": "d", "type": "explore"}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}], "5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · api 4 · 1 deferred · 7d 41%"]]'
 const API_NONE = '[[], [{"schema": "agentik.api.live/1", "fanout": "f2", "running": [{"run": "r4", "type": "review"}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": "2026-10-12T11:59:00Z"}], [{"schema": "agentik.api.live/1", "fanout": "f2", "running": [{"run": "r4", "type": "review"}], "queued": 1, "beat": "2026-10-12T11:59:29Z", "ended": null}], [{"schema": "agentik.api.live/2", "fanout": "f2", "running": [{"run": "r4", "type": "review"}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}], [{"fanout": "f2", "running": [{"run": "r4", "type": "review"}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}], ["{not json"], ["[1, 2]"], [{"schema": "agentik.api.live/1", "fanout": "f2", "running": [{"run": "r4", "type": "review"}], "queued": 1, "beat": "2026-10-12T11:59:50Z"}], [{"schema": "agentik.api.live/1", "fanout": "f2", "running": [{"run": "r4", "type": "review"}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": false}], [{"schema": "agentik.api.live/1", "fanout": "f2", "running": [], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}], [{"schema": "agentik.api.live/1", "fanout": "f2", "running": "r4", "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}], [{"schema": "agentik.api.live/1", "fanout": "f2", "running": [{"run": "r4", "type": "review"}], "queued": 1, "beat": "soon", "ended": null}], [{"schema": "agentik.api.live/1", "fanout": "f2", "running": [{"run": "r4", "type": "review"}], "queued": 1, "ended": null}], [{"schema": "agentik.api.live/1", "fanout": "f2", "running": [{"run": "r4", "type": "review"}], "queued": 1, "beat": "2026-10-12T12:00:31Z", "ended": null}], [{"schema": "agentik.api.live/1", "fanout": "f2", "running": [{"run": "r4"}, {"run": "r5", "type": null}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}], [{"schema": "agentik.api.live/1", "fanout": "f2", "running": [{"run": "r4", "type": "review"}], "queued": 1, "beat": "２０２６-１０-１２T１１:５９:５０Z", "ended": null}], [{"schema": "agentik.api.live/1", "fanout": "f2", "running": [{"run": "r4", "type": "review"}], "queued": 1, "beat": "٢٠٢٦-١٠-١٢T١١:٥٩:٥٠Z", "ended": null}], [{"schema": "agentik.api.live/1", "fanout": "f2", "running": [{"run": "r4", "type": "review"}], "queued": 1, "beat": "2026-10-12T11:59:50.٥Z", "ended": null}], ["{\\"schema\\": \\"agentik.api.live/1\\", \\"fanout\\": \\"f2\\", \\"running\\": [{\\"run\\": \\"r4\\", \\"type\\": \\"review\\"}], \\"queued\\": NaN, \\"beat\\": \\"2026-10-12T11:59:50Z\\", \\"ended\\": null}"], ["{\\"schema\\": \\"agentik.api.live/1\\", \\"fanout\\": \\"f2\\", \\"running\\": [{\\"run\\": \\"r4\\", \\"type\\": \\"review\\"}], \\"queued\\": Infinity, \\"beat\\": \\"2026-10-12T11:59:50Z\\", \\"ended\\": null}"], ["{\\"schema\\": \\"agentik.api.live/1\\", \\"fanout\\": \\"f2\\", \\"running\\": [{\\"run\\": \\"r4\\", \\"type\\": \\"review\\"}], \\"queued\\": -Infinity, \\"beat\\": \\"2026-10-12T11:59:50Z\\", \\"ended\\": null}"]]'
 const API = '/u/.local/state/agentik-agents/api/live/sess-1'
 const apiTexts = (recs: any[]): string[] => recs.map(r => typeof r === 'string' ? r : JSON.stringify(r))
@@ -786,7 +791,7 @@ const apiBand = async (t: any, on: any, files: Record<string, string>, entries: 
   return texts(await t.ui.render(PROPS(columns)))
 }
 const entry = (name: string, kind = 'file', size = 400, isLink = false) => ({ name, kind, size, mtimeMs: 0, isLink })
-const LINE3 = '5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · 3 api (2 explore, 1 review) · 1 deferred · 7d 41%'
+const LINE3 = '5h 72% → 91% · resets 13:12 (1h12) · sub 0 · api 3 · 1 deferred · 7d 41%'
 
 test('al5: the owner band reads the lane folder mod start names and draws the part', async (t: any, on: any) => {
   const rows = await apiBand(t, on, { [`${DIR}/meter.json`]: METER, [BAND_JSON]: BAND, [`${API}/f1.json`]: API_REC },
@@ -799,7 +804,7 @@ const API_FILES = { [`${DIR}/meter.json`]: METER, [BAND_JSON]: BAND, [`${API}/f1
                     [`${API}/big.json`]: API_REC, [`${API}/f1.txt`]: API_REC }
 const noPart = async (t: any, on: any, entries: any[] | null) => {
   const reads: string[] = []
-  expect((await apiBand(t, on, API_FILES, entries, 120, reads))[1]).toBe(BAND_LINE)
+  expect((await apiBand(t, on, API_FILES, entries, 120, reads))[1]).toBe(sub0(BAND_LINE))
   expect(reads).toEqual([])
 }
 
@@ -823,11 +828,55 @@ test('al5: at most 16 records are read, by name', async (t: any, on: any) => {
   const reads: string[] = []
   const rows = await apiBand(t, on, files, [...names].reverse().map(n => entry(n)), 120, reads)
   expect(reads).toEqual(names.slice(0, 16).map(n => `${API}/${n}`))
-  expect(rows[1]).toContain(' · 48 api (32 explore, 16 review) · ')
+  expect(rows[1]).toContain(' · api 48 · ')
 })
 
-test('al5: the line with the part is cut to bodyColumns: 80, as Python cuts it', async (t: any, on: any) => {
+test('al5: the line with the part is cut to bodyColumns: 60, as Python cuts it', async (t: any, on: any) => {
   const rows = await apiBand(t, on, { [`${DIR}/meter.json`]: METER, [BAND_JSON]: BAND, [`${API}/f1.json`]: API_REC },
-                             [entry('f1.json')], 80)
-  expect(rows[1]).toBe(LINE3.slice(0, 79) + '…')
+                             [entry('f1.json')], 60)       // al15c: `api N` is short, so 60
+  expect(LINE3.length).toBeGreaterThan(60)
+  expect(rows[1]).toBe(LINE3.slice(0, 59) + '…')
+})
+
+// ---- Packet al15c-band-words: the owner's band says `sub N · api N`, this session's ----
+// [band.json, session, lane records, the owner's line] each at NOW: B1 `sub N` from band.json's
+// `subs` (this session's helpers in flight, zero included, while another session runs its own),
+// 0 from a map or a figure that cannot be read; B2 `api N`, left out at zero and off; B3 the
+// order, in the five-hour, `none` and two-account forms. tests/test_band.py reads this line and
+// asserts Python's band_line, given sub_count's N, draws the same.
+const SUB_CASES = '[[{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00", "subs": {"sess-9": 5}}, "sess-1", [], "5h 72% → 91% · resets 13:12 (1h12) · sub 0 · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00", "subs": {"sess-1": 1, "sess-9": 5}}, "sess-1", [], "5h 72% → 91% · resets 13:12 (1h12) · sub 1 · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00", "subs": {"sess-1": 3, "sess-9": 5}}, "sess-1", [], "5h 72% → 91% · resets 13:12 (1h12) · sub 3 · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00", "subs": {"sess-1": 3, "sess-9": 5}}, "sess-9", [], "5h 72% → 91% · resets 13:12 (1h12) · sub 5 · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00", "subs": {"sess-1": 3, "sess-9": 5}}, "sess-1", [{"schema": "agentik.api.live/1", "fanout": "f1", "running": [{"run": "r1", "type": "review"}, {"run": "r2", "type": "explore"}], "queued": 0, "beat": "2026-10-12T11:59:50Z", "ended": null}], "5h 72% → 91% · resets 13:12 (1h12) · sub 3 · api 2 · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00", "subs": {"sess-1": 3, "sess-9": 5}}, "sess-1", [{"schema": "agentik.api.live/1", "fanout": "f1", "running": [], "queued": 0, "beat": "2026-10-12T11:59:50Z", "ended": null}], "5h 72% → 91% · resets 13:12 (1h12) · sub 3 · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, "sess-1", [], "5h 72% → 91% · resets 13:12 (1h12) · sub 0 · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00", "subs": [3]}, "sess-1", [], "5h 72% → 91% · resets 13:12 (1h12) · sub 0 · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00", "subs": {"sess-1": "3"}}, "sess-1", [], "5h 72% → 91% · resets 13:12 (1h12) · sub 0 · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00", "subs": {"sess-1": -1}}, "sess-1", [], "5h 72% → 91% · resets 13:12 (1h12) · sub 0 · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00", "subs": {"sess-1": 1.5}}, "sess-1", [], "5h 72% → 91% · resets 13:12 (1h12) · sub 0 · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00", "subs": {"sess-1": true}}, "sess-1", [], "5h 72% → 91% · resets 13:12 (1h12) · sub 0 · 1 deferred · 7d 41%"], [{"window": "none", "slot": "Fri-1300Z", "P": null, "peak": null, "room": null, "P7": 62, "ceiling_7d": 97, "resetsAt": "2026-10-16T13:00:00+00:00", "until": "2026-10-16T13:00:00+00:00", "bound": "seven_day", "running": 3, "mode": "observe", "at": "2026-10-12T11:59:30+00:00", "subs": {"sess-1": 2, "sess-9": 5}}, "sess-1", [{"schema": "agentik.api.live/1", "fanout": "f1", "running": [{"run": "r1", "type": "review"}, {"run": "r2", "type": "explore"}], "queued": 0, "beat": "2026-10-12T11:59:50Z", "ended": null}], "no 5h window · 7d 62% · week resets Fri 13:00 (4d1h) · sub 2 · api 2"], [{"window": "none", "slot": "Fri-1300Z", "P": null, "peak": null, "room": null, "P7": 62, "ceiling_7d": 97, "resetsAt": "2026-10-16T13:00:00+00:00", "until": "2026-10-16T13:00:00+00:00", "bound": "seven_day", "mode": "observe", "at": "2026-10-12T11:59:30+00:00", "subs": {"sess-1": 2}}, "sess-1", [], "no 5h window · 7d 62% · week resets Fri 13:00 (4d1h) · sub 2"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00", "subs": {"sess-1": 2}}, "sess-1", [{"schema": "agentik.api.live/1", "fanout": "f1", "running": [{"run": "r1", "type": "review"}, {"run": "r2", "type": "explore"}], "queued": 0, "beat": "2026-10-12T11:59:50Z", "ended": null}], "5h 72% → 91% · resets 13:12 (1h12) · sub 2 · api 2 · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00", "accounts": {"2026-10-17T05:00Z": {"P": 40, "peak": 55.2, "ceiling": 97, "resetsAt": "2026-10-12T14:30:00+00:00", "until": "2026-10-12T14:30:00+00:00", "bound": "five_hour", "running": 1, "room": 9, "deferred": 0, "P7": 81, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, "2026-10-21T22:00Z": {"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}}, "sessions": {"sess-1": "2026-10-17T05:00Z", "sess-2": "2026-10-21T22:00Z"}, "subs": {"sess-1": 1, "sess-2": 4}}, "sess-1", [], "5h 40% → 55% · resets 14:30 (2h30) · sub 1 · 7d 81%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00", "accounts": {"2026-10-17T05:00Z": {"P": 40, "peak": 55.2, "ceiling": 97, "resetsAt": "2026-10-12T14:30:00+00:00", "until": "2026-10-12T14:30:00+00:00", "bound": "five_hour", "running": 1, "room": 9, "deferred": 0, "P7": 81, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, "2026-10-21T22:00Z": {"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}}, "sessions": {"sess-1": "2026-10-17T05:00Z", "sess-2": "2026-10-21T22:00Z"}, "subs": {"sess-1": 1, "sess-2": 4}}, "sess-2", [{"schema": "agentik.api.live/1", "fanout": "f1", "running": [{"run": "r1", "type": "review"}, {"run": "r2", "type": "explore"}], "queued": 0, "beat": "2026-10-12T11:59:50Z", "ended": null}], "5h 72% → 91% · resets 13:12 (1h12) · sub 4 · api 2 · 1 deferred · 7d 41%"]]'
+
+test('al15c: admissionLine draws each sub case as Python does', () => {
+  const cases = JSON.parse(SUB_CASES)
+  expect(cases.length).toBeGreaterThanOrEqual(12)
+  for (const [b, id, recs, line] of cases) {
+    const text = JSON.stringify(b)
+    expect(admissionLine(text, NOW, id, apiTexts(recs), subCount(text, id))).toBe(line)
+  }
+})
+
+test('al15c: subCount reads 0 from no band, no map, or a figure not a whole number at or above 0', () => {
+  expect(subCount(null, 'sess-1')).toBe(0)
+  expect(subCount('{not json', 'sess-1')).toBe(0)
+  expect(subCount('{"subs": {"sess-1": 2}}', '')).toBe(0)
+  expect(subCount('{"subs": {"sess-1": 2}}', 'sess-1')).toBe(2)
+  expect(subCount('{"subs": {"sess-1": 1e400}}', 'sess-1')).toBe(0)
+})
+
+test('al15c: the model\'s form, no sub given, keeps the login\'s helpers part', () => {
+  const [b, id] = JSON.parse(SUB_CASES)[2]
+  expect(admissionLine(JSON.stringify(b), NOW, id)).toBe(BAND_LINE)
+})
+
+test('al15c: the owner band draws this session\'s sub from band.json and the lane\'s api', async (t: any, on: any) => {
+  const b = { ...JSON.parse(BAND), subs: { 'sess-1': 3, 'sess-9': 5 } }
+  const rows = await apiBand(t, on, { [`${DIR}/meter.json`]: METER, [BAND_JSON]: JSON.stringify(b), [`${API}/f1.json`]: API_REC },
+                             [entry('f1.json')])
+  expect(rows).toEqual(['session: ctx 62% · turns 31% · notice', '5h 72% → 91% · resets 13:12 (1h12) · sub 3 · api 3 · 1 deferred · 7d 41%'])
+})
+
+test('al15c: the owner band at zero of its own and no lane: sub 0, no api part', async (t: any, on: any) => {
+  const b = { ...JSON.parse(BAND), subs: { 'sess-9': 5 } }
+  const rows = await apiBand(t, on, { [`${DIR}/meter.json`]: METER, [BAND_JSON]: JSON.stringify(b) }, [])
+  expect(rows[1]).toBe('5h 72% → 91% · resets 13:12 (1h12) · sub 0 · 1 deferred · 7d 41%')
 })

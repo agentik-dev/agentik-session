@@ -228,8 +228,10 @@ const weekPart = (v: unknown, nowMs: number): string | null => {
 // A `none` entry's parts (packet S43), the twin of Python's _line_none: `until` first, else
 // `resetsAt`, both the week's, with the time left (pl2 R3); the band's word is `status`'s
 // since pl1. No countdown, ceiling, room or deferred.
-// `head` is `5h no reading` on a five-hour login's week (packet S51).
-const lineNone = (b: any, nowMs: number, head = 'no 5h window', lane: string | null = null): string[] => {
+// `head` is `5h no reading` on a five-hour login's week (packet S51). Packet al15c-band-words:
+// `sub N` in the helpers' place when `sub` is given.
+const lineNone = (b: any, nowMs: number, head = 'no 5h window', lane: string | null = null,
+                  sub: number | null = null): string[] => {
   const parts = [head]
   const p7 = fig(b.P7), running = fig(b.running)
   if (p7 !== null) parts.push(`7d ${whole(p7)}%`)
@@ -241,7 +243,8 @@ const lineNone = (b: any, nowMs: number, head = 'no 5h window', lane: string | n
       break
     }
   }
-  if (running !== null) parts.push(`${whole(running)} ${whole(running) === '1' ? 'helper' : 'helpers'}`)
+  if (sub !== null) parts.push(`sub ${sub}`)   // packet al15c-band-words B1: this session's
+  else if (running !== null) parts.push(`${whole(running)} ${whole(running) === '1' ? 'helper' : 'helpers'}`)
   if (lane) parts.push(lane)                    // packet al5-band: after the helpers
   return [...parts, ...lineEnd(b, nowMs)]
 }
@@ -282,9 +285,21 @@ export const apiPart = (texts: string[], nowMs: number): string | null => {
       if (typeof typ === 'string' && API_TYPE.test(typ)) by.set(typ, (by.get(typ) ?? 0) + 1)
     }
   }
-  if (by.size === 0) return null
-  const kinds = [...by.entries()].sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0))
-  return `${kinds.reduce((n, k) => n + k[1], 0)} api (${kinds.map(([k, n]) => `${n} ${k}`).join(', ')})`
+  // packet al15c-band-words B2: the count alone; `agents status` lists the kinds
+  return by.size === 0 ? null : `api ${[...by.values()].reduce((n, k) => n + k, 0)}`
+}
+
+// This session's helpers in flight, band.json's `subs[id]` (packet al15c-band-words), the twin
+// of Python's sub_count: 0 where the band, the map or a whole number at or above 0 is missing.
+export const subCount = (band: string | null, id: string): number => {
+  try {
+    const b = band === null ? null : JSON.parse(band)
+    const of = isMap(b) ? own(b, 'subs') : undefined
+    const n = isMap(of) && id ? own(of, id) : undefined
+    return typeof n === 'number' && Number.isInteger(n) && n >= 0 ? n : 0
+  } catch {
+    return 0
+  }
 }
 // The first API_FILES `.json` regular files of at most API_MAX bytes, by name, each read as a
 // range, which the host refuses for a pipe, socket or device: a FIFO never hangs the band.
@@ -305,16 +320,18 @@ async function apiRecords($: EngineInterface, folder: string): Promise<string[]>
   return out
 }
 
+// Packet al15c-band-words: `sub`, given on the owner's band (subCount), draws `sub N` in the
+// helpers part's place; with none, the login's `helpers n/m`, the form Python's prompt line keeps.
 export const admissionLine = (band: string | null, nowMs: number, id = '',
-                              api: string[] = []): string | null => {
+                              api: string[] = [], sub: number | null = null): string | null => {
   let b: any = null
   try { b = band === null ? null : JSON.parse(band) } catch { b = null }
   if (!b || typeof b !== 'object' || Array.isArray(b)) return null
   b = sessionBand(b, id)
   const lane = api.length ? apiPart(api, nowMs) : null      // packet al5-band
-  if (b.window === 'none') return lineNone(b, nowMs, 'no 5h window', lane).join(' · ')
+  if (b.window === 'none') return lineNone(b, nowMs, 'no 5h window', lane, sub).join(' · ')
   const P = fig(b.P), peak = fig(b.peak), c = fig(b.ceiling)
-  if (b.window === 'five_hour' && P === null && c === null) return lineNone(b, nowMs, '5h no reading', lane).join(' · ')
+  if (b.window === 'five_hour' && P === null && c === null) return lineNone(b, nowMs, '5h no reading', lane, sub).join(' · ')
   const parts = [P === null ? '5h no reading' : `5h ${whole(P)}%` + (peak !== null ? ` → ${whole(peak)}%` : '')]
   const w = wall(b.resetsAt), u = wall(b.until)
   const left = (x: [string, string, number]): string => {
@@ -326,7 +343,8 @@ export const admissionLine = (band: string | null, nowMs: number, id = '',
   else if (w) parts.push(`resets ${w[0]}:${w[1]} ${left(w)}`)
   // packet pl2 R3b: `helpers n/m`, n running of n plus the room; `n helpers` with no room
   const running = fig(b.running), room = fig(b.room)
-  if (running !== null && room !== null) parts.push(`helpers ${whole(running)}/${String(Math.round(running) + Math.round(room))}`)
+  if (sub !== null) parts.push(`sub ${sub}`)                 // packet al15c-band-words B1, B3
+  else if (running !== null && room !== null) parts.push(`helpers ${whole(running)}/${String(Math.round(running) + Math.round(room))}`)
   else if (running !== null) parts.push(`${whole(running)} ${whole(running) === '1' ? 'helper' : 'helpers'}`)
   if (lane) parts.push(lane)
   const d = fig(b.deferred), p7 = fig(b.P7)
@@ -582,7 +600,8 @@ export const register: Register = on => {
       const now = Number(await $.clock.now())
       rows.push(bandLine(meter, respawn, now, limited, ended, measure))
       const api = lanes ? await apiRecords($, lanes) : []
-      const line = admissionLine(band, now, /\/sessions\/([^/]+)\/?$/.exec(dir)?.[1] ?? '', api)
+      const sid = /\/sessions\/([^/]+)\/?$/.exec(dir)?.[1] ?? ''
+      const line = admissionLine(band, now, sid, api, subCount(band, sid))   // al15c: the owner's form
       if (line !== null) rows.push(line)
     }
     const kids: any[] = rows.map(l => ({ type: 'Text', props: {}, children: [clip(l, columns)] }))
