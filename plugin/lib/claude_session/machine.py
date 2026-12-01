@@ -861,15 +861,36 @@ def _worktree_now(probe, repo, path):
     return _worktree_kind(probe, repo, wt)
 
 
+def _reclaim_gate(row, prune) -> list:
+    """R3, F2: the gate's own prune at KEEP, then its row's folders read again: [(ok, why,
+    gb)], `removed` with the size of the folders gone, `refused` with the size of those the
+    prune keeps (a result that never parsed or never ended, as a full disk leaves one)."""
+    gb = row.get("gb")
+    try:
+        prune()
+    except Exception as err:                          # noqa: BLE001 - the run goes on
+        return [(None, f"the gate's prune failed: {err}", gb)]
+    folders = [a[2] for a in row.get("commands") or []
+               if isinstance(a, list) and len(a) == 3 and a[:2] == ["rm", "-rf"]]
+    kept = [f for f in folders if os.path.lexists(f)]
+    if not kept:
+        return [(True, None, gb)]
+    until, size = time.monotonic() + DU_BOUND, 0
+    for f in kept:
+        n = _size(f, until)
+        size = None if n is None or size is None else size + n
+    kept_gb = None if size is None else round(size / GB, 1)
+    gone_gb = None if gb is None or kept_gb is None else round(max(gb - kept_gb, 0.0), 1)
+    why = (f"{len(kept)} folder{'' if len(kept) == 1 else 's'} the gate's prune keeps "
+           f"(no result ended past {GATE_KEEP_DAYS} days)")
+    out = [(True, None, gone_gb)] if len(kept) < len(folders) else []
+    return [*out, (False, why, kept_gb)]
+
+
 def _reclaim_row(row, prune, probe, runner):
-    """One unlocked row: (True, None) removed, (False, why) refused, (None, why) failed."""
+    """One unlocked row other than `gate-results`: (True, None) removed, (False, why)
+    refused, (None, why) failed."""
     c, path = row["cleanup"], row["path"]
-    if c == "gate-results":                           # R3: the gate's own prune at KEEP
-        try:
-            prune()
-        except Exception as err:                      # noqa: BLE001 - the run goes on
-            return None, f"the gate's prune failed: {err}"
-        return True, None
     if c == "merged-worktree":
         argv = (row.get("commands") or [[]])[0]
         repo = argv[2] if len(argv) > 2 and argv[:2] == ["git", "-C"] else None
@@ -893,8 +914,9 @@ def reclaim_run(roots, unlocked, prune, probe=None, runner=None, log=print, rows
     """hw10 R2 to R4: run the cleanup of each row of `consumers(roots, cleanups=True)` (or
     `rows`) where `unattended(row, unlocked)`, nothing else; never a `person` row. A worktree
     is read again just before its `git worktree remove`; `gate-results` is `prune`, the
-    gate's own. One line a row to `log`, `<cleanup> <path> <size> removed|refused: <why>`
-    (`failed: <why>` where its command errored), then the sum. 0 where nothing failed, else 1;
+    gate's own, its folders read again after it (F2: those it keeps are a second line,
+    refused, and no GB freed). One line a row to `log`, `<cleanup> <path> <size>
+    removed|refused: <why>` (`failed: <why>` where its command errored), then the sum. 0 where nothing failed, else 1;
     a refusal is no failure. `runner(argv, timeout)` is `_act`'s shape; a test fakes it."""
     probe = probe or default_probe()
     runner = runner or _act
@@ -904,19 +926,20 @@ def reclaim_run(roots, unlocked, prune, probe=None, runner=None, log=print, rows
     for row in rows:
         if not unattended(row, unlocked):
             continue
-        gb = row.get("gb")
-        head = f"{row['cleanup']} {row['path']} {'unknown' if gb is None else f'{gb:g} GB'}"
-        ok, why = _reclaim_row(row, prune, probe, runner)
-        if ok:
-            removed += 1
-            freed += gb or 0
-            log(f"{head} removed")
-        elif ok is False:
-            refused += 1
-            log(f"{head} refused: {why}")
-        else:
-            failed += 1
-            log(f"{head} failed: {why}")
+        outs = (_reclaim_gate(row, prune) if row["cleanup"] == "gate-results"
+                else [(*_reclaim_row(row, prune, probe, runner), row.get("gb"))])
+        for ok, why, gb in outs:
+            head = f"{row['cleanup']} {row['path']} {'unknown' if gb is None else f'{gb:g} GB'}"
+            if ok:
+                removed += 1
+                freed += gb or 0
+                log(f"{head} removed")
+            elif ok is False:
+                refused += 1
+                log(f"{head} refused: {why}")
+            else:
+                failed += 1
+                log(f"{head} failed: {why}")
     more = f"{failed} failed, " if failed else ""
     log(f"reclaim: {removed} removed, {refused} refused, {more}{round(freed, 1):g} GB freed")
     return 1 if failed else 0

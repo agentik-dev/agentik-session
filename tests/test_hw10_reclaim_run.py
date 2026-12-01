@@ -280,3 +280,39 @@ def test_f1_never_two_processes(tmp_path):
         outs = sorted(p.communicate(timeout=30)[0].split()[0] for p in ps)
         marks = [e for e in gate.entries(root) if gate.is_reclaim(e)]
         assert len(marks) == 1 and outs == ["open", "queued"], (k, outs)
+
+
+def _sparse(d, gb, now, ended=None):
+    """An old gate folder holding a sparse file of `gb` (no disk spent), and a result.json
+    ended at `ended` where given; every mtime past the gate's keep."""
+    d.mkdir(parents=True, exist_ok=True)
+    with open(d / "log", "wb") as fh:
+        fh.truncate(int(gb * machine.GB))
+    paths = [d / "log", d]
+    if ended is not None:
+        (d / "result.json").write_text(json.dumps({"id": d.name, "ended": ended, "exit": 0}))
+        paths.insert(0, d / "result.json")
+    for p in paths:
+        os.utime(p, (now - OLD, now - OLD))
+
+
+def test_f2_gate_results_kept_are_refused(tmp_path):
+    """A folder the gate's prune keeps (no result.json, as a full disk leaves one) is logged
+    refused and counted in no GB freed; one it removes is logged removed with its size."""
+    w = _world(tmp_path)
+    root = w["gate"].parent
+    _sparse(w["old"], 0.3, w["now"])                           # no result.json: kept
+    gone = w["gate"] / "20260101-000000-3"
+    _sparse(gone, 0.2, w["now"], ended=w["now"] - OLD)
+    said = []
+    rc = machine.reclaim_run(w["roots"], ["gate-results"],
+                             prune=lambda: gate._prune(root, w["now"]),
+                             probe=_probe(tmp_path, w["now"]), log=said.append)
+    assert rc == 0 and w["old"].exists() and not gone.exists(), said
+    assert said[0] == f"gate-results {w['gate']} 0.2 GB removed", said
+    assert said[1].startswith(f"gate-results {w['gate']} 0.3 GB refused: 1 folder "), said
+    assert said[-1] == "reclaim: 1 removed, 1 refused, 0.2 GB freed"
+    said.clear()
+    rc = machine.reclaim_run(w["roots"], ["gate-results"], prune=lambda: None,
+                             probe=_probe(tmp_path, w["now"]), log=said.append)
+    assert rc == 0 and said[-1] == "reclaim: 0 removed, 1 refused, 0 GB freed", said
