@@ -3128,7 +3128,8 @@ def _burst_checkpoint(payload: dict, env, sdir: Path) -> str:
     times `burst.line` (BURST_LINE where resolved.json has none), and (bs4c) no `jobs/` record,
     a watcher's aside, whose finite `at` is under BURST_JOB_S old: two newlines, then the line
     `_speaking` gives at that meter, its `CHECKPOINT: ` head as BURST_HEAD (bs5 W1) where the
-    whole still fits MAX_OUT, else as given (W2). Else, and on any fault, "". Off a
+    whole still fits MAX_OUT, the head's extra bytes asked as `_speaking`'s room (build 2 F1:
+    the first charter spelling that leaves it; N1: the warning goes first), else as given (W2). Else, and on any fault, "". Off a
     launcher it reads no meter and no key."""
     try:
         if not CHAIN_RE.match(str(env.get(CHAIN_VAR) or "")):
@@ -3147,11 +3148,13 @@ def _burst_checkpoint(payload: dict, env, sdir: Path) -> str:
         ats = [_stamp_at(r.get("at")) for _, r in _jobs_open(sdir) if r.get("watcher") is not True]
         if any(at is not None and time.time() - at < BURST_JOB_S for at in ats):
             return ""
-        hs = (_speaking(payload, env, sdir, m, resolved, None) or {}).get("hookSpecificOutput") or {}
-        said = hs.get("additionalContext")
+        head = BURST_HEAD.format(pct=100.0 * float(line))
+        pad = "x" * (len(head) - len("CHECKPOINT: ") - 4)   # F1, N1: the head's bytes as room,
+        hs = (_speaking(payload, env, sdir, m, resolved, pad) or {}).get("hookSpecificOutput") or {}
+        said = hs.get("additionalContext")                  # less `_after`'s two newlines
         if not (isinstance(said, str) and said):
             return ""
-        named = BURST_HEAD.format(pct=100.0 * float(line)) + said[len("CHECKPOINT: "):]
+        named = head + said[len("CHECKPOINT: "):]
         if said.startswith("CHECKPOINT: ") and len(
                 json.dumps({"hookSpecificOutput": {**hs, "additionalContext": named}})) <= MAX_OUT:
             said = named                                # bs5 W1, within MAX_OUT (W2)

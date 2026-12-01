@@ -1,5 +1,6 @@
 """Row bs5-burst-words: the burst's CHECKPOINT names its trigger (W1) and keeps within MAX_OUT,
 else goes as before (W2). The state is bs4b's, in the test's own temp state root."""
+import dataclasses
 import json
 import os
 
@@ -8,7 +9,11 @@ import pytest
 from claude_session import hooks, store
 from test_b1 import transcript
 from test_bs4a_burst_line import BURST, M, NOW, SID, _ctx, _prompt, _stop_p
-from test_bs4b_burst_checkpoint import _state, fixed_now, launched  # noqa: F401
+from test_bs4b_burst_checkpoint import _meter, _state, fixed_now, launched  # noqa: F401
+
+HEAD = "CHECKPOINT at a burst's end (ALL IN past burst.line 25% context): "
+ABS = "/home/someone/code/an-orgxy/an-orgxy-observer/history/sittings/2026-12-01-1.md"  # 78 bytes
+REL = "history/sittings/2026-12-01-1.md"
 
 
 def _today(sdir, m):
@@ -45,3 +50,42 @@ def test_w2_past_max_out_the_line_goes_as_before(spare, named, launched, monkeyp
     assert ctx.endswith("ALL IN: none out\n\n" + (
         "CHECKPOINT at a burst's end (ALL IN past burst.line 25% context): "
         + said[len("CHECKPOINT: "):] if named else said)), ctx
+
+
+def _spellings(monkeypatch, *files):
+    for name in ("_charter_file", "_charter_file_out"):
+        monkeypatch.setattr(hooks, name, lambda *a: list(files))
+
+
+def test_f1_n2_at_640_a_long_absolute_spelling_carries_the_head_in_the_relative(
+        launched, monkeypatch):
+    """Build 2 N2: the real MAX_OUT, a 78-byte absolute charter, a 1M window's meter."""
+    assert (hooks.MAX_OUT, len(ABS)) == (640, 78)
+    sdir, m = _state(37.0)
+    m = dataclasses.replace(_meter(37.0, 34.75), ceilings={"context": 400000, "turns": 400},
+                            window=1000000, context=148000, max_context=148000, turns=139)
+    (sdir / "meter.json").write_text(json.dumps(m.as_dict()))
+    _spellings(monkeypatch, ABS, REL, hooks.NO_CHARTER)
+    today = _ctx(_today(sdir, m))
+    assert today.startswith("CHECKPOINT: 37.0% context (148000/400000)") and ABS in today, today
+    ctx = _ctx(_prompt())
+    tail = ctx[ctx.index("ALL IN: none out\n\n") + 18:]
+    assert tail.startswith(HEAD + "37.0% context (148000/400000), 34.75% turns (139/400); "
+                           f"charter {REL}; "), ctx
+    assert ABS not in tail and len(json.dumps(_after(tail))) <= 640, tail
+
+
+def _after(line):
+    return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": line}}
+
+
+def test_n1_the_warning_goes_and_the_head_stays(launched, monkeypatch):
+    sdir, m = _state(30.0)
+    _spellings(monkeypatch, REL)
+    bare = _ctx(_today(sdir, m))
+    r = json.loads((sdir / "resolved.json").read_text())
+    r["profile_warning"] = "w" * (640 - len(json.dumps(_after(bare))) - 4 - 10)
+    (sdir / "resolved.json").write_text(json.dumps(r))
+    assert _ctx(_today(sdir, m)) == bare + "\n\n" + r["profile_warning"]  # the 80% line keeps it
+    ctx = _ctx(_prompt())
+    assert ctx.endswith("ALL IN: none out\n\n" + HEAD + bare[len("CHECKPOINT: "):]), ctx
