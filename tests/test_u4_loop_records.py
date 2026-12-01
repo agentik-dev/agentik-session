@@ -170,17 +170,38 @@ def test_d3_reads_heading_prompt_and_lines_from_the_records(box):
     packet.write_text("# Packet limit-row: the land step from the records\n"
                       "\n| item | value |\n|---|---|\n"
                       "| acceptance | `echo from-records` reads from-records |\n")
+    stale = box.repo / "design" / "packets" / "limit-row.md"   # a stale copy in the clone
+    stale.parent.mkdir(parents=True)
+    stale.write_text("# Packet limit-row: from-clone heading\n"
+                     "\nfrom-clone prompt\n\n| item | value |\n|---|---|\n"
+                     "| acceptance | `echo from-clone` reads from-clone |\n")
+    _git(box.repo, "add", "design")
+    _git(box.repo, "commit", "-q", "-m", "a stale copy at the same path")
     box.go([{"stream": "green.jsonl", "commit": True}], ["limit-row"], land=_land(box), gate=[OK])
     assert box.rc == 0
     repo = _real(box.repo)
     (start,) = box.starts
     assert start["stdin"] == unattended.prompt(packet.read_text())
+    assert "from-clone" not in start["stdin"]
     assert start["cwd"] == str(box.repo / ".claude" / "worktrees" / "limit-row")
     (row,) = box.kind("row")
     assert (row["row"], row["state"]) == ("limit-row", "landed")
     merge = (box.dir / "limit-row.merge.txt").read_text()
     assert merge.startswith("Merge limit-row: the land step from the records\n\n"
                             "Row limit-row, packet design/packets/limit-row.md, built by ")
-    assert "echo from-records" in (box.dir / "ledger.jsonl").read_text()
+    led = (box.dir / "ledger.jsonl").read_text()
+    assert "echo from-records" in led and "from-clone" not in led
+    assert "from-clone" not in merge
     (call,) = box.gates
     assert call["argv"][:3] == ["run", "--wait", repo] and call["cwd"] == repo
+
+
+def test_d3_reads_the_early_word_from_the_records(box):
+    """The early word judges the records folder's packet: one with no acceptance table is
+    refused before its turn, though the clone holds none."""
+    rec = _out(box)
+    (rec / "design" / "packets" / "green-row.md").write_text("# Packet green-row\n\nno table here\n")
+    box.go([], ["green-row"])
+    assert any(s.startswith("green-row: its turn refuses it, acceptance") for s in box.said)
+    (row,) = box.kind("row")
+    assert (row["row"], row["state"], row["reason"]) == ("green-row", "refused", "acceptance")
