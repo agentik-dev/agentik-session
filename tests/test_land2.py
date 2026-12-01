@@ -171,7 +171,8 @@ class TestMergeFile(Land2Case):
     def test_r3_the_loops_merge_file_passes(self):
         sha = self.branch("limit-row", {"a.txt": "a\n"})
         self.write(self.repo, "design/packets/limit-row.md", "# Packet limit-row: the step\n")
-        run = types.SimpleNamespace(dir=Path(self.tmp), repo=Path(self.repo), nid="n-1")
+        run = types.SimpleNamespace(dir=Path(self.tmp), repo=Path(self.repo), nid="n-1", base=None)
+        run.packet_text = lambda p: unattended._Run.packet_text(run, p)
         p_row = {"id": "limit-row", "packet": "design/packets/limit-row.md"}
         merge = unattended._Run.merge_file(run, p_row, sha, "sess-1")
         os.unlink(os.path.join(self.repo, "design/packets/limit-row.md"))
