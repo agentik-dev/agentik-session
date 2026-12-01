@@ -196,7 +196,7 @@ Gates queue one job per repo, under a load ceiling (RUNBOOK §5), cut off at `ga
 
 ## Status
 
-Status: version `v2.0.0-alpha.236`, rendered `2026-11-30`, `7734` tests in the suite.
+Status: version `v2.0.0-alpha.237`, rendered `2026-11-30`, `7756` tests in the suite.
 
 ## Credit
 
