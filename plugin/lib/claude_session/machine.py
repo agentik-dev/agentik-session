@@ -809,7 +809,8 @@ def _never() -> dict:
 
 def unattended(row, unlocked) -> bool:
     """hw8 C4: True only for a row not `person` whose cleanup is one of `CLEANUPS` and on
-    `unlocked` (the key `gate.reclaim_unattended`). Only the dry run asks it; nothing runs."""
+    `unlocked` (the key `gate.reclaim_unattended`). The dry run asks it; hw10's
+    `reclaim_run` runs only the rows it passes."""
     c = row.get("cleanup")
     return row.get("kind") != "person" and c in CLEANUPS and c in (unlocked or ())
 
@@ -823,6 +824,102 @@ def reclaimable(rows) -> dict:
             k["count"] += 1
             k["gb"] = round(k["gb"] + (r.get("gb") or 0), 1)
     return out
+
+
+# ---- the reclaim job (hw10 R2 to R4) -------------------------------------------------------
+
+ACT_BOUND = 60.0            # seconds, one cleanup's command
+
+
+def _act(argv, timeout=ACT_BOUND):
+    """(exit code, its output and errors) of one cleanup's command, or None where it did not
+    start or ran past `timeout`; no `GIT_*` from the caller, as `_git`."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    try:
+        p = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, timeout=timeout, env=env,
+                           universal_newlines=True, errors="replace")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return p.returncode, p.stdout
+
+
+def _why(text, rc) -> str:
+    said = [x.strip() for x in (text or "").splitlines() if x.strip()]
+    return said[-1][:160] if said else f"exited {rc}"
+
+
+def _worktree_now(probe, repo, path):
+    """R3: the worktree at `path` read again just before its command: (kind, what)."""
+    r = _git(probe, repo, "worktree", "list", "--porcelain") if repo else None
+    if r is None or r[0] != 0:
+        return "person", "git worktree list did not answer"
+    real = os.path.realpath(path)
+    wt = next((w for w in parse_worktrees(r[1]) if os.path.realpath(w["path"]) == real), None)
+    if wt is None or not os.path.isdir(path) or not _under(path, repo):
+        return "person", "no longer a worktree of its repo"
+    return _worktree_kind(probe, repo, wt)
+
+
+def _reclaim_row(row, prune, probe, runner):
+    """One unlocked row: (True, None) removed, (False, why) refused, (None, why) failed."""
+    c, path = row["cleanup"], row["path"]
+    if c == "gate-results":                           # R3: the gate's own prune at KEEP
+        try:
+            prune()
+        except Exception as err:                      # noqa: BLE001 - the run goes on
+            return None, f"the gate's prune failed: {err}"
+        return True, None
+    if c == "merged-worktree":
+        argv = (row.get("commands") or [[]])[0]
+        repo = argv[2] if len(argv) > 2 and argv[:2] == ["git", "-C"] else None
+        kind, what = _worktree_now(probe, repo, path)
+        if kind != "idle":
+            return False, what
+        r = runner(["git", "-C", repo, "worktree", "remove", path], ACT_BOUND)   # no --force
+        if r is None:
+            return None, "git worktree remove did not answer"
+        return (True, None) if r[0] == 0 else (False, _why(r[1], r[0]))       # git refused
+    for argv in row.get("commands") or []:            # go-cache: its row's command
+        r = runner(argv, ACT_BOUND)
+        if r is None:
+            return None, f"{argv[0]} did not start or ran past {ACT_BOUND:g} s"
+        if r[0] != 0:
+            return None, _why(r[1], r[0])
+    return True, None
+
+
+def reclaim_run(roots, unlocked, prune, probe=None, runner=None, log=print, rows=None) -> int:
+    """hw10 R2 to R4: run the cleanup of each row of `consumers(roots, cleanups=True)` (or
+    `rows`) where `unattended(row, unlocked)`, nothing else; never a `person` row. A worktree
+    is read again just before its `git worktree remove`; `gate-results` is `prune`, the
+    gate's own. One line a row to `log`, `<cleanup> <path> <size> removed|refused: <why>`
+    (`failed: <why>` where its command errored), then the sum. 0 where nothing failed, else 1;
+    a refusal is no failure. `runner(argv, timeout)` is `_act`'s shape; a test fakes it."""
+    probe = probe or default_probe()
+    runner = runner or _act
+    rows = consumers(roots, probe=probe, cleanups=True) if rows is None else rows
+    removed = refused = failed = 0
+    freed = 0.0
+    for row in rows:
+        if not unattended(row, unlocked):
+            continue
+        gb = row.get("gb")
+        head = f"{row['cleanup']} {row['path']} {'unknown' if gb is None else f'{gb:g} GB'}"
+        ok, why = _reclaim_row(row, prune, probe, runner)
+        if ok:
+            removed += 1
+            freed += gb or 0
+            log(f"{head} removed")
+        elif ok is False:
+            refused += 1
+            log(f"{head} refused: {why}")
+        else:
+            failed += 1
+            log(f"{head} failed: {why}")
+    more = f"{failed} failed, " if failed else ""
+    log(f"reclaim: {removed} removed, {refused} refused, {more}{round(freed, 1):g} GB freed")
+    return 1 if failed else 0
 
 
 # ---- the job's peak (hw6 B2) ---------------------------------------------------------------

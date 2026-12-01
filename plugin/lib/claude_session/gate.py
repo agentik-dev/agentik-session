@@ -157,6 +157,9 @@ GUARDS = ("load", "pressure", "disk")
 GRANT_ENV = ("AGENTIK_CPUS", "AGENTIK_MEM_MB", "GOMAXPROCS")   # B5; no digest counts them
 HOLDS = "holds.json"                    # the runner's word on what holds each entry, since when
 FLAKE, NOT_RERUN = "load", "load, not rerun"
+RECLAIM_WORDS = ("machine", "reclaim", "--run")     # hw10 R1: the reclaim job's last words
+RECLAIM_EVERY = 3600.0                  # hw10 R6: the gate queues no reclaim within this of one
+RECLAIM_READ = 200                      # the newest results R6 reads for the last reclaim
 
 
 class GateError(Exception):
@@ -814,7 +817,8 @@ def _write_entry(root, now, build) -> dict:
 def enqueue(root, repo, command, env, locks, wall, label, caller, now,
             named: bool = False, tree: str | None = None, priority: bool = False,
             light: bool = False, rerun: bool = False, cpu: int | None = None,
-            mem_mb: int | None = None, jvm: bool = False, classes=None) -> dict:
+            mem_mb: int | None = None, jvm: bool = False, classes=None,
+            reclaim: bool = False) -> dict:
     """Write one entry (mode 0600, written then renamed) and return it. The id is
     `YYYYMMDD-HHMMSS-<counter>`, the counter taken under flock(gate/queue.lock). Its
     `chain` is `chain_for`'s (nw2 R1); `named` is a `--session` the caller gave. `tree`, the
@@ -823,7 +827,7 @@ def enqueue(root, repo, command, env, locks, wall, label, caller, now,
     (hw5 F1, F2), each `true`, after it, and `rerun` (build 2, S1), the `gate run` verb's
     opt-in to one rerun of a load flake, kept as `may_rerun`: no other caller asks for it.
     hw6 B1: the class, `cpu` and `mem_mb` (and `jvm`), after `tree` and `top`, from
-    `job_class`."""
+    `job_class`. hw10 R1: `reclaim`, kept as `true` after them, marks the reclaim job."""
     real = os.path.realpath(str(repo))
     if not os.path.isdir(real):
         raise GateError(f"no such repo directory: {repo}")
@@ -851,7 +855,7 @@ def enqueue(root, repo, command, env, locks, wall, label, caller, now,
             entry["top"] = top
         entry.update(cls)
         entry.update({k: True for k, on in (("priority", priority), ("light", light),
-                                            ("may_rerun", rerun)) if on})
+                                            ("may_rerun", rerun), ("reclaim", reclaim)) if on})
         return entry
     return _write_entry(root, now, build)
 
@@ -1012,6 +1016,62 @@ def pick_order(es: list[dict], now) -> list[dict]:
 
 def is_light(e: dict) -> bool:
     return e.get("light") is True
+
+
+def is_reclaim(e: dict) -> bool:
+    """hw10 R1: the reclaim job, which frees disk and never fills it."""
+    return e.get("reclaim") is True
+
+
+def reclaim_open(root) -> dict | None:
+    """hw10 R1: the reclaim entry queued or running, else None."""
+    return next((e for e in entries(root) if is_reclaim(e)), None)
+
+
+def reclaim_enqueue(root, env, now) -> tuple[dict, str]:
+    """hw10 R1, R6: (the reclaim entry, `open`) where one is queued or running, never two;
+    else one queued, light, priority and marked `reclaim`, its command this tool's
+    `machine reclaim --run`, its folder the state root, no caller and no chain, and
+    (it, `queued`)."""
+    e = reclaim_open(root)
+    if e is not None:
+        return e, "open"
+    os.makedirs(root, exist_ok=True)
+    env = {k: v for k, v in (env or {}).items() if k not in (CHAIN_VAR, JOB_MARK)}
+    return enqueue(root, str(root), [*self_argv(), *RECLAIM_WORDS], env, [], LIGHT_WALL,
+                   "reclaim", None, now, priority=True, light=True, reclaim=True), "queued"
+
+
+def _reclaim_ended(root) -> float | None:
+    """The newest `ended` of a reclaim job's result among the newest `RECLAIM_READ`, by
+    its command's last words, since a result keeps no entry mark."""
+    ends = []
+    for name in _result_names(root)[:RECLAIM_READ]:
+        r = _load(result_path(root, name)) or {}
+        c, ended = r.get("command"), r.get("ended")
+        if isinstance(c, list) and tuple(c[-3:]) == RECLAIM_WORDS and _number(ended):
+            ends.append(ended)
+    return max(ends, default=None)
+
+
+def _reclaim_due(root, fx, cfg: dict, holds: dict, now) -> dict | None:
+    """hw10 R6: where the disk guard holds an entry, the owner's list is set, no reclaim
+    entry is open and none ended within `RECLAIM_EVERY`, the reclaim entry queued, its line
+    in the gate's log; else None. No other trigger."""
+    held = next((gid for gid, h in holds.items() if h.get("disk")), None)
+    if held is None or not cfg.get("reclaim_unattended") or reclaim_open(root) is not None:
+        return None
+    last = _reclaim_ended(root)
+    if last is not None and _number(now) and now - last < RECLAIM_EVERY:
+        return None
+    try:
+        e, state = reclaim_enqueue(root, fx.env, now)
+    except (OSError, GateError) as err:
+        fx.log(f"reclaim not queued: {err}")
+        return None
+    if state == "queued":
+        fx.log(f"reclaim queued {e['id']}: the disk guard holds {held}")
+    return e
 
 
 def open_entry(root, repo, command, tree, alive=_alive) -> tuple[dict, str] | None:
@@ -1918,7 +1978,7 @@ def _step(root, fx: Fx, cfg: dict, s: _Set) -> bool:
         if first is not None and now - first >= BUDGET_PASS:
             behind = (e["id"], first)
     _write_holds(root, s, holds)
-    return False
+    return _reclaim_due(root, fx, cfg, holds, now) is not None     # hw10 R6
 
 
 def _forget(s: _Set, ids: set) -> None:
@@ -2033,6 +2093,8 @@ def _admit(root, fx: Fx, cfg: dict, e: dict, s: _Set, now, memo):
     q = e.get("queued")
     age = now - q if _number(q) and _number(now) else None
     skip = {"grant", "load"} if e.get("rerun_of") or is_light(e) else set()
+    if is_reclaim(e):                                 # hw10 R5: it frees, never fills
+        skip |= {"pressure", "disk"}
     held, unread, over, would, judged = [], [], [], {}, None
     for name in machine.PARTS:
         part, word = parts[name], "budget" if name == "grant" else name
