@@ -229,10 +229,15 @@ def test_c5_print_a_bad_key_is_none(verb):
     assert "reclaim_unattended" in err
 
 
-def test_c6_nothing_runs(verb):
+def test_c6_nothing_runs(verb, monkeypatch):
+    """hw10 R1 replaces the pin's `not built`: `reclaim` without `--dry-run` queues the
+    reclaim job and runs no cleanup itself."""
+    from claude_session import gate
+    monkeypatch.setattr(gate, "spawn_serve", lambda root, popen=None: True)
+    monkeypatch.delenv(gate.JOB_MARK, raising=False)
     verb["key"]("[gate-results, go-cache, merged-worktree]")
     rc, out, err = run("machine", "reclaim")
-    assert rc == 2 and out == "" and "not built" in err
+    assert rc == 0 and out.splitlines()[-1].startswith("queued ") and "not built" not in err
     for argv in (("machine", "reclaim", "--dry-run"), ("machine", "reclaim", "--dry-run", "--json")):
         rc, _, err = run(*argv)
         assert rc == 0, err

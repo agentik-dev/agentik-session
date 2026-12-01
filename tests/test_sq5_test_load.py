@@ -87,3 +87,34 @@ def test_sq5_the_bare_proof_home_carries_the_quiet_gate(tmp_path):
         assert (cfg["load_ceiling"], cfg["disk_floor_gb"], cfg["budget"]) == (1000000, 0, "observe")
     finally:
         shutil.rmtree(proof.t, ignore_errors=True)
+
+
+def _quiet(env: dict) -> None:
+    from conftest import QUIET_GATE
+    f = Path(env["HOME"]) / ".claude" / "agentik" / "profiles.yaml"
+    assert f.is_file() and f.read_text() == QUIET_GATE, f
+    cfg = gate._config(dict(env))
+    assert (cfg["load_ceiling"], cfg["disk_floor_gb"], cfg["budget"]) == (1000000, 0, "observe")
+
+
+def test_sq5_a_land_case_root_carries_the_quiet_gate():
+    """hw10-reclaim-run build 3: `LandCase` sets its own HOME and XDG dirs, so the runner its
+    `TestGate` drives read no gate section and held a job for this Mac's load past the test's
+    600 s wait; its setup writes the quiet gate into that HOME."""
+    import test_land
+    case = test_land.TestGate("test_f4_a_wall_cut_in_a_merge_hook_aborts_and_says_cut")
+    case.setUp()
+    try:
+        assert case.env["HOME"] == case.tmp
+        _quiet(case.env)
+    finally:
+        case.doCleanups()
+
+
+def test_sq5_a_publish_root_carries_the_quiet_gate(tmp_path):
+    """The same for the publish harness's `Crate`, which `Box` and `lc` of the land5b tests
+    build on: its HOME is the test's temp folder."""
+    from test_land5_publish import Crate
+    c = Crate(tmp_path.resolve())
+    assert c.env["HOME"] == str(tmp_path.resolve())
+    _quiet(c.env)
