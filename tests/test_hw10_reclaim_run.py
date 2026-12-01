@@ -6,6 +6,8 @@ reads the live state, sizes a live folder or removes anything outside its temp f
 import json
 import os
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -230,3 +232,51 @@ def test_r7_words():
              / "SKILL.md").read_text()
     flat = " ".join(skill.split())
     assert "one gate job" in flat and "disk floor" in flat and len(skill.encode()) < 1200
+
+
+# ---- build 2: review 1's findings ----------------------------------------------------------
+
+LIB = str(Path(__file__).resolve().parents[1] / "plugin" / "lib")
+AT_ONCE = """
+import sys, time
+sys.path.insert(0, sys.argv[1])
+from claude_session import gate
+at = float(sys.argv[3])
+while time.time() < at:
+    pass
+e, s = gate.reclaim_enqueue(sys.argv[2], {}, time.time())
+print(s, e["id"])
+"""
+
+
+def test_f1_never_two_interleaved(tmp_path, monkeypatch):
+    """A second caller between the first one's open-entry read and its write."""
+    root = tmp_path / "state"
+    root.mkdir()
+    real, inner = gate.top_level, []
+
+    def top(repo):
+        if not inner:
+            inner.append(None)                      # the second caller enters once
+            inner[0] = gate.reclaim_enqueue(root, {}, T0)
+        return real(repo)
+    monkeypatch.setattr(gate, "top_level", top)
+    first = gate.reclaim_enqueue(root, {}, T0)
+    marks = [e for e in gate.entries(root) if gate.is_reclaim(e)]
+    assert len(marks) == 1 and inner[0][1] == "queued"
+    assert first == (marks[0], "open")
+
+
+def test_f1_never_two_processes(tmp_path):
+    """Two `machine reclaim` callers at once, as two processes on one temp state root."""
+    for k in range(3):
+        root = tmp_path / f"state{k}"
+        root.mkdir()
+        at = time.time() + 1.0
+        ps = [subprocess.Popen([sys.executable, "-c", AT_ONCE, LIB, str(root), str(at)],
+                               stdout=subprocess.PIPE, text=True,
+                               env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"})
+              for _ in range(2)]
+        outs = sorted(p.communicate(timeout=30)[0].split()[0] for p in ps)
+        marks = [e for e in gate.entries(root) if gate.is_reclaim(e)]
+        assert len(marks) == 1 and outs == ["open", "queued"], (k, outs)

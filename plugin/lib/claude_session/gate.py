@@ -797,13 +797,17 @@ def chain_status_lines(root, name: str, now, alive=_alive) -> list[str]:
     return out
 
 
-def _write_entry(root, now, build) -> dict:
+def _write_entry(root, now, build, unless=None) -> dict:
     """Write the entry `build(id)` makes under flock(gate/queue.lock), the counter taken there,
-    and return it."""
+    and return it; where `unless()`, read under the same lock, gives an entry, that one,
+    nothing written (hw10 F1)."""
     g = gate_dir(root)
     _mkdir(_queue(root))
     with open(g / "queue.lock", "a+") as fh:
         fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        held = unless() if unless is not None else None
+        if held is not None:
+            return held
         try:
             n = int((g / "counter").read_text().strip()) + 1
         except (OSError, ValueError):
@@ -818,7 +822,7 @@ def enqueue(root, repo, command, env, locks, wall, label, caller, now,
             named: bool = False, tree: str | None = None, priority: bool = False,
             light: bool = False, rerun: bool = False, cpu: int | None = None,
             mem_mb: int | None = None, jvm: bool = False, classes=None,
-            reclaim: bool = False) -> dict:
+            reclaim: bool = False, unless=None) -> dict:
     """Write one entry (mode 0600, written then renamed) and return it. The id is
     `YYYYMMDD-HHMMSS-<counter>`, the counter taken under flock(gate/queue.lock). Its
     `chain` is `chain_for`'s (nw2 R1); `named` is a `--session` the caller gave. `tree`, the
@@ -827,7 +831,8 @@ def enqueue(root, repo, command, env, locks, wall, label, caller, now,
     (hw5 F1, F2), each `true`, after it, and `rerun` (build 2, S1), the `gate run` verb's
     opt-in to one rerun of a load flake, kept as `may_rerun`: no other caller asks for it.
     hw6 B1: the class, `cpu` and `mem_mb` (and `jvm`), after `tree` and `top`, from
-    `job_class`. hw10 R1: `reclaim`, kept as `true` after them, marks the reclaim job."""
+    `job_class`. hw10 R1: `reclaim`, kept as `true` after them, marks the reclaim job; F1:
+    `unless`, read under the queue's lock, is `_write_entry`'s."""
     real = os.path.realpath(str(repo))
     if not os.path.isdir(real):
         raise GateError(f"no such repo directory: {repo}")
@@ -857,7 +862,7 @@ def enqueue(root, repo, command, env, locks, wall, label, caller, now,
         entry.update({k: True for k, on in (("priority", priority), ("light", light),
                                             ("may_rerun", rerun), ("reclaim", reclaim)) if on})
         return entry
-    return _write_entry(root, now, build)
+    return _write_entry(root, now, build, unless)
 
 
 def _requeue(root, e: dict, now) -> dict:
@@ -1032,14 +1037,23 @@ def reclaim_enqueue(root, env, now) -> tuple[dict, str]:
     """hw10 R1, R6: (the reclaim entry, `open`) where one is queued or running, never two;
     else one queued, light, priority and marked `reclaim`, its command this tool's
     `machine reclaim --run`, its folder the state root, no caller and no chain, and
-    (it, `queued`)."""
+    (it, `queued`). F1: the open entry is read again under the queue's lock, where the
+    write is, so two callers at once queue one."""
     e = reclaim_open(root)
     if e is not None:
         return e, "open"
     os.makedirs(root, exist_ok=True)
     env = {k: v for k, v in (env or {}).items() if k not in (CHAIN_VAR, JOB_MARK)}
-    return enqueue(root, str(root), [*self_argv(), *RECLAIM_WORDS], env, [], LIGHT_WALL,
-                   "reclaim", None, now, priority=True, light=True, reclaim=True), "queued"
+    found = []
+
+    def unless():
+        o = reclaim_open(root)
+        if o is not None:
+            found.append(o)
+        return o
+    e = enqueue(root, str(root), [*self_argv(), *RECLAIM_WORDS], env, [], LIGHT_WALL,
+                "reclaim", None, now, priority=True, light=True, reclaim=True, unless=unless)
+    return e, "open" if found else "queued"
 
 
 def _reclaim_ended(root) -> float | None:
