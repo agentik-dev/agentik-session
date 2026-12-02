@@ -5,16 +5,23 @@ Every case runs in the per-test temp HOME and state root (conftest) with temp ch
 `tmp_path`; the map is written under the temp HOME, never the live one. The names are made up:
 `alpha` answers for `gamma`, a repo no sitting opens; `beta` is a sender."""
 
+import contextlib
 import json
 import os
+import shutil
+import signal
+import subprocess
+import sys
 import time
 from pathlib import Path
 
 import pytest
 
-from claude_session import cli, doctor, lines, resolver
+from claude_session import answers, cli, doctor, lines, records, resolver
 
-from test_in3_line import call, checkout, ctx, forge, plain, said, send, state  # noqa: F401
+from test_in3_line import (call, checkout, ctx, forge, intake, plain, said, send,  # noqa: F401
+                           state)
+from test_rr5c_lines import KEY, git
 
 DAY = 86400
 UUID = "0f0e0d0c-0b0a-4908-8706-050403020100"
@@ -43,6 +50,20 @@ def files(co: Path) -> dict:
     for p in (b.rglob("*.json") if b.is_dir() else ()):
         got[p.stem] = (p.parent.name if p.parent != b else "", json.loads(p.read_text()))
     return got
+
+
+@contextlib.contextmanager
+def alarm(seconds: int):
+    """A failure, not a hang, where a read of the map blocks."""
+    def cut(*_):
+        raise TimeoutError("a read blocked")
+    was = signal.signal(signal.SIGALRM, cut)
+    signal.alarm(seconds)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, was)
 
 
 @pytest.fixture
@@ -212,7 +233,6 @@ def test_a1_doctor_names_a_good_map_and_no_file_is_no_row(three):
     assert row.ok and row.name == "answers" and "1 checkout" in row.detail
     map_file().unlink()
     assert doctor._check_answers(os.environ) is None
-    from claude_session import answers
     assert answers.read(os.environ) == ({}, None)
 
 
@@ -273,3 +293,70 @@ def test_a5_a_set_aside_pointer_never_passes_through_taken(three, monkeypatch):
     (rid,) = files(beta)
     assert files(beta)[rid][1]["head"] == \
         "line cccccccccccc to alpha was set aside (its file is outside)"
+
+
+# Review 1, F1: `for` widens the take's file check only where the map, read at the take, names
+# the pointer's `to` as `for`'s answerer; with no such row the check is the pin's.
+
+def why_of(alpha, beta, file, spelt) -> str | None:
+    ptr = {"id": "0123456789ab", "from": str(beta.resolve()), "to": str(alpha.resolve()),
+           "file": str(file), "head": "line abcdefabcdef closed as done", "sent": 1.0,
+           "closes": "abcdefabcdef", "for": spelt}
+    return lines.question(ptr, ptr["id"], ptr["to"])
+
+
+def test_f1_a_close_back_for_the_root_naming_a_file_outside_is_set_aside(three):
+    alpha, beta, gamma = three
+    p = forge(alpha, beta, name="0123456789ab", file="/etc/hosts",
+              head="line abcdefabcdef closed as done", closes="abcdefabcdef", **{"for": "/"})
+    assert ctx(call("UserPromptSubmit", alpha)) == ""
+    assert (p.parent / "aside" / p.name).exists()
+    ((_, (_, rep)),) = files(beta).items()
+    assert rep["head"] == "line 0123456789ab to alpha was set aside (its file is outside)"
+
+
+def test_f1_no_spelling_of_for_widens_the_check(three, tmp_path):
+    alpha, beta, gamma = three
+    g, up = str(gamma.resolve()), str(gamma.resolve().parent)
+    link, root = Path(up) / "link", Path(up) / "root"
+    link.symlink_to(g)
+    root.symlink_to("/")
+    for spelt, file in (("/", "/etc/hosts"), ("//", "/etc/hosts"), ("/etc", "/etc/hosts"),
+                        (str(root), f"{root}/etc/hosts"), (up, f"{up}/x.md"),
+                        (str(link), f"{link}/x.md"), (str(link), f"{g}/x.md"),
+                        ("/" + g, f"{g}/x.md"), (g, "/etc/hosts"), (g, g + "x/y.md")):
+        assert why_of(alpha, beta, file, spelt) == lines.OUTSIDE, (spelt, file)
+    for spelt, file in ((g + "/..", f"{up}/x.md"), ("/..", "/etc/hosts"), (g + "/", f"{g}/x.md"),
+                        (f"{g}/../gamma", f"{g}/x.md"), (g, f"{g}/../x.md")):
+        assert why_of(alpha, beta, file, spelt) == lines.NO_POINTER, (spelt, file)
+    assert why_of(alpha, beta, f"{g}/x.md", g) is None
+
+
+def test_f1_the_map_is_read_at_the_take_and_must_name_the_taker(three, tmp_path):
+    alpha, beta, gamma = three
+    g, delta = str(gamma.resolve()), checkout(tmp_path, "delta")
+    write_map({"answer": (delta, [gamma])})                # another answers for gamma
+    assert why_of(alpha, beta, f"{g}/x.md", g) == lines.OUTSIDE
+    write_map({"answer": (alpha, [delta])})                # alpha answers, not for gamma
+    assert why_of(alpha, beta, f"{g}/x.md", g) == lines.OUTSIDE
+    map_file().write_text("answer:\n\tcheckout: x\n")      # a fault names no answerer
+    assert why_of(alpha, beta, f"{g}/x.md", g) == lines.OUTSIDE
+    map_file().unlink()
+    assert why_of(alpha, beta, f"{g}/x.md", g) == lines.OUTSIDE
+
+
+def test_f1_a_request_s_for_never_widens_its_check(three):
+    alpha, beta, gamma = three
+    g = str(gamma.resolve())
+    ptr = {"id": "0123456789ab", "from": str(beta.resolve()), "to": str(alpha.resolve()),
+           "file": f"{g}/x.md", "head": "h", "sent": 1.0, "for": g}
+    assert lines.question(ptr, ptr["id"], ptr["to"]) == lines.OUTSIDE
+
+
+def test_f1_a_mapped_checkout_that_is_gone_still_prints(three, capsys):
+    alpha, beta, gamma = three
+    lid = send(gamma, beta)
+    back, why = lines.close(state(), str(beta.resolve()), lid, "done")
+    assert why is None
+    shutil.rmtree(gamma)
+    assert back in ctx(call("UserPromptSubmit", alpha))

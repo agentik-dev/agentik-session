@@ -35,8 +35,10 @@ checkout by a text line marked `tool` (`_report`), and the prune takes it after 
 Packet lr2-answers (design/42 items 1, 3, 4): where the map (`answers.py`) names a checkout H
 that answers for the addressee T, every writer (`send`, `send_text`, `close`'s line back,
 `_report`) writes into H's box: `to` is H, `for` is T, and the stored head opens `for <T's
-name>: `. `for` is checked as a path's spelling, never read as a place. A repo in the map takes
-no line (`taker`). A map's fault routes nothing, and each writer but the take says so.
+name>: `. `for` is checked as a path's spelling, never read as a place, and widens no check by
+itself: only where the map, read at the question, names `to` as `for`'s answerer may a
+close-back's file be `for`'s too (review 1, F1). A repo in the map takes no line (`taker`). A
+map's fault routes nothing, and each writer but the take says so.
 """
 from __future__ import annotations
 
@@ -462,6 +464,13 @@ def _spelt(ptr: dict) -> bool:
     return isinstance(f, str) and not _bad(f) and os.path.isabs(f) and os.path.normpath(f) == f
 
 
+def _answers(ptr: dict) -> bool:
+    """lr2 review 1, F1: whether the map, read now, names the pointer's `to` as the answerer of
+    its `for`. The map alone is read, so a mapped checkout may be gone; a fault names none."""
+    h = _answerer(ptr["for"])[0]
+    return h is not None and same(h, ptr["to"])
+
+
 def _why_not(ptr, name: str, to: str | None, from_checkout: bool = True) -> str | None:
     """None when the fields are a pointer's (R5), else one of WHYS, or WAIT: each known key of
     its type (an unknown one is ignored, as every reader here ignores one, and never printed),
@@ -492,8 +501,8 @@ def _why_not(ptr, name: str, to: str | None, from_checkout: bool = True) -> str 
         return ELSEWHERE
     if from_checkout and (top(ptr["from"]) is None or not same(top(ptr["from"]), ptr["from"])):
         return GONE
-    if "closes" in ptr and "for" in ptr and _under(ptr["file"], ptr["for"]):
-        return None                             # lr2: a line back to a routed sender, by spelling
+    if "closes" in ptr and "for" in ptr and _answers(ptr) and _under(ptr["file"], ptr["for"]):
+        return None                             # lr2: a line back to a routed sender
     held = _held(ptr["file"], (ptr["to"], ptr["from"]) if "closes" in ptr else (ptr["from"],))
     return WAIT if held is None else None if held else OUTSIDE
 
