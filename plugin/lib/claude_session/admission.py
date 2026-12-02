@@ -2038,11 +2038,21 @@ def _api_no_constant(name):
     raise ValueError(f"not JSON: {name}")
 
 
-def api_part(texts, now: datetime) -> str | None:
+def api_part(texts, now: datetime, spend=None) -> str | None:
     """`api 3` from the live records' texts: a record counts when its schema is API_SCHEMA,
     its `ended` is present and null and its beat is within API_BEAT_S of now; its agents are
     the entries of `running` with a type; records are summed. None when nothing counts. The
-    kinds left the band with packet al15c-band-words B2: `agents status` lists them."""
+    kinds left the band with packet al15c-band-words B2: `agents status` lists them. Packet
+    sb1-band-dollars: `spend`, spend.json's text, adds `spend_part` after the count
+    (`api 3 · $3.40 today`), and stands alone as `api · $3.40 today` with none counting."""
+    dollars = spend_part(spend, now) if spend is not None else None
+    n = _api_count(texts, now)
+    if dollars:
+        return f"api {n} · {dollars}" if n else f"api · {dollars}"
+    return f"api {n}" if n else None
+
+
+def _api_count(texts, now: datetime) -> int:
     now_ms = (now - _EPOCH) // timedelta(milliseconds=1)
     by: dict = {}
     for text in texts or []:
@@ -2060,7 +2070,79 @@ def api_part(texts, now: datetime) -> str | None:
             typ = a.get("type") if isinstance(a, dict) else None
             if isinstance(typ, str) and _API_TYPE.match(typ):
                 by[typ] = by.get(typ, 0) + 1
-    return f"api {sum(by.values())}" if by else None
+    return sum(by.values())
+
+
+# ---- The API lane's dollars today (packet sb1-band-dollars) ----
+# `<state>/spend.json`, the lane's day and month sums, written at each reserve and settle; its
+# report.band is the reference text. The Mod's spendPart and apiSpend are the twins.
+SPEND_SCHEMA = "agentik.api.spend/1"
+SPEND_NAME = "spend.json"
+SPEND_MAX = 4096                    # bytes the file may hold; the writer's is under 300
+_USD_SHOWN = 1e21                   # past it JavaScript's toFixed prints no digits
+
+
+def api_spend(live) -> str | None:
+    """spend.json's text from the lane's state folder, the live folder's grandparent
+    (`<state>/live/<session>`): a regular file of at most SPEND_MAX bytes, opened non-blocking
+    and never through a link; None for anything else, never a raise."""
+    if live is None:
+        return None
+    try:
+        fd = os.open(os.path.join(os.path.dirname(os.path.dirname(os.fspath(live))), SPEND_NAME),
+                     os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    except (OSError, TypeError, ValueError):
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > SPEND_MAX:
+            return None
+        data = os.read(fd, SPEND_MAX + 1)
+        return data.decode("utf-8") if len(data) <= SPEND_MAX else None
+    except (OSError, ValueError):
+        return None
+    finally:
+        os.close(fd)
+
+
+def _spend_num(v):
+    """A JSON number as the Mod's JSON.parse gives it: a float, an integer too big for one
+    infinite; None for anything else, a bool included."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    try:
+        return float(v)
+    except OverflowError:
+        return math.inf if v > 0 else -math.inf
+
+
+def spend_part(text, now: datetime) -> str | None:
+    """`$3.40 today` from spend.json's text where its `day` is now's UTC date and `day_usd`
+    is above zero, then ` · month over pace` where its `month` is now's, `max_month_usd` is
+    above zero and `month_usd` passes the key times the share of the month gone, rounded to
+    six places, by 1e-9: the lane's report.band. None otherwise, and for a text that is not
+    such a record, a `day_usd` not finite or at 1e21 or past it; never a raise."""
+    try:
+        r = json.loads(text, parse_constant=_api_no_constant)
+    except (ValueError, RecursionError, TypeError):
+        return None
+    if not isinstance(r, dict) or r.get("schema") != SPEND_SCHEMA:
+        return None
+    now = now.astimezone(timezone.utc)
+    usd = _spend_num(r.get("day_usd"))
+    if r.get("day") != f"{now.year:04d}-{now.month:02d}-{now.day:02d}" or usd is None \
+            or not 0 < usd < _USD_SHOWN:
+        return None
+    out = "$%.2f today" % usd
+    key = _spend_num(r.get("max_month_usd"))
+    if key is not None and key > 0 and r.get("month") == f"{now.year:04d}-{now.month:02d}":
+        days = (datetime(now.year + now.month // 12, now.month % 12 + 1, 1, tzinfo=timezone.utc)
+                - datetime(now.year, now.month, 1, tzinfo=timezone.utc)).days
+        gone = (now.day - 1) * 86400 + now.hour * 3600 + now.minute * 60 + now.second
+        pace = round(key * (gone / float(days * 86400)), 6)
+        if (_spend_num(r.get("month_usd")) or 0.0) > pace + 1e-9:
+            out += " · month over pace"
+    return out
 
 
 # ---- This session's helpers in flight, the band's `sub N` (packet al15c-band-words) ----
@@ -2100,7 +2182,7 @@ def sub_count(b, sid) -> int:
 
 
 def band_line(b: dict, now: datetime | None = None, columns: int = 0,
-              api=None, sub=None) -> str:
+              api=None, sub=None, spend=None) -> str:
     """§3.5's line from band.json: `5h P% → peak% · resets HH:MM (h:mm) · helpers n/m ·
     d deferred · 7d P7%`, the mix's parts, `week resets Ddd HH:MM (NdHh)` from
     `week_resets`, then the age past 120 s (no mode's word since pl1). A part with no
@@ -2114,9 +2196,10 @@ def band_line(b: dict, now: datetime | None = None, columns: int = 0,
     stand; with none counting the line is as before. Packet al15c-band-words: `sub`, this
     session's helpers in flight (`sub_count`), draws `sub N` in the helpers part's place, the
     owner's band's form; with none given (the prompt hook's line, the model's) the login's
-    `helpers n/m` stands. admissionLine is its twin."""
+    `helpers n/m` stands. Packet sb1-band-dollars: `spend`, spend.json's text, adds the
+    lane's dollars today to the api part (`api_part`). admissionLine is its twin."""
     now = now or datetime.now(timezone.utc)
-    lane = api_part(api, now) if api else None
+    lane = api_part(api, now, spend) if api or spend is not None else None
     if b.get("window") == "none":
         return clip(" · ".join(_line_none(b, now, lane=lane, sub=sub)), columns)
     P, peak, c = _real(b.get("P")), _real(b.get("peak")), _real(b.get("ceiling"))

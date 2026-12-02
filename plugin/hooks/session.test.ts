@@ -1,7 +1,7 @@
 // The band's offline tests (mod-r1 §7 criterion 6, packet M1 ruling 7), run by
 // `claude plugin test plugin`, which runs no model: the host's process, files and clock faked.
 import { test, expect } from 'claude-code/testing'
-import { register, admissionLine, mixPart, subCount, DRAFT_RESTORED, heldWord } from './session'
+import { register, admissionLine, mixPart, subCount, spendPart, DRAFT_RESTORED, heldWord } from './session'
 
 const DIR = '/state/sessions/sess-1'
 const NOW = Date.parse('2026-10-12T12:00:00+00:00')
@@ -880,6 +880,101 @@ test('al15c: the owner band at zero of its own and no lane: sub 0, no api part',
   const rows = await apiBand(t, on, { [`${DIR}/meter.json`]: METER, [BAND_JSON]: JSON.stringify(b) }, [])
   expect(rows[1]).toBe('5h 72% → 91% · resets 13:12 (1h12) · sub 0 · 1 deferred · 7d 41%')
 })
+
+// ---- Packet sb1-band-dollars: the lane's dollars today beside its count ----
+// [band.json, lane records, spend.json (an object, its JSON text; a string, the text as it stands;
+// null, no file), the line] each at NOW: D1 `$X today` from today's `day_usd`, ` · month over pace`
+// past the month's pace, another day's dollars and another month's pace hidden; D3 `api · $X today`
+// with no agent live, nothing at zero dollars; rounding as Python's `%.2f` and round(x, 6).
+// SPEND_NONE, files that draw the count alone (D2). The lines are the API lane's report.band
+// text for the same file and time; tests/test_sb1_band_dollars.py asserts band_line draws them.
+const SPEND_CASES = '[[{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [{"schema": "agentik.api.live/1", "fanout": "f1", "running": [{"run": "r1", "type": "review"}, {"run": "r2", "type": "explore"}, {"run": "r3", "type": "explore"}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}], {"schema": "agentik.api.spend/1", "day": "2026-10-12", "day_usd": 3.4, "month": "2026-10", "month_usd": 10.0, "max_month_usd": 100.0, "at": "2026-10-12T11:58:00Z"}, "5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · api 3 · $3.40 today · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [{"schema": "agentik.api.live/1", "fanout": "f1", "running": [{"run": "r1", "type": "review"}, {"run": "r2", "type": "explore"}, {"run": "r3", "type": "explore"}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}], {"schema": "agentik.api.spend/1", "day": "2026-10-12", "day_usd": 3.4, "month": "2026-10", "month_usd": 50.0, "max_month_usd": 100.0, "at": "2026-10-12T11:58:00Z"}, "5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · api 3 · $3.40 today · month over pace · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [{"schema": "agentik.api.live/1", "fanout": "f1", "running": [{"run": "r1", "type": "review"}, {"run": "r2", "type": "explore"}, {"run": "r3", "type": "explore"}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}], {"schema": "agentik.api.spend/1", "day": "2026-10-11", "day_usd": 3.4, "month": "2026-10", "month_usd": 50.0, "max_month_usd": 100.0, "at": "2026-10-12T11:58:00Z"}, "5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · api 3 · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [{"schema": "agentik.api.live/1", "fanout": "f1", "running": [{"run": "r1", "type": "review"}, {"run": "r2", "type": "explore"}, {"run": "r3", "type": "explore"}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}], {"schema": "agentik.api.spend/1", "day": "2026-10-12", "day_usd": 3.4, "month": "2026-09", "month_usd": 50.0, "max_month_usd": 100.0, "at": "2026-10-12T11:58:00Z"}, "5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · api 3 · $3.40 today · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [{"schema": "agentik.api.live/1", "fanout": "f1", "running": [{"run": "r1", "type": "review"}, {"run": "r2", "type": "explore"}, {"run": "r3", "type": "explore"}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}], {"schema": "agentik.api.spend/1", "day": "2026-10-12", "day_usd": 3.4, "month": "2026-10", "month_usd": 50.0, "max_month_usd": null, "at": "2026-10-12T11:58:00Z"}, "5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · api 3 · $3.40 today · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [], {"schema": "agentik.api.spend/1", "day": "2026-10-12", "day_usd": 3.4, "month": "2026-10", "month_usd": 10.0, "max_month_usd": 100.0, "at": "2026-10-12T11:58:00Z"}, "5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · api · $3.40 today · 1 deferred · 7d 41%"], [{"window": "none", "running": 3}, [], {"schema": "agentik.api.spend/1", "day": "2026-10-12", "day_usd": 3.4, "month": "2026-10", "month_usd": 50.0, "max_month_usd": 100.0, "at": "2026-10-12T11:58:00Z"}, "no 5h window · 3 helpers · api · $3.40 today · month over pace"], [{"window": "none", "running": 3}, [{"schema": "agentik.api.live/1", "fanout": "f1", "running": [{"run": "r1", "type": "review"}, {"run": "r2", "type": "explore"}, {"run": "r3", "type": "explore"}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}], {"schema": "agentik.api.spend/1", "day": "2026-10-12", "day_usd": 0.0, "month": "2026-10", "month_usd": 10.0, "max_month_usd": 100.0, "at": "2026-10-12T11:58:00Z"}, "no 5h window · 3 helpers · api 3"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [], {"schema": "agentik.api.spend/1", "day": "2026-10-12", "day_usd": 0, "month": "2026-10", "month_usd": 10.0, "max_month_usd": 100.0, "at": "2026-10-12T11:58:00Z"}, "5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [], {"schema": "agentik.api.spend/1", "day": "2026-10-12", "day_usd": 0.125, "month": "2026-10", "month_usd": 10.0, "max_month_usd": 100.0, "at": "2026-10-12T11:58:00Z"}, "5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · api · $0.12 today · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [], {"schema": "agentik.api.spend/1", "day": "2026-10-12", "day_usd": 0.375, "month": "2026-10", "month_usd": 10.0, "max_month_usd": 100.0, "at": "2026-10-12T11:58:00Z"}, "5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · api · $0.38 today · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [], {"schema": "agentik.api.spend/1", "day": "2026-10-12", "day_usd": 2.675, "month": "2026-10", "month_usd": 10.0, "max_month_usd": 100.0, "at": "2026-10-12T11:58:00Z"}, "5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · api · $2.67 today · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [], {"schema": "agentik.api.spend/1", "day": "2026-10-12", "day_usd": 1234.5, "month": "2026-10", "month_usd": 10.0, "max_month_usd": 100.0, "at": "2026-10-12T11:58:00Z"}, "5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · api · $1234.50 today · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [], {"schema": "agentik.api.spend/1", "day": "2026-10-12", "day_usd": 3, "month": "2026-10", "month_usd": 10.0, "max_month_usd": 100.0, "at": "2026-10-12T11:58:00Z"}, "5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · api · $3.00 today · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [], {"schema": "agentik.api.spend/1", "day": "2026-10-12", "day_usd": 3.4, "month": "2026-10", "month_usd": 37.096774, "max_month_usd": 100.0, "at": "2026-10-12T11:58:00Z"}, "5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · api · $3.40 today · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [], {"schema": "agentik.api.spend/1", "day": "2026-10-12", "day_usd": 3.4, "month": "2026-10", "month_usd": 37.096775, "max_month_usd": 100.0, "at": "2026-10-12T11:58:00Z"}, "5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · api · $3.40 today · month over pace · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [], {"schema": "agentik.api.spend/1", "day": "2026-10-12", "day_usd": 0.004, "month": "2026-10", "month_usd": 10.0, "max_month_usd": 100.0, "at": "2026-10-12T11:58:00Z"}, "5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · api · $0.00 today · 1 deferred · 7d 41%"], [{"P": 72, "peak": 91.2, "ceiling": 97, "resetsAt": "2026-10-12T13:12:00+00:00", "running": 3, "room": 2, "deferred": 1, "P7": 41, "mode": "observe", "at": "2026-10-12T11:59:30+00:00"}, [], {"schema": "agentik.api.spend/1", "day": "2026-10-12", "day_usd": 0.005, "month": "2026-10", "month_usd": 10.0, "max_month_usd": 100.0, "at": "2026-10-12T11:58:00Z"}, "5h 72% → 91% · resets 13:12 (1h12) · helpers 3/5 · api · $0.01 today · 1 deferred · 7d 41%"], [{"window": "none", "running": 3}, [{"schema": "agentik.api.live/1", "fanout": "f1", "running": [{"run": "r1", "type": "review"}, {"run": "r2", "type": "explore"}, {"run": "r3", "type": "explore"}], "queued": 1, "beat": "2026-10-12T11:59:50Z", "ended": null}], {"schema": "agentik.api.spend/1", "day": "2026-10-12", "day_usd": 3.4, "month": "2026-10", "month_usd": 1, "max_month_usd": 1e-09, "at": "2026-10-12T11:58:00Z"}, "no 5h window · 3 helpers · api 3 · $3.40 today · month over pace"]]'
+const SPEND_NONE = '[null, "{not json", "[1, 2]", "\\"x\\"", {"schema": "agentik.api.spend/2", "day": "2026-10-12", "day_usd": 3.4, "month": "2026-10", "month_usd": 10.0, "max_month_usd": 100.0, "at": "2026-10-12T11:58:00Z"}, {"day": "2026-10-12", "day_usd": 3.4, "month": "2026-10", "month_usd": 10.0, "max_month_usd": 100.0, "at": "2026-10-12T11:58:00Z"}, {"schema": "agentik.api.spend/1", "day": "2026-10-12", "day_usd": "3.4", "month": "2026-10", "month_usd": 10.0, "max_month_usd": 100.0, "at": "2026-10-12T11:58:00Z"}, {"schema": "agentik.api.spend/1", "day": "2026-10-12", "day_usd": true, "month": "2026-10", "month_usd": 10.0, "max_month_usd": 100.0, "at": "2026-10-12T11:58:00Z"}, {"schema": "agentik.api.spend/1", "day": "2026-10-12", "day_usd": -1.0, "month": "2026-10", "month_usd": 10.0, "max_month_usd": 100.0, "at": "2026-10-12T11:58:00Z"}, {"schema": "agentik.api.spend/1", "day": "2026-10-12", "day_usd": null, "month": "2026-10", "month_usd": 10.0, "max_month_usd": 100.0, "at": "2026-10-12T11:58:00Z"}, {"schema": "agentik.api.spend/1", "day_usd": 3.4, "month": "2026-10", "month_usd": 10.0, "max_month_usd": 100.0, "at": "2026-10-12T11:58:00Z"}, {"schema": "agentik.api.spend/1", "day": 20261012, "day_usd": 3.4, "month": "2026-10", "month_usd": 10.0, "max_month_usd": 100.0, "at": "2026-10-12T11:58:00Z"}, "{\\"schema\\": \\"agentik.api.spend/1\\", \\"day\\": \\"2026-10-12\\", \\"day_usd\\": NaN, \\"month\\": \\"2026-10\\", \\"month_usd\\": 10.0, \\"max_month_usd\\": 100.0, \\"at\\": \\"2026-10-12T11:58:00Z\\"}", "{\\"schema\\": \\"agentik.api.spend/1\\", \\"day\\": \\"2026-10-12\\", \\"day_usd\\": Infinity, \\"month\\": \\"2026-10\\", \\"month_usd\\": 10.0, \\"max_month_usd\\": 100.0, \\"at\\": \\"2026-10-12T11:58:00Z\\"}", "{\\"schema\\": \\"agentik.api.spend/1\\", \\"day\\": \\"2026-10-12\\", \\"day_usd\\": 1e400, \\"month\\": \\"2026-10\\", \\"month_usd\\": 10.0, \\"max_month_usd\\": 100.0, \\"at\\": \\"2026-10-12T11:58:00Z\\"}"]'
+const STATE = '/u/.local/state/agentik-agents/api'
+const spendText = (s: any): string | null => s === null ? null : typeof s === 'string' ? s : JSON.stringify(s)
+
+test('sb1 d1 d3: admissionLine draws each spend case as Python does', () => {
+  const cases = JSON.parse(SPEND_CASES)
+  expect(cases.length).toBeGreaterThanOrEqual(12)
+  for (const [entry, recs, spend, line] of cases) {
+    expect(admissionLine(JSON.stringify(entry), NOW, '', apiTexts(recs), null, spendText(spend))).toBe(line)
+  }
+  expect(spendPart(spendText(cases[0][2]), NOW)).toBe('$3.40 today')
+  expect(spendPart(spendText(cases[1][2]), NOW)).toBe('$3.40 today · month over pace')
+})
+
+test('sb1 d2: a spend file that cannot be read as one draws the count alone', () => {
+  const rec = apiTexts([JSON.parse(API_REC)])
+  for (const s of JSON.parse(SPEND_NONE)) {
+    expect(spendPart(spendText(s), NOW)).toBe(null)
+    expect(admissionLine(BAND, NOW, '', rec, null, spendText(s))).toBe(BAND_LINE.replace('helpers 3/5', 'helpers 3/5 · api 3'))
+    expect(admissionLine(BAND, NOW, '', [], null, spendText(s))).toBe(BAND_LINE)
+  }
+})
+
+// The band with the lane's state folder listed as `state` says, its live folder as `live` says.
+// `reads` gathers each read in the state folder outside its live folder, whose records the count
+// itself reads: spend.json, or any other name beside it.
+const spendBand = async (t: any, on: any, files: Record<string, string>, state: any[] | null,
+                         live: any[] = [], reads: string[] = []) => {
+  on('session.start', ($: any, e: any) => e)
+  on('session.id', () => ({ value: 'sess-1' }))
+  on('process.run', () => ({ value: { code: 0, stdout: JSON.stringify({ dir: DIR, api: API }), stderr: '' } }))
+  on('fs.list', ($: any, e: any) => {
+    if (e.path === API) return { value: live }
+    if (e.path !== STATE || state === null) throw new Error(`ENOENT ${e.path}`)
+    return { value: state }
+  })
+  on('fs.read', ($: any, e: any) => {
+    if (e.path.startsWith(`${STATE}/`) && !e.path.startsWith(`${STATE}/live/`)) reads.push(e.path)
+    if (!(e.path in files)) throw new Error(`ENOENT ${e.path}`)
+    return { value: files[e.path] }
+  })
+  on('clock.now', () => ({ value: NOW }))
+  on('clock.sleep', () => new Promise(() => {}))
+  on('ui.invalidate', () => ({ value: undefined }))
+  await t.session.start({ cwd: '/repo' })
+  return texts(await t.ui.render(PROPS(160)))
+}
+const SPEND_OVER = JSON.stringify(JSON.parse(SPEND_CASES)[1][2])
+
+test('sb1 d1: the owner band reads spend.json beside the live folder and draws the dollars', async (t: any, on: any) => {
+  const rows = await spendBand(t, on, { [`${DIR}/meter.json`]: METER, [BAND_JSON]: BAND, [`${API}/f1.json`]: API_REC,
+                                        [`${STATE}/spend.json`]: SPEND_OVER },
+                               [entry('live', 'dir'), entry('spend.json')], [entry('f1.json')])
+  expect(rows[1]).toBe('5h 72% → 91% · resets 13:12 (1h12) · sub 0 · api 3 · $3.40 today · month over pace · 1 deferred · 7d 41%')
+})
+
+test('sb1 d3: the dollars stay with no agent live', async (t: any, on: any) => {
+  const rows = await spendBand(t, on, { [`${DIR}/meter.json`]: METER, [BAND_JSON]: BAND, [`${STATE}/spend.json`]: SPEND_OVER },
+                               [entry('spend.json')], [])
+  expect(rows[1]).toBe('5h 72% → 91% · resets 13:12 (1h12) · sub 0 · api · $3.40 today · month over pace · 1 deferred · 7d 41%')
+})
+
+const SPEND_LINE3 = '5h 72% → 91% · resets 13:12 (1h12) · sub 0 · api 3 · 1 deferred · 7d 41%'
+const SPEND_SKIPPED: Array<[string, any[] | null]> = [['a state folder that cannot be listed', null], ['no spend.json', []],
+  ['a link', [entry('spend.json', 'file', 400, true)]], ['a pipe', [entry('spend.json', 'other')]],
+  ['a folder', [entry('spend.json', 'dir')]], ['a file past 4096 bytes', [entry('spend.json', 'file', 4097)]],
+  ['another name', [entry('spend.json.tmp')]]]
+for (const [name, state] of SPEND_SKIPPED) {
+  test(`sb1 d2: ${name} is never read and draws the count alone`, async (t: any, on: any) => {
+    const files = { [`${DIR}/meter.json`]: METER, [BAND_JSON]: BAND, [`${API}/f1.json`]: API_REC,
+                    [`${STATE}/spend.json`]: SPEND_OVER, [`${STATE}/spend.json.tmp`]: SPEND_OVER }
+    const reads: string[] = []
+    expect((await spendBand(t, on, files, state, [entry('f1.json')], reads))[1]).toBe(SPEND_LINE3)
+    expect(reads).toEqual([])
+  })
+}
+
+const SPEND_TORN: Array<[string, string | null]> = [['a read that fails', null],
+  ['a torn file', '{"schema": "agentik.api.spend/1", "day": "2026-10-12", "day_us'], ['a read past the cap', 'x'.repeat(4097)]]
+for (const [name, text] of SPEND_TORN) {
+  test(`sb1 d2: ${name} draws the count alone`, async (t: any, on: any) => {
+    const files: Record<string, string> = { [`${DIR}/meter.json`]: METER, [BAND_JSON]: BAND, [`${API}/f1.json`]: API_REC }
+    if (text !== null) files[`${STATE}/spend.json`] = text
+    expect((await spendBand(t, on, files, [entry('spend.json')], [entry('f1.json')]))[1]).toBe(SPEND_LINE3)
+  })
+}
 
 // ---- Packet sd1-draft-hold: the box's draft (D1) and its restore at a successor's start (D3) ----
 const DRAFT_FILE = `${DIR}/draft.json`
