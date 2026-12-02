@@ -898,3 +898,30 @@ def test_r1_f5_an_end_leaves_the_record_of_another_live_process(two, others, cap
     b.wait()
     at(a, hooks.session_end, end)                               # a gone process's
     assert not rec_file(alpha).exists()
+
+
+def test_r1_n5_where_the_once_cannot_be_written_nothing_is_counted(two, monkeypatch):
+    alpha, beta = two
+    request(alpha, beta, HOUR * 3, "taken")
+    sdir = state() / "sessions"
+    sdir.mkdir(parents=True, exist_ok=True)
+    (sdir / SID).write_text("a file where the folder would be")
+    asked = []
+    real = lines.open_here
+    monkeypatch.setattr(lines, "open_here", lambda *a, **k: asked.append(a) or real(*a, **k))
+    for _ in range(2):
+        assert "requests" not in ctx(call("UserPromptSubmit", alpha))
+    assert asked == []
+    assert COUNT.format(1, "3h") in ctx(call("UserPromptSubmit", alpha, session_id=OTHER))
+    assert len(asked) == 1
+
+
+def test_r1_n6_the_once_is_looked_at_before_the_map_is_read(two, monkeypatch):
+    alpha, beta = two
+    request(alpha, beta, HOUR * 3, "taken")
+    assert COUNT.format(1, "3h") in ctx(call("UserPromptSubmit", alpha))
+    read = []
+    real = lines.taker
+    monkeypatch.setattr(lines, "taker", lambda *a: read.append(a) or real(*a))
+    call("UserPromptSubmit", alpha)
+    assert len(read) == 1                                       # the take's own

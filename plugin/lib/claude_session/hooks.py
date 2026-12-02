@@ -1855,17 +1855,18 @@ LINES_COUNTED = "lines-counted"
 def _line_count(root, payload: dict, env) -> str | None:
     """Packet lr3-standing A4 (design/42 item 9): once a session, in the first hook whose share
     no line takes, how many requests are open in its box, in that share; None where nothing is.
-    The once is an exclusive make, so two hooks at once say it once, and one that cannot be
-    made says nothing. May raise: `_line_take` holds it."""
+    The once is an exclusive make before the count, so two hooks at once say it once, and where
+    it cannot be made nothing is counted. May raise: `_line_take` holds it."""
     from . import lines
-    t = lines.taker(payload, env)
     sdir = _session_dir(payload.get("session_id"), env, fallback=False)
-    if t is None or sdir is None or os.path.lexists(sdir / LINES_COUNTED):
+    if sdir is None or os.path.lexists(sdir / LINES_COUNTED):
+        return None                         # before `taker`, which reads the map (note 6)
+    t = lines.taker(payload, env)
+    if t is None:
         return None
-    said = lines.count_line(lines.open_here(root, t, payload.get("session_id")))
     sdir.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.close(os.open(sdir / LINES_COUNTED, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-    return said
+    return lines.count_line(lines.open_here(root, t, payload.get("session_id")))
 
 
 def _standing(payload: dict, env, act: str) -> None:
