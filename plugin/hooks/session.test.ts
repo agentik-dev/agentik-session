@@ -913,6 +913,8 @@ test('sb1 d2: a spend file that cannot be read as one draws the count alone', ()
 })
 
 // The band with the lane's state folder listed as `state` says, its live folder as `live` says.
+// `reads` gathers each read in the state folder outside its live folder, whose records the count
+// itself reads: spend.json, or any other name beside it.
 const spendBand = async (t: any, on: any, files: Record<string, string>, state: any[] | null,
                          live: any[] = [], reads: string[] = []) => {
   on('session.start', ($: any, e: any) => e)
@@ -924,7 +926,7 @@ const spendBand = async (t: any, on: any, files: Record<string, string>, state: 
     return { value: state }
   })
   on('fs.read', ($: any, e: any) => {
-    if (e.path.startsWith(`${STATE}/`)) reads.push(e.path)
+    if (e.path.startsWith(`${STATE}/`) && !e.path.startsWith(`${STATE}/live/`)) reads.push(e.path)
     if (!(e.path in files)) throw new Error(`ENOENT ${e.path}`)
     return { value: files[e.path] }
   })
