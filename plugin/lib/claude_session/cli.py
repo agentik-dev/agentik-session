@@ -176,6 +176,15 @@ def _positive_int(v: str) -> int:
     return int(v)
 
 
+def _line_age(v: str) -> int:
+    from . import stranded
+    s = stranded.seconds(v)
+    if s is None:
+        raise argparse.ArgumentTypeError(f"{v[:20]!r} is no age: up to nine digits and one of "
+                                         "s, m, h, d, as 90m or 3d")
+    return s
+
+
 def _on_line(args, flag: str) -> bool:
     """claude's arguments name `flag` (`--model x` or `--model=x`)."""
     return any(str(a) == flag or str(a).startswith(flag + "=") for a in args or ())
@@ -2219,25 +2228,47 @@ def _lines_open(root, sid, env) -> str | None:
         return None
 
 
-def _line_told(root, ptr: dict, by) -> None:
-    """Packet lr3-standing A2: one line on stderr, how the addressee stands. The line is sent
-    by now, so a fault here says nothing; nor is anything said where stderr is closed, since a
-    print to no file goes to stdout, which holds the id alone (review 1, F4). It is one write to
-    stderr's descriptor: a print that fails leaves its text in the buffer, and the flush at exit
-    then fails again and makes the send's exit 120 (review 2, F1)."""
-    from . import standing
+def _line_said(make) -> None:
+    """One line on stderr, `make()`'s, beside an answer that is already whole, so a fault here
+    says nothing; nor is anything said where stderr is closed, since a print to no file goes to
+    stdout (lr3's review 1, F4). It is one write to stderr's descriptor: a print that fails
+    leaves its text in the buffer, and the flush at exit then fails again and makes the verb's
+    exit 120 (its review 2, F1)."""
     if sys.stderr is None:
         return
     try:
-        said = standing.told(root, ptr, time.time(), by) + "\n"
+        said = make() + "\n"
         try:
             fd = sys.stderr.fileno()
         except (AttributeError, ValueError):            # no descriptor (a capture in process)
             sys.stderr.write(said)
             return
         os.write(fd, said.encode(sys.stderr.encoding or "utf-8", "backslashreplace"))
-    except Exception:                                   # noqa: BLE001 - the id is out
+    except Exception:                                   # noqa: BLE001 - the answer is out
         pass
+
+
+def _line_told(root, ptr: dict, by) -> None:
+    """Packet lr3-standing A2: one line on stderr, how the addressee stands; the id is out."""
+    from . import standing
+    _line_said(lambda: standing.told(root, ptr, time.time(), by))
+
+
+def _line_stranded(root, here, args) -> int:
+    """Packet lr4-stranded A1, A2: `line list --stranded`: the sweep's rows, or its object."""
+    from . import lines, stranded
+    older = stranded.OLDER if args.older is None else args.older
+    got, fault = stranded.sweep(root, here, older=older, every=args.all)
+    if args.json:
+        print(json.dumps(got, indent=2), flush=True)
+    else:
+        for row in got["rows"]:
+            print(stranded.text(row), flush=True)
+    if fault:
+        _line_said(lambda: lines._clean(f"line list: {fault}; this checkout alone is covered"))
+    for d in got["unread"]:
+        _line_said(lambda: f"line list: {d} cannot be read")
+    return 0
 
 
 def cmd_line(args) -> int:
@@ -2270,9 +2301,14 @@ def cmd_line(args) -> int:
             got.get("pointer", {}).pop("by", None)
             print(json.dumps(got, indent=2))
             return 0
+        sweep = verb == "list" and args.stranded
+        if verb == "list" and not sweep and (args.all or args.older is not None):
+            raise lines.Refused("line list: --older and --all go with --stranded")
         here = lines.own_checkout(start)
-        if here is None:
+        if here is None and not (sweep and args.all):
             raise lines.Refused(f"line {verb}: {start} is in no checkout")
+        if sweep:
+            return _line_stranded(root, here, args)
         if verb == "close":
             back, why = lines.close(root, here, args.id, args.how, args.note, by=by)
             print(back if back else f"line close: {args.id} closed as {args.how}; no line "
@@ -3291,6 +3327,14 @@ def build_parser() -> argparse.ArgumentParser:
                           "its close sends no line back")
     ll = lsub.add_parser("list", help="the lines addressed to this checkout, and those it sent")
     ll.add_argument("--json", action="store_true")
+    ll.add_argument("--stranded", action="store_true",
+                    help="instead, each line that has waited too long, each one set aside and "
+                         "each box whose checkout is gone, here and in the checkouts this one "
+                         "answers for; it reads only")
+    ll.add_argument("--older", type=_line_age, metavar="AGE",
+                    help="with --stranded, longer than this is too long: 90m, 12h, 3d "
+                         "(default: 1d)")
+    ll.add_argument("--all", action="store_true", help="with --stranded, every box")
     lw = lsub.add_parser("show", help="one line's pointer whole")
     lw.add_argument("id")
     lc = lsub.add_parser("close", help="close a line addressed to this checkout and send one "

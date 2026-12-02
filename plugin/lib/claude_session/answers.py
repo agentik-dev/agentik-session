@@ -138,3 +138,9 @@ def answerer(t: str, env=None) -> tuple[str | None, str | None]:
 def answered(t: str, env=None) -> bool:
     """Whether the map names an answerer for `t`: a fault names none."""
     return answerer(t, env)[0] is not None
+
+
+def answered_by(h: str, env=None) -> tuple[list, str | None]:
+    """lr4 A2: (the folded paths of the checkouts `h` answers for, the map's fault or None)."""
+    whom, fault = read(env)
+    return [t for t, by in whom.items() if lines.same(by, h)], fault

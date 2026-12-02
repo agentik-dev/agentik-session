@@ -1,0 +1,414 @@
+"""Packet lr4-stranded: the sweep that finds a line nobody closed, whatever box it is in
+(design/42 §3 D, items 15 and 16).
+
+Every case runs in the per-test temp HOME and state root (conftest) with temp checkouts under
+`tmp_path`; no live state, box or map is read. The names are made up: `alpha` is the addressee
+and the answerer, `beta` a sender, `gamma` a repo alpha answers for."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from claude_session import lines, stranded
+
+from test_in3_line import call, checkout, ctx, forge, send, state, two  # noqa: F401
+from test_lr2_answers import files, map_file, three, write_map  # noqa: F401
+from test_lr3_standing import _break, verb
+
+DAY = 86400
+HOUR = 3600
+ID = "0123456789ab"
+
+
+@pytest.fixture(autouse=True)
+def plain(monkeypatch):
+    for k in ("CLAUDE_CODE_ENTRYPOINT", "CLAUDE_PROJECT_DIR", "CLAUDE_SESSION_HELPER"):
+        monkeypatch.delenv(k, raising=False)
+
+
+def put(to, frm, name, /, folder="", age=2 * DAY, **fields) -> Path:
+    """A pointer of `age` in `to`'s box, in `folder`."""
+    p = forge(to, frm, name=name, **{"sent": time.time() - age, **fields})
+    if folder:
+        (p.parent / folder).mkdir(exist_ok=True)
+        p = p.rename(p.parent / folder / p.name)
+    return p
+
+
+def text_line(to, frm, name, **kw) -> Path:
+    return put(to, frm, name, form="text", file=None, **{"from": None}, **kw)
+
+
+def rows(capsys, *argv) -> list:
+    rc, out, err = verb(capsys, "list", "--stranded", "--json", *argv)
+    assert rc == 0, err
+    return json.loads(out)["rows"]
+
+
+def said(capsys, *argv) -> list:
+    rc, out, err = verb(capsys, "list", "--stranded", *argv)
+    assert rc == 0, err
+    return out.splitlines()
+
+
+def five(tmp_path, alpha, beta, age=2 * DAY) -> dict:
+    """Each of the five kinds, in alpha's box and in a gone checkout's: id to its state."""
+    put(alpha, beta, "a" * 12, age=age)
+    put(alpha, beta, "b" * 12, lines.TAKEN, age=age)
+    put(alpha, beta, "c" * 12, lines.AGAIN, age=age)
+    (lines.box(state(), str(alpha.resolve())) / f"{'c' * 12}.opened").touch()
+    text_line(alpha, beta, "d" * 12, age=age)
+    put(alpha, beta, "e" * 12, age=age, closes="f" * 12)
+    put(alpha, beta, "1" * 12, lines.ASIDE, age=age)
+    delta = checkout(tmp_path, "delta")
+    put(delta, beta, "2" * 12, age=age)
+    shutil.rmtree(delta)
+    return {"a" * 12: "waiting", "b" * 12: "taken", "c" * 12: "opened", "d" * 12: "waiting",
+            "e" * 12: "waiting", "1" * 12: "set aside", "2" * 12: "waiting",
+            None: "checkout gone"}
+
+
+# Acceptance 1, A1: the five kinds, AGE, a clean box, a read and nothing more.
+
+def test_a1_a_row_for_each_of_the_five_kinds(two, tmp_path, capsys):
+    alpha, beta = two
+    want = five(tmp_path, alpha, beta)
+    got = rows(capsys, "--all")
+    assert {r["id"]: r["state"] for r in got} == want and len(got) == len(want)
+    assert all(set(r) - {"why"} == {"id", "state", "age", "box", "sender", "head"} for r in got)
+    by = {r["id"]: r for r in got}
+    a = str(alpha.resolve())
+    assert by["a" * 12] == {"id": "a" * 12, "state": "waiting", "age": "2d", "box": a,
+                            "sender": str(beta.resolve()), "head": "a plain head"}
+    assert by["d" * 12]["sender"] == lines.NO_SENDER
+    assert by[None]["box"] == str((tmp_path / "code").resolve() / "delta") \
+        or by[None]["box"].endswith("delta")
+    assert by[None]["age"] == "2d" and by[None]["sender"] is by[None]["head"] is None
+    assert by["1" * 12]["sender"] is by["1" * 12]["head"] is None and by["1" * 12]["why"]
+
+
+def test_a1_none_aged_is_listed_under_age_and_the_other_two_are(two, tmp_path, capsys):
+    alpha, beta = two
+    five(tmp_path, alpha, beta, age=23 * HOUR)
+    assert {(r["id"], r["state"]) for r in rows(capsys, "--all")} \
+        == {("1" * 12, "set aside"), (None, "checkout gone")}
+
+
+@pytest.mark.parametrize("age,older,listed", [
+    (2 * HOUR, "1h", True), (2 * HOUR, "3h", False), (2 * HOUR, "119m", True),
+    (2 * HOUR, "7300s", False), (3 * DAY, "2d", True), (3 * DAY, "4d", False),
+    (30 * HOUR, None, True), (5, "0s", True)])
+def test_a1_older(two, capsys, age, older, listed):
+    alpha, beta = two
+    put(alpha, beta, ID, age=age)
+    put(alpha, beta, "b" * 12, lines.TAKEN, age=age)
+    text_line(alpha, beta, "d" * 12, age=age)
+    got = rows(capsys, *(() if older is None else ("--older", older)))
+    assert len(got) == (3 if listed else 0)
+
+
+@pytest.mark.parametrize("bad", ["", "1", "d", "-1d", "1.5d", "1w", "1d ", "1D", "١d",
+                                 "9" * 10 + "d", "9" * 5000 + "s", "nan", "1d1h", "1d\n"])
+def test_a1_a_bad_older_is_refused(two, capsys, bad):
+    alpha, beta = two
+    put(alpha, beta, ID)
+    rc, out, err = verb(capsys, "list", "--stranded", f"--older={bad}")
+    assert rc == 2 and out == "" and "is no age" in err and len(err) < 2000
+
+
+@pytest.mark.parametrize("argv", [("--older", "1d"), ("--all",)])
+def test_a1_older_and_all_want_stranded(two, capsys, argv):
+    rc, out, err = verb(capsys, "list", *argv)
+    assert rc == 2 and out == "" and "--stranded" in err
+
+
+def test_a1_a_clean_box_lists_nothing(two, tmp_path, capsys, monkeypatch):
+    alpha, beta = two
+    assert rows(capsys) == rows(capsys, "--all") == said(capsys) == []      # no state root
+    for lid in (send(beta, alpha), send(beta, alpha, "# another")):
+        assert lid in ctx(call("UserPromptSubmit", alpha))
+        lines.close(state(), str(alpha.resolve()), lid, "done")
+    text_line(alpha, beta, "d" * 12, folder=lines.TAKEN)                    # printed notices
+    put(alpha, beta, "e" * 12, lines.AGAIN, closes="f" * 12)
+    put(alpha, beta, "c" * 12, lines.CLOSED, closed={"as": "done", "at": 1.0, "note": None})
+    assert rows(capsys, "--older", "1h") == said(capsys) == []
+    assert rows(capsys, "--older", "1h", "--all") == []
+
+
+def test_a1_it_reads_only(two, tmp_path, capsys):
+    alpha, beta = two
+    five(tmp_path, alpha, beta)
+    put(alpha, beta, "3" * 12, head=7)                  # a take would set it aside
+    put(alpha, beta, "4" * 12, lines.CLOSED, age=90 * DAY,
+        closed={"as": "done", "at": 1.0, "note": None})
+    box = lines.box(state(), str(alpha.resolve()))
+    (box / lines.ASIDE / "5.json").write_bytes(b"\xff{")
+
+    def seen():
+        return {str(p): (p.lstat().st_ino, p.lstat().st_mtime_ns, p.lstat().st_mode,
+                         p.read_bytes() if p.is_file() else None)
+                for p in [state(), *state().rglob("*")]}
+    was = seen()
+    for argv in ((), ("--all",), ("--older", "0s"), ("--all", "--json")):
+        verb(capsys, "list", "--stranded", *argv)
+    assert seen() == was
+
+
+def test_a1_a_waiting_line_a_take_would_set_aside_is_set_aside(two, capsys):
+    """As `list` reads it: no pointer's fields, another checkout's, closed where it waits."""
+    alpha, beta = two
+    put(alpha, beta, "3" * 12, age=5, head=7)
+    put(alpha, beta, "4" * 12, age=5, to=str(beta.resolve()))
+    put(alpha, beta, "5" * 12, age=5, closed={"as": "done", "at": 1.0, "note": None})
+    put(alpha, beta, "6" * 12, age=5, file="/nowhere/x.md")
+    put(alpha, beta, "7" * 12, age=5)
+    got = {r["id"]: (r["state"], r.get("why"), r["sender"], r["head"]) for r in rows(capsys)}
+    assert got == {k * 12: ("set aside", w, None, None) for k, w in (
+        ("3", lines.NO_POINTER), ("4", lines.ELSEWHERE), ("5", lines.NO_POINTER),
+        ("6", lines.OUTSIDE))}
+
+
+def test_a1_a_printed_request_whose_sender_moved_is_still_taken(two, capsys):
+    """Its take judged it; `show` and the count call it taken, and so does the sweep."""
+    alpha, beta = two
+    put(alpha, beta, ID, lines.TAKEN, file="/nowhere/x.md")
+    shutil.rmtree(beta)
+    assert [(r["id"], r["state"]) for r in rows(capsys)] == [(ID, "taken")]
+
+
+def test_a1_a_box_whose_checkout_became_a_worktree_is_gone(two, tmp_path, capsys):
+    alpha, beta = two
+    delta = checkout(tmp_path, "delta")
+    put(delta, beta, ID, lines.CLOSED, closed={"as": "done", "at": 1.0, "note": None})
+    assert rows(capsys, "--all") == []
+    shutil.rmtree(delta / ".git")
+    (delta / ".git").write_text("gitdir: /nowhere\n")
+    got = rows(capsys, "--all")
+    assert [(r["id"], r["state"], r["box"]) for r in got] \
+        == [(None, "checkout gone", str(delta.resolve()))]
+    assert rows(capsys) == []
+
+
+# Acceptance 2, A2: the answerer's scope, every box, a map's fault, the object.
+
+def scoped(alpha, beta, gamma):
+    put(alpha, beta, "a" * 12)
+    put(gamma, beta, "b" * 12)
+    put(beta, alpha, "c" * 12)
+
+
+def test_a2_the_answerers_scope_is_the_map(three, capsys, monkeypatch):
+    alpha, beta, gamma = three
+    scoped(alpha, beta, gamma)
+    assert {r["id"]: r["box"] for r in rows(capsys)} \
+        == {"a" * 12: str(alpha.resolve()), "b" * 12: str(gamma.resolve())}
+    for co, lid in ((beta, "c" * 12), (gamma, "b" * 12)):
+        monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(co))
+        assert [r["id"] for r in rows(capsys)] == [lid]
+    map_file().unlink()
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(alpha))
+    assert [r["id"] for r in rows(capsys)] == ["a" * 12]
+
+
+def test_a2_an_answered_repo_that_is_gone_is_in_its_answerers_scope(three, capsys):
+    alpha, beta, gamma = three
+    scoped(alpha, beta, gamma)
+    shutil.rmtree(gamma)
+    assert {(r["id"], r["state"]) for r in rows(capsys)} == {
+        ("a" * 12, "waiting"), ("b" * 12, "waiting"), (None, "checkout gone")}
+
+
+def test_a2_all_covers_every_box_from_any_folder(three, tmp_path, capsys, monkeypatch):
+    alpha, beta, gamma = three
+    scoped(alpha, beta, gamma)
+    assert {r["id"] for r in rows(capsys, "--all")} == {"a" * 12, "b" * 12, "c" * 12}
+    nowhere = tmp_path / "nowhere"
+    nowhere.mkdir()
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(nowhere))
+    assert {r["id"] for r in rows(capsys, "--all")} == {"a" * 12, "b" * 12, "c" * 12}
+    rc, out, err = verb(capsys, "list", "--stranded")
+    assert rc == 2 and out == "" and "in no checkout" in err
+
+
+@pytest.mark.parametrize("how", ["tab", "mode0", "fifo", "folder"])
+def test_a2_a_map_fault_covers_the_checkout_alone_and_says_so(three, capsys, how):
+    alpha, beta, gamma = three
+    scoped(alpha, beta, gamma)
+    _break(how)
+    try:
+        rc, out, err = verb(capsys, "list", "--stranded", "--json")
+        assert rc == 0 and [r["id"] for r in json.loads(out)["rows"]] == ["a" * 12]
+        assert "answers.yaml" in err and "this checkout alone" in err \
+            and len(err.splitlines()) == 1
+        rc, out, err = verb(capsys, "list", "--stranded", "--all")
+        assert rc == 0 and err == "" and len(out.splitlines()) == 3      # no map is read
+    finally:
+        os.chmod(map_file().parent, 0o755)
+
+
+def test_a2_json_holds_the_texts_rows(two, tmp_path, capsys):
+    alpha, beta = two
+    five(tmp_path, alpha, beta)
+    rc, out, err = verb(capsys, "list", "--stranded", "--all", "--json")
+    got = json.loads(out)
+    assert got["schema"] == "agentik.session.stranded/1" and got["older"] == DAY
+    assert got["checkout"] is None and got["unread"] == []
+    assert [stranded.text(r) for r in got["rows"]] == said(capsys, "--all") and len(got["rows"]) == 8
+    for r, ln in zip(got["rows"], said(capsys, "--all")):
+        for k in ("id", "state", "age", "box", "sender", "head", "why"):
+            assert r.get(k) is None or r[k] in ln
+    assert json.loads(verb(capsys, "list", "--stranded", "--json")[1])["checkout"] \
+        == str(alpha.resolve())
+    line = next(ln for ln in said(capsys) if ln.startswith("a" * 12))
+    assert line == f"{'a' * 12}  waiting 2d  in {alpha.resolve()}  from {beta.resolve()}: a plain head"
+
+
+def test_a2_the_plain_list_is_as_it_was(two, capsys):
+    alpha, beta = two
+    put(alpha, beta, ID)
+    assert set(json.loads(verb(capsys, "list", "--json")[1])) == {"checkout", "to", "sent"}
+
+
+# Acceptance 4, A4: a shown notice reads `opened`; it is a notice first.
+
+def test_a4_a_shown_notice_is_a_notice(two, capsys, monkeypatch):
+    alpha, beta = two
+    text_line(alpha, beta, "d" * 12, folder=lines.TAKEN)
+    put(alpha, beta, "e" * 12, lines.AGAIN, closes="f" * 12)
+    text_line(alpha, beta, "1" * 12)
+    for lid in ("d" * 12, "e" * 12, "1" * 12):
+        assert verb(capsys, "show", lid)[0] == 0
+    assert {it["state"] for it in json.loads(verb(capsys, "list", "--json")[1])["to"]} == {"opened"}
+    assert [(r["id"], r["state"]) for r in rows(capsys)] == [("1" * 12, "waiting")]
+
+
+# Acceptance 5, A5: any number and any shape, and the good rows stay.
+
+NUMBERS = ["1" + "0" * 400, "-1" + "0" * 400, "1" + "0" * 3900, "NaN", "Infinity", "-Infinity",
+           "1e308", "-1e308", "1e-320", "-0.0", "true", "null", '"x"', "[]", "{}", '"\\u0000"',
+           '"\\ud800"']
+FIELDS = ["sent", "closed", "closes", "for", "by", "to", "from", "file", "head", "id", "form"]
+
+
+@pytest.mark.parametrize("raw", NUMBERS, ids=lambda r: r[:6])
+def test_a5_any_value_in_any_field_raises_nothing(two, capsys, raw):
+    alpha, beta = two
+    n, kept = 0, put(alpha, beta, ID)
+    for f in ("", lines.TAKEN, lines.AGAIN, lines.CLOSED, lines.ASIDE):
+        for field in FIELDS:
+            n += 1
+            p = put(alpha, beta, f"{n:012x}", f, **{field: "@@"})
+            p.write_text(p.read_text().replace('"@@"', raw))
+    for argv in ((), ("--all",)):
+        got = {r["id"]: r for r in rows(capsys, *argv)}
+        assert got[ID]["state"] == "waiting" and kept.exists()
+        assert all(len(r["age"]) < 16 for r in got.values())
+        assert all(len(ln) < 1000 for ln in said(capsys, *argv))
+        aside = [r for r in got.values() if r["state"] == "set aside"]
+        assert aside and all(r["sender"] is r["head"] is None and r["why"] for r in aside)
+
+
+SHAPES = {"brackets": b"[" * 4000, "braces": b'{"a":' * 700, "empty": b"", "nul": b"\0" * 90,
+          "list": b"[]", "long": b'{"a": "' + b"x" * 100000 + b'"}', "bytes": b"\xff\xfe",
+          "digits": b"9" * 4090}
+
+
+@pytest.mark.parametrize("shape", sorted(SHAPES))
+@pytest.mark.parametrize("folder", ["", lines.TAKEN, lines.CLOSED, lines.ASIDE])
+def test_a5_any_shape_on_disk_raises_nothing(two, capsys, shape, folder):
+    alpha, beta = two
+    put(alpha, beta, ID)
+    put(alpha, beta, "b" * 12, folder).write_bytes(SHAPES[shape])
+    got = {r["id"]: r for r in rows(capsys)}
+    assert got[ID]["state"] == "waiting"
+    if folder != lines.CLOSED:
+        assert got["b" * 12]["state"] == "set aside" and got["b" * 12]["why"] \
+            == (lines.TOO_LONG if shape == "long" else lines.NO_POINTER)
+    assert rows(capsys, "--all") and verb(capsys, "list")[0] == 0
+    assert verb(capsys, "list", "--json")[0] == 0 and verb(capsys, "show", "b" * 12)[0] in (0, 2)
+
+
+def test_a5_a_name_that_breaks_a_line_is_one_clean_row(two, capsys):
+    alpha, beta = two
+    p = put(alpha, beta, ID)
+    p.rename(p.parent / "x\n0 y\x1b[31m.json")
+    put(alpha, beta, "b" * 12, head="one\x1b[31m\ntwo", **{"from": str(beta.resolve())})
+    out = said(capsys)
+    assert len(out) == 2 and not any("\x1b" in ln or "two" in ln for ln in out)
+
+
+def test_a5_odd_things_in_a_box_take_no_row_away(two, tmp_path, capsys):
+    alpha, beta = two
+    box = put(alpha, beta, ID).parent
+    os.mkfifo(box / f"{'b' * 12}.json")
+    (box / f"{'c' * 12}.json").mkdir()
+    os.symlink("/nowhere", box / f"{'d' * 12}.json")
+    (box / lines.TAKEN).write_text("a file where a folder would be")
+    os.symlink(box / lines.ASIDE, box / lines.ASIDE)
+    (box.parent / "a-file").write_text("x")
+    os.symlink("/nowhere", box.parent / "dead")
+    os.symlink(box.parent / "loop", box.parent / "loop")
+    (box.parent / "empty-0123456789abcdef").mkdir()
+    assert [r["id"] for r in rows(capsys)] == [r["id"] for r in rows(capsys, "--all")] == [ID]
+
+
+def test_a5_a_box_whose_lines_name_no_checkout_is_shown_by_its_folder(two, capsys):
+    alpha, beta = two
+    b = state() / lines.DIR / "delta-0123456789abcdef"
+    b.mkdir(parents=True)
+    (b / f"{ID}.json").write_text(json.dumps({"to": str(alpha.resolve())}))
+    (b / f"{'b' * 12}.json").write_text("[")
+    got = rows(capsys, "--all")
+    assert [(r["id"], r["state"], r["box"]) for r in got] == [
+        (x, "set aside", b.name) for x in (ID, "b" * 12)]
+    assert rows(capsys) == []
+
+
+@pytest.mark.parametrize("where", ["lines", "box", "taken"])
+@pytest.mark.parametrize("mode", [0, 0o400, 0o100])
+def test_a5_a_folder_it_cannot_read_is_said(two, capsys, where, mode):
+    alpha, beta = two
+    put(alpha, beta, "b" * 12, lines.TAKEN)
+    box = put(beta, alpha, ID).parent
+    d = {"lines": box.parent, "box": lines.box(state(), str(alpha.resolve())),
+         "taken": lines.box(state(), str(alpha.resolve())) / lines.TAKEN}[where]
+    os.chmod(d, mode)
+    try:
+        rc, out, err = verb(capsys, "list", "--stranded", "--all", "--json")
+        assert rc == 0 and json.loads(out)["unread"] == [str(d)]
+        assert str(d) in err and len(err.splitlines()) == 1
+        if where != "lines":
+            assert [r["id"] for r in json.loads(out)["rows"]] == [ID]
+    finally:
+        os.chmod(d, 0o755)
+
+
+def test_a5_a_line_taken_while_the_sweep_reads_is_not_set_aside(two, capsys, monkeypatch):
+    alpha, beta = two
+    put(alpha, beta, ID)
+    real = lines._load
+
+    def moved(p):
+        if p.parent.name != lines.TAKEN and p.exists():
+            (p.parent / lines.TAKEN).mkdir(exist_ok=True)
+            p.rename(p.parent / lines.TAKEN / p.name)
+        return real(p)
+    monkeypatch.setattr(lines, "_load", moved)
+    assert "set aside" not in [r["state"] for r in rows(capsys)]
+
+
+def test_a5_a_map_fault_where_stderr_cannot_be_written_exits_0(three, tmp_path):
+    alpha, beta, gamma = three
+    scoped(alpha, beta, gamma)
+    _break("tab")
+    tool = Path(__file__).resolve().parent.parent / "plugin" / "bin" / "agentik-session"
+    for redirect in ("2</dev/null", "2>&-"):
+        r = subprocess.run(["/bin/sh", "-c", f'"$0" line list --stranded {redirect}', str(tool)],
+                           stdout=subprocess.PIPE, env=dict(os.environ), cwd=alpha, timeout=60)
+        assert r.returncode == 0 and len(r.stdout.splitlines()) == 1, (redirect, r)
