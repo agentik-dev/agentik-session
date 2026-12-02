@@ -534,6 +534,9 @@ def cmd_status(args) -> int:
                 c = facts.get("ceiling")
                 print(f"admission mode: {facts['mode']}"
                       + (f" · ceiling {admission.ceiling_word(c)}" if c is not None else ""))
+            said = _lines_open(state, sid, env)
+            if said:                            # lr3 A4: the requests open in this checkout's box
+                print(said)
             from . import room
             told = room.status_for(sid, env)   # nw4 R10: under the discipline; never raises
             if told:
@@ -2206,6 +2209,37 @@ def cmd_security_review(args) -> int:
     return rc
 
 
+def _lines_open(root, sid, env) -> str | None:
+    """Packet lr3-standing A4: the count of this checkout's box, as the hook says it, or None."""
+    from . import lines
+    try:
+        t = lines.own_checkout(lines.here(env))
+        return lines.count_line(lines.open_here(root, t, sid)) if t else None
+    except (OSError, ValueError):
+        return None
+
+
+def _line_told(root, ptr: dict, by) -> None:
+    """Packet lr3-standing A2: one line on stderr, how the addressee stands. The line is sent
+    by now, so a fault here says nothing; nor is anything said where stderr is closed, since a
+    print to no file goes to stdout, which holds the id alone (review 1, F4). It is one write to
+    stderr's descriptor: a print that fails leaves its text in the buffer, and the flush at exit
+    then fails again and makes the send's exit 120 (review 2, F1)."""
+    from . import standing
+    if sys.stderr is None:
+        return
+    try:
+        said = standing.told(root, ptr, time.time(), by) + "\n"
+        try:
+            fd = sys.stderr.fileno()
+        except (AttributeError, ValueError):            # no descriptor (a capture in process)
+            sys.stderr.write(said)
+            return
+        os.write(fd, said.encode(sys.stderr.encoding or "utf-8", "backslashreplace"))
+    except Exception:                                   # noqa: BLE001 - the id is out
+        pass
+
+
 def cmd_line(args) -> int:
     """`agentik session line send|list|show|close` (packet in3-line): a pointer under the
     state root, never a file of a checkout. This checkout is `CLAUDE_PROJECT_DIR`'s, else
@@ -2220,14 +2254,20 @@ def cmd_line(args) -> int:
     by = env.get("CLAUDE_CODE_SESSION_ID")                  # ln1 L1: kept, never printed
     try:
         if verb == "send":
-            print(lines.send(root, args.checkout, args.file, start, by=by) if text is None
-                  else lines.send_text(root, args.checkout, text, by=by))
+            def wrote(lid, ptr):                # lr3 A2: the id alone, then how they stand
+                print(lid, flush=True)
+                _line_told(root, ptr, by)
+            if text is None:
+                lines.send(root, args.checkout, args.file, start, by=by, wrote=wrote)
+            else:
+                lines.send_text(root, args.checkout, text, by=by, wrote=wrote)
             return 0
         if verb == "show":
+            lines.mark_opened(root, args.id, lines.own_checkout(start), by)    # lr3 A3
             got = lines.show(root, args.id)
             if got is None:
                 raise lines.Refused(f"line show: no line {args.id[:40]!r}")
-            got["pointer"].pop("by", None)
+            got.get("pointer", {}).pop("by", None)
             print(json.dumps(got, indent=2))
             return 0
         here = lines.own_checkout(start)
@@ -2248,7 +2288,8 @@ def cmd_line(args) -> int:
             for it in got[part]:
                 who = (lines.NO_SENDER if word == "from" and word in it and it[word] is None
                        else os.path.basename(it.get(word) or "") or "?")
-                print(f"  {it['id']}  {it['state']}  {word} {who}: {it.get('head') or ''}"
+                st = it["state"] + (f" {it['age']}" if "age" in it else "")    # lr3 A3
+                print(f"  {it['id']}  {st}  {word} {who}: {it.get('head') or ''}"
                       .rstrip(": "))
         return 0
     except lines.Refused as e:

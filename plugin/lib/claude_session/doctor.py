@@ -1007,7 +1007,7 @@ def _check_answers(env) -> Check | None:
     """Packet lr2-answers A1: the map of who answers for a repo, only where its file exists:
     `ok` with its count, `fail` naming the fault, under which no line is routed."""
     from . import answers
-    if not os.path.lexists(answers.path(env)):
+    if not answers.there(answers.path(env)):
         return None
     whom, fault = answers.read(env)
     if fault:

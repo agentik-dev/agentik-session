@@ -339,8 +339,8 @@ def test_f1_the_map_is_read_at_the_take_and_must_name_the_taker(three, tmp_path)
     assert why_of(alpha, beta, f"{g}/x.md", g) == lines.OUTSIDE
     write_map({"answer": (alpha, [delta])})                # alpha answers, not for gamma
     assert why_of(alpha, beta, f"{g}/x.md", g) == lines.OUTSIDE
-    map_file().write_text("answer:\n\tcheckout: x\n")      # a fault names no answerer
-    assert why_of(alpha, beta, f"{g}/x.md", g) == lines.OUTSIDE
+    map_file().write_text("answer:\n\tcheckout: x\n")      # a fault names no answerer: it waits
+    assert why_of(alpha, beta, f"{g}/x.md", g) == lines.WAIT     # (lr3 A5)
     map_file().unlink()
     assert why_of(alpha, beta, f"{g}/x.md", g) == lines.OUTSIDE
 

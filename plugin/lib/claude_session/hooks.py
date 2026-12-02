@@ -1841,9 +1841,42 @@ def _line_take(payload: dict, env, start: bool = False, out: dict | None = None)
         if out is not None and len(json.dumps(out)) > MAX_OUT - LINE_SHARE:
             return None
         from . import lines
-        return lines.take(resolver.state_dir(env), payload, env, start=start)
+        root = resolver.state_dir(env)
+        line = lines.take(root, payload, env, start=start)
+        return line if line is not None else _line_count(root, payload, env)
     except Exception:                                   # noqa: BLE001 - never a failed hook
         return None
+
+
+# Packet lr3-standing A4: the once of a session's count of its box, in the session's folder.
+LINES_COUNTED = "lines-counted"
+
+
+def _line_count(root, payload: dict, env) -> str | None:
+    """Packet lr3-standing A4 (design/42 item 9): once a session, in the first hook whose share
+    no line takes, how many requests are open in its box, in that share; None where nothing is.
+    The once is an exclusive make before the count, so two hooks at once say it once, and where
+    it cannot be made nothing is counted. May raise: `_line_take` holds it."""
+    from . import lines
+    sdir = _session_dir(payload.get("session_id"), env, fallback=False)
+    if sdir is None or os.path.lexists(sdir / LINES_COUNTED):
+        return None                         # before `taker`, which reads the map (note 6)
+    t = lines.taker(payload, env)
+    if t is None:
+        return None
+    sdir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.close(os.open(sdir / LINES_COUNTED, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    return lines.count_line(lines.open_here(root, t, payload.get("session_id")))
+
+
+def _standing(payload: dict, env, act: str) -> None:
+    """Packet lr3-standing A1: this session's record in its box, written (`record`) at
+    SessionStart and removed (`forget`) at SessionEnd. Never raises."""
+    try:
+        from . import standing
+        getattr(standing, act)(resolver.state_dir(env), payload, env)
+    except Exception:                                   # noqa: BLE001 - never a failed hook
+        pass
 
 
 def user_prompt_submit(payload: dict) -> dict:
@@ -2174,6 +2207,7 @@ def session_start(payload: dict, env=None) -> dict:
     pin's, an exception included; with one, a start that raises reads as `{}`."""
     env = os.environ if env is None else env
     share = watcher_share(payload, env)
+    _standing(payload, env, "record")                   # packet lr3-standing A1
     line = _line_take(payload, env, start=True)         # packet in3 R4: after the watcher's
     jobs = _gate_open(payload, env)                     # nw2 R4: the chain's open jobs
     if share is None and line is None and jobs is None:
@@ -3006,6 +3040,7 @@ def session_end(payload: dict, env=None) -> dict:
     """Drop the overlay (adjustments are session-scoped unless promoted), then
     append the session's line to the ledger."""
     env = os.environ if env is None else env
+    _standing(payload, env, "forget")                   # packet lr3-standing A1
     try:
         sessionconfig.clear_overlay()
         sessionconfig.prune_overlays()
