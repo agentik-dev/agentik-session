@@ -137,7 +137,7 @@ Two lines arrive as hook context; act on them, do not argue with them:
   The owner's unsent prompt is never cut: the plugin's module keeps the box's text in
   the session's `draft.json` (on disk, private to the user, until sent), and the launcher
   holds its signal while that file has text written in the last `respawn.draft_quiet`
-  seconds (120), up to `hold_max`, saying `respawn held: a draft in the box` once; the
+  seconds (120), up to `hold_max`; `status` and the band say `respawn held: draft`; the
   checkpoint lines are unchanged. The successor's module puts a draft under a day old
   back in its empty box, says so once and removes the file; never outside the chain.
 
