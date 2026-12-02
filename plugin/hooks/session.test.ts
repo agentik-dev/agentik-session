@@ -1,9 +1,11 @@
 // The band's offline tests (mod-r1 §7 criterion 6, packet M1 ruling 7), run by
 // `claude plugin test plugin`, which runs no model: the host's process, files and clock faked.
 import { test, expect } from 'claude-code/testing'
-import { register, admissionLine, mixPart, subCount, spendPart, DRAFT_RESTORED, heldWord } from './session'
+import { register, admissionLine, mixPart, subCount, spendPart, DRAFT_RESTORED, heldWord, respawnPart } from './session'
 
 const DIR = '/state/sessions/sess-1'
+// A drawn line's text: a Text's children, the coloured parts (cd1) with the plain ones.
+const textOf = (n: any): string => typeof n === 'string' ? n : (n?.children ?? []).map(textOf).join('')
 const NOW = Date.parse('2026-10-12T12:00:00+00:00')
 const METER = JSON.stringify({ pct_context: 62.4, pct_turns: 31, zone: 'notice', ts: '2026-10-12T11:59:30+00:00' })
 const OLD = JSON.stringify({ pct_context: 62.4, pct_turns: 31, zone: 'notice', ts: '2026-10-12T11:57:00+00:00' })
@@ -69,7 +71,7 @@ const band = async (t: any, on: any, files: Record<string, string>, columns = 12
   on('ui.invalidate', () => ({ value: undefined }))
   await t.session.start({ cwd: '/repo' })
   const tree: any = await t.ui.render(PROPS(columns))
-  return tree.children[0].children[0] as string
+  return textOf(tree.children[0])
 }
 
 test('the band reads ctx, turns and the zone from meter.json', async (t: any, on: any) => {
@@ -306,7 +308,7 @@ const lines = async (t: any, on: any, files: Record<string, string>, columns = 1
   await band(t, on, files, columns)
   return t.ui.render(PROPS(columns, hasSurvey))
 }
-const texts = (tree: any): any[] => (tree.children as any[]).map(c => c.type === 'Text' ? c.children[0] : c)
+const texts = (tree: any): any[] => (tree.children as any[]).map(c => c.type === 'Text' ? textOf(c) : c)
 // Packet al15c-band-words B1: the owner's band draws `sub N`, this session's, where the model's
 // line (these fixtures, which Python's prompt line draws) has the login's `helpers n/m`; with no
 // `subs` in band.json, N is 0.
@@ -462,7 +464,7 @@ test('another mod\'s line is kept under the two', async (t: any, on: any) => {
   const tree: any = await lines(t, on, { [`${DIR}/meter.json`]: METER, [BAND_JSON]: BAND }, 120, false, other)
   // The lines as drawn, top to bottom: from the 2.1.323 client the engine stacks the test's
   // tree beside the band's own column (a column in a column), not through the band's `next`.
-  const flat = (n: any): any[] => n?.type === 'Text' ? [n.children[0]]
+  const flat = (n: any): any[] => n?.type === 'Text' ? [textOf(n)]
     : Array.isArray(n?.children) ? (n.children as any[]).flatMap(flat) : [n]
   expect(flat(tree)).toEqual(['session: ctx 62% · turns 31% · notice', sub0(BAND_LINE), 'other: its own line'])
 })
@@ -501,7 +503,7 @@ const retrying = async (t: any, on: any, failures: number, refuse: { sleep?: any
     sleepers.shift()?.({ value: undefined })
     for (let i = 0; i < 400 && sleepers.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 5))
   }
-  const draw = async () => ((await t.ui.render(PROPS(120))) as any).children[0].children[0] as string
+  const draw = async () => textOf(((await t.ui.render(PROPS(120))) as any).children[0])
   return { argvs, logged, answered, sleepers, tick, draw }
 }
 
@@ -613,7 +615,7 @@ const faked = (invalidate: (n: number) => Promise<void>, plugin: any = { root: R
     sleepers.shift()?.()
     await new Promise(resolve => setTimeout(resolve, 0))
   }
-  const draw = async () => (await handlers['ui.render']($, PROPS(120), async () => null)).children[0].children[0] as string
+  const draw = async () => textOf((await handlers['ui.render']($, PROPS(120), async () => null)).children[0])
   return { seen, ran, start, tick, draw }
 }
 
@@ -1209,7 +1211,7 @@ test("sd1 O: the band names the launcher's hold for this session's draft", async
                   [HELD_JSON]: JSON.stringify({ reason: 'draft', since: NOW / 1000, session: 'sess-1' }) }
   await draftWorld(t, on, { files, held: HELD_JSON })
   const tree: any = await t.ui.render(PROPS(120))
-  expect(tree.children[0].children[0]).toBe('session: ctx 62% · turns 31% · notice · respawn held: draft')
+  expect(textOf(tree.children[0])).toBe('session: ctx 62% · turns 31% · notice · respawn held: draft')
 })
 
 test('sd1 O: heldWord names a draft hold of this session alone', () => {
@@ -1254,4 +1256,162 @@ test("sd1 D3: a box that holds the person's own text is not overwritten", async 
   const w = await draftWorld(t, on, { draft: PREV_DRAFT, files: { [PREV_DRAFT]: doc }, box: 'mine' })
   expect(w.fills).toEqual([])
   expect(w.removes).toEqual([])
+})
+
+// ---- Packet cd1-respawn-countdown: the part counts down to the launcher's end of the sitting ----
+// Made-up files at T seconds: the mark at T-100, confirmed, the turn's end at T-40, `settle` 60,
+// so the moment is T+20; `hold_max` 1800 from the first mark at T-100, so the ceiling is T+1700.
+const T = NOW / 1000
+const CD_HOME = '/state/respawn/c1'
+const cdFiles = (o: Record<string, any> = {}): Record<string, string> => {
+  const docs: Record<string, any> = {
+    [`${DIR}/meter.json`]: JSON.parse(OLD),
+    [`${DIR}/respawn.json`]: { ...JSON.parse(MARK_CHAIN), written: T - 100, chain: 'c1' },
+    [`${DIR}/respawn-main.json`]: { at: T - 99, marker_sha256: '0'.repeat(64) },
+    [`${DIR}/respawn-first.json`]: { session: 'sess-1', at: T - 100 },
+    [`${DIR}/activity.json`]: { at: T - 41 },
+    [`${DIR}/turn-ended.json`]: { at: T - 40 },
+    [`${CD_HOME}/guards.json`]: { session: 'sess-1', settle: 60, hold_max: 1800, floor_until: T - 5000 },
+  }
+  const short: Record<string, string> = { marker: `${DIR}/respawn.json`, confirm: `${DIR}/respawn-main.json`, first: `${DIR}/respawn-first.json`, activity: `${DIR}/activity.json`, ended: `${DIR}/turn-ended.json`, guards: `${CD_HOME}/guards.json`, held: `${CD_HOME}/held.json`, meter: `${DIR}/meter.json`, band: BAND_JSON }
+  for (const [k, v] of Object.entries(o)) {
+    const at = short[k]
+    if (v === undefined) delete docs[at]
+    else docs[at] = typeof v === 'string' ? v : { ...(docs[at] ?? {}), ...v }
+  }
+  return Object.fromEntries(Object.entries(docs).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]))
+}
+// The session's line as the engine took it: its text, and each coloured run.
+const cd = async (t: any, on: any, o: Record<string, any> = {}, columns = 200, row = 0) => {
+  await draftWorld(t, on, { files: cdFiles(o), held: `${CD_HOME}/held.json` })
+  const node: any = ((await t.ui.render(PROPS(columns))) as any).children[row]
+  const runs = (node.children as any[]).filter(c => typeof c !== 'string').map(c => [textOf(c), c.props.color])
+  return { text: textOf(node), runs }
+}
+const HEAD = 'session: ctx 62% · turns 31% · notice · '
+const held = (reason: string, o: any = {}) => ({ reason, since: T - 30, session: 'sess-1', ...o })
+const CD_HELPERS = held('helpers', { by: ['reader: one'], pid: 1, started: 1, until: T + 1330 })
+
+const CD_WORDS: Array<[string, Record<string, any>, string, string]> = [
+  ["C1: the turn's end plus settle", { ended: { at: T + 12 - 60 }, activity: { at: T - 50 } }, 'respawn in 0:12', 'yellow'],
+  ['C1: over a minute', { guards: { settle: 112 } }, 'respawn in 1:12', 'yellow'],
+  ['C1: an hour or more', { guards: { settle: 3765 } }, 'respawn in 1:02:05', 'yellow'],
+  ['C1: part of a second is the next second', { ended: { at: T - 40.6 } }, 'respawn in 0:20', 'yellow'],
+  ['C1: the floor is the later', { guards: { floor_until: T + 250 } }, 'respawn at the floor in 4:10', 'yellow'],
+  ['C1: the floor held by the launcher', { guards: { floor_until: T + 250 }, held: held('floor') }, 'respawn at the floor in 4:10', 'yellow'],
+  ['C1: the floor ahead, settle the later', { guards: { floor_until: T + 5 } }, 'respawn in 0:20', 'yellow'],
+  ['C1: helpers hold, to their ceiling', { held: CD_HELPERS }, 'respawn held: helpers at most 22:10', 'yellow'],
+  ['C1: helpers hold while the turn runs', { held: CD_HELPERS, activity: { at: T - 1 } }, 'respawn held: helpers at most 22:10', 'yellow'],
+  ['C1: helpers hold, no guards', { held: { ...CD_HELPERS, until: null }, guards: undefined }, 'respawn held: helpers', 'yellow'],
+  ['C1: a draft holds, to the ceiling', { held: held('draft') }, 'respawn held: draft at most 28:20', 'yellow'],
+  ['C1: a draft holds, the ceiling from the mark', { held: held('draft'), first: undefined, marker: { written: T - 99.5 } }, 'respawn held: draft at most 28:21', 'yellow'],
+  ['C1: a draft holds, no ceiling', { held: held('draft'), guards: { hold_max: 0 } }, 'respawn held: draft', 'yellow'],
+  ['C1: a hold of another sitting', { held: held('draft', { session: 'sess-2' }) }, 'respawn in 0:20', 'yellow'],
+  ['C2: 11 s is yellow', { ended: { at: T - 49 }, activity: { at: T - 50 } }, 'respawn in 0:11', 'yellow'],
+  ['C2: 10 s is red', { ended: { at: T - 50 }, activity: { at: T - 51 } }, 'respawn in 0:10', 'red'],
+  ['C2: the floor at 10 s is red', { guards: { floor_until: T + 10 }, ended: { at: T - 60 }, activity: { at: T - 61 } }, 'respawn at the floor in 0:10', 'red'],
+  ['C2: at the moment', { ended: { at: T - 60 }, activity: { at: T - 61 } }, 'respawn in 0:00', 'red'],
+  ['C2: 30 s past the moment', { ended: { at: T - 90 }, activity: { at: T - 91 } }, 'respawn in 0:00', 'red'],
+  ['C2: held 11 s from the ceiling', { held: { ...CD_HELPERS, until: T + 11 }, ended: { at: T - 60 }, activity: { at: T - 61 } }, 'respawn held: helpers at most 0:11', 'yellow'],
+  ['C2: held past the ceiling', { held: { ...CD_HELPERS, until: T - 1 }, activity: { at: T - 1 } }, 'respawn held: helpers', 'red'],
+  ['C2: held past the ceiling, the turn just ended', { held: { ...CD_HELPERS, until: T - 1 } }, 'respawn held: helpers at most 0:20', 'red'],
+  ['C2: a draft held past the ceiling', { held: held('draft'), first: { at: T - 1900 }, ended: { at: T - 70 }, activity: { at: T - 71 } }, 'respawn held: draft', 'red'],
+]
+for (const [what, o, word, color] of CD_WORDS) test(`cd1 ${what}: ${word}, no age, ${color}`, async (t: any, on: any) => {
+  const got = await cd(t, on, o)
+  expect(got.text).toBe(HEAD + word)
+  expect(got.runs).toEqual([[word, color]])
+})
+
+// C4: each of these is the pin's line, its age kept (OLD's 180 s), its word yellow.
+const CD_TODAY: Array<[string, Record<string, any>, string]> = [
+  ['no guards', { guards: undefined }, 'respawn marked'],
+  ['guards that do not parse', { guards: '{' }, 'respawn marked'],
+  ['guards that are a list', { guards: '[]' }, 'respawn marked'],
+  ["another sitting's guards", { guards: { session: 'sess-2' } }, 'respawn marked'],
+  ['a settle that is no whole number', { guards: { settle: 1.5 } }, 'respawn marked'],
+  ['a settle below 0', { guards: { settle: -1 } }, 'respawn marked'],
+  ['a hold_max that is no number', { guards: { hold_max: '9' } }, 'respawn marked'],
+  ['a floor that is no number', { guards: { floor_until: null } }, 'respawn marked'],
+  ['a floor past the bound', { guards: { floor_until: T + 20000000 } }, 'respawn marked'],
+  ['no turn end', { ended: undefined }, 'respawn marked'],
+  ['a turn end that does not parse', { ended: 'x' }, 'respawn marked'],
+  ['a turn end before the mark', { ended: { at: T - 101 } }, 'respawn marked'],
+  ['a turn end in the future', { ended: { at: T + 5 } }, 'respawn marked'],
+  ['a turn running since the end', { activity: { at: T - 3 } }, 'respawn marked'],
+  ['no activity', { activity: undefined }, 'respawn marked'],
+  ['a mark in the future', { marker: { written: T + 50 }, confirm: { at: T + 51 }, ended: { at: T + 52 } }, 'respawn marked'],
+  ['a confirm in the future', { confirm: { at: T + 50 } }, 'respawn marked'],
+  ['a mark of another session', { marker: { session: 'sess-2' } }, 'respawn marked'],
+  ['a mark with no chain', { marker: { chain: null } }, 'respawn marked'],
+  ['no confirm', { confirm: undefined }, 'respawn unconfirmed'],
+  ['31 s past the moment', { ended: { at: T - 91 }, activity: { at: T - 92 } }, 'respawn marked'],
+  ['a hold that does not parse', { held: '{' }, 'respawn marked'],
+  ['a cap that holds it', { held: held('cap') }, 'respawn marked'],
+  ['a STOP file that holds it', { held: held('stop-file') }, 'respawn marked'],
+  ["a helpers' hold from the future", { held: { ...CD_HELPERS, since: T + 50 } }, 'respawn marked'],
+  ["a draft's hold from the future", { held: held('draft', { since: T + 50 }) }, 'respawn held: draft'],
+  ["a draft's hold with no confirm", { held: held('draft'), confirm: undefined }, 'respawn held: draft'],
+]
+for (const [what, o, word] of CD_TODAY) test(`cd1 C4: ${what}: ${word}, as before`, async (t: any, on: any) => {
+  const got = await cd(t, on, o)
+  expect(got.text).toBe(`${HEAD}${word} · 180s old`)
+  expect(got.runs).toEqual([[word, 'yellow']])
+})
+
+test('cd1 C4: no marker and no hold: no part, no colour', async (t: any, on: any) => {
+  const got = await cd(t, on, { marker: undefined })
+  expect(got).toEqual({ text: 'session: ctx 62% · turns 31% · notice · 180s old', runs: [] })
+})
+
+test('cd1 C4: the first mark in the future or past its bound is no ceiling', () => {
+  const f = (first: any) => respawnPart({ marker: cdFiles()[`${DIR}/respawn.json`], confirm: cdFiles()[`${DIR}/respawn-main.json`], held: JSON.stringify(held('draft')),
+    guards: cdFiles()[`${CD_HOME}/guards.json`], ended: null, activity: null, first: JSON.stringify(first) }, 'sess-1', NOW)
+  expect(f({ session: 'sess-1', at: T + 50 })?.word).toBe('respawn held: draft')
+  expect(f({ session: 'sess-1', at: 1e300 })?.word).toBe('respawn held: draft at most 28:20')   // spoilt: the mark's own
+  expect(f({ session: 'sess-2', at: T - 500 })?.word).toBe('respawn held: draft at most 28:20')
+})
+
+test('cd1 C2: the part the columns would clip goes before the turns figure', async (t: any, on: any) => {
+  const got = await cd(t, on, {}, HEAD.length + 14)
+  expect(got.text).toBe('session: ctx 62% · respawn in 0:20 · turns 31% · noti…')
+  expect(got.runs).toEqual([['respawn in 0:20', 'yellow']])
+})
+
+test('cd1 C2: the part that fits keeps its place', async (t: any, on: any) => {
+  expect((await cd(t, on, {}, HEAD.length + 15)).text).toBe(`${HEAD}respawn in 0:20`)
+})
+
+test("cd1 C2: today's words keep their place where the line is clipped", async (t: any, on: any) => {
+  const got = await cd(t, on, { guards: undefined }, 50)
+  expect(got.text).toBe(`${HEAD}respawn m…`)
+  expect(got.runs).toEqual([['respawn m…', 'yellow']])
+})
+
+// ---- C5: the week's percent alone is coloured, in each form of the line ----
+const CD_WEEK: Array<[number, string]> = [[0, 'green'], [80, 'green'], [80.4, 'green'], [80.5, 'yellow'], [81, 'yellow'], [94, 'yellow'], [94.5, 'red'], [95, 'red'], [100, 'red']]
+const WEEK_ENDS = { week_resets: '2026-10-14T13:00:00+00:00', at: '2026-10-12T11:59:30+00:00' }
+const CD_FORMS: Array<[string, any, string]> = [
+  ['five-hour', { ...JSON.parse(BAND), ...WEEK_ENDS }, '5h 72% → 91%'],
+  ["the week's slot", JSON.parse(BAND_WEEK), '5h 72% → 91%'],
+  ['no five-hour window', { window: 'none', until: '2026-10-14T13:00:00+00:00', running: 1, at: WEEK_ENDS.at }, 'no 5h window'],
+  ['a five-hour login with no reading', { window: 'five_hour', P: null, ceiling: null, until: '2026-10-14T13:00:00+00:00', at: WEEK_ENDS.at }, '5h no reading'],
+]
+for (const [form, b, head] of CD_FORMS) {
+  for (const [n, color] of CD_WEEK) test(`cd1 C5: ${form}, 7d ${n}: ${color}`, async (t: any, on: any) => {
+    const got = await cd(t, on, { band: JSON.stringify({ ...b, P7: n }) }, 200, 1)
+    expect(got.text.startsWith(head)).toBe(true)
+    expect(got.runs).toEqual([[`7d ${Math.round(n)}%`, color]])
+  })
+  test(`cd1 C5: ${form}, no 7d figure: nothing coloured`, async (t: any, on: any) => {
+    const got = await cd(t, on, { band: JSON.stringify({ ...b, P7: null }) }, 200, 1)
+    expect(got.text.startsWith(head)).toBe(true)
+    expect(got.text.includes('7d')).toBe(false)
+    expect(got.runs).toEqual([])
+  })
+}
+
+test('cd1 C5: a band of plain figures colours nothing else on either line', async (t: any, on: any) => {
+  const got = await cd(t, on, { marker: undefined, band: JSON.stringify({ ...JSON.parse(BAND), P: 99, P7: 41 }) }, 200, 1)
+  expect(got.runs).toEqual([['7d 41%', 'green']])
 })

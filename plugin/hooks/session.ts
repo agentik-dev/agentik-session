@@ -104,9 +104,92 @@ export const respawnWord = (marker: string, confirm: string | null): string => {
   return num(mk.written) && c.at < mk.written ? 'respawn unconfirmed' : 'respawn marked'
 }
 
+// ---- The countdown (packet cd1-respawn-countdown) ----
+// The respawn part of the line: its word, its colour and whether it is counted, which leaves
+// the reading's age out. The moment is the launcher's own rule (chain.py `_ready` and check
+// (e)), from the files it and the hooks write: the later of the turn's end plus `settle` and
+// `floor_until`. The launcher's grace comes after the process has gone, so it is not counted
+// in. The launcher is the one judge: a file that is stale, unreadable or from the future, and
+// a hold for any other reason, give the words that stood before. tests/
+// test_cd1_respawn_countdown.py holds the moment to the launcher's.
+const CD_RED_S = 10                 // the last seconds, red
+const CD_OVERDUE_S = 30             // chain.py's kill_grace: past it no launcher is ending it
+const CD_AT_FLOOR = 1e9             // chain.py AT_FLOOR: below it no time
+const CD_AHEAD_S = 10_000_000       // resolver.RESPAWN_MAX: a moment past it is none of ours
+export type RespawnFiles = { marker: string | null, confirm: string | null, held: string | null,
+  guards: string | null, ended: string | null, activity: string | null, first: string | null }
+export type RespawnPart = { word: string, color: 'yellow' | 'red', counted: boolean }
+const doc = (text: string | null): any => {
+  try { return text === null ? null : obj(JSON.parse(text)) } catch { return null }
+}
+// `1:12`, and from an hour up `1:02:05`; part of a second is the next second.
+const cdSeconds = (left: number): number => Math.max(0, Math.ceil(left - 0.001))
+const cdClock = (n: number): string => {
+  const p = (x: number): string => String(x).padStart(2, '0')
+  const h = Math.floor(n / 3600), m = Math.floor(n / 60) % 60
+  return h > 0 ? `${h}:${p(m)}:${p(n % 60)}` : `${m}:${p(n % 60)}`
+}
+export const respawnPart = (f: RespawnFiles, sid: string, nowMs: number): RespawnPart | null => {
+  const marked = f.marker === null ? null : respawnWord(f.marker, f.confirm)
+  const word = heldWord(f.held, sid) ?? marked
+  if (word === null) return null
+  const today: RespawnPart = { word, color: 'yellow', counted: false }
+  const now = nowMs / 1000
+  // A time that has come: the writers' clock is this one's, so a second covers its rounding.
+  const past = (v: unknown): v is number =>
+    typeof v === 'number' && Number.isFinite(v) && v >= CD_AT_FLOOR && v <= now + 1
+  const mk = doc(f.marker), conf = doc(f.confirm)
+  if (marked !== 'respawn marked' || !sid || mk?.session !== sid || !past(mk.written)
+    || typeof mk.chain !== 'string' || mk.chain === '' || !past(conf?.at)) return today
+  const h = doc(f.held)
+  const reason = h !== null && h.session === sid ? h.reason : null
+  const holds = reason === 'helpers' || reason === 'draft'
+  if (f.held !== null && h === null) return today
+  if (reason !== null && !(past(h.since) && (holds || reason === 'floor'))) return today
+  const count = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0
+  const gd = doc(f.guards)
+  const g = gd !== null && gd.session === sid && count(gd.settle) && count(gd.hold_max) ? gd : null
+  const near = (v: unknown): v is number =>
+    typeof v === 'number' && Number.isFinite(v) && v <= now + CD_AHEAD_S
+  // The launcher's end, where the turn's end stands: after the mark, and nothing ran since.
+  const te = doc(f.ended)?.at, act = doc(f.activity)?.at
+  const stood = g !== null && near(g.floor_until) && past(te) && te > mk.written && past(act) && act <= te
+  const settled = stood ? te + g.settle : 0
+  const end = stood ? Math.max(settled, g.floor_until) : null
+  if (!holds) {
+    if (end === null || end - now < -CD_OVERDUE_S) return today
+    const n = cdSeconds(end - now)
+    return { word: `respawn ${g.floor_until > settled ? 'at the floor in' : 'in'} ${cdClock(n)}`,
+             color: n <= CD_RED_S ? 'red' : 'yellow', counted: true }
+  }
+  // Held: to the ceiling, held.json's own `until`, else the first mark plus `hold_max` as
+  // chain.py's first_mark reads it. Past it the end the turn has earned still stands ahead.
+  const fm = doc(f.first)
+  const first = fm !== null && fm.session === sid && typeof fm.at === 'number' && fm.at >= CD_AT_FLOOR
+    && fm.at <= 1e11 ? fm.at : mk.written
+  const ceiling = near(h.until) && h.until >= CD_AT_FLOOR ? h.until
+    : g !== null && g.hold_max > 0 && past(first) ? first + g.hold_max : null
+  const n = ceiling === null ? null : cdSeconds(Math.max(ceiling, end ?? ceiling) - now)
+  return { word: `respawn held: ${reason}${n ? ` at most ${cdClock(n)}` : ''}`,
+           color: ceiling !== null && n !== null && (now >= ceiling || n <= CD_RED_S) ? 'red' : 'yellow',
+           counted: true }
+}
+
+// One line as the engine's Text, clipped to the columns; the part `[start, length, color]` is a
+// Text inside it with `color`, the mod API's own property, and the rest keeps its colour.
+const paint = (line: string, columns: number, part: [number, number, string] | null = null): any => {
+  const text = clip(line, columns)
+  if (part === null || part[0] < 0 || part[0] >= text.length) return { type: 'Text', props: {}, children: [text] }
+  const [a, size, color] = part
+  const kids = [text.slice(0, a), { type: 'Text', props: { color }, children: [text.slice(a, a + size)] }, text.slice(a + size)]
+  return { type: 'Text', props: {}, children: kids.filter(k => k !== '') }
+}
+
+// cd1: a `counted` respawn part leaves the age out, and goes before the turns figure where
+// `columns` would clip it.
 export const bandLine = (meter: string | null, respawn: boolean | string, nowMs: number,
                          limited: string | null = null, turnEnded: string | null = null,
-                         measure: string | null = null): string => {
+                         measure: string | null = null, counted = false, columns = 0): string => {
   let m: any = null
   try { m = meter === null ? null : JSON.parse(meter) } catch { m = null }
   const note = limitNote(limited, turnEnded)
@@ -118,8 +201,11 @@ export const bandLine = (meter: string | null, respawn: boolean | string, nowMs:
   const zone = note ?? (m.zone === 'clear' ? null : m.zone)
   // Packet sd1-opus-default D4: the context ceiling the percent is a share of, in brackets.
   const ceil = windowLabel(obj(m.ceilings)?.context)
-  let line = `session: ${facts ? `${facts} · ` : ''}ctx ${pct(m.pct_context)}${ceil === null ? '' : ` (${ceil})`} · turns ${pct(m.pct_turns)}${zone === null ? '' : ` · ${zone}`}`
-  if (respawn) line += ` · ${typeof respawn === 'string' ? respawn : 'respawn marked'}`
+  const head = `session: ${facts ? `${facts} · ` : ''}ctx ${pct(m.pct_context)}${ceil === null ? '' : ` (${ceil})`}`
+  const turns = ` · turns ${pct(m.pct_turns)}${zone === null ? '' : ` · ${zone}`}`
+  const word = respawn ? ` · ${typeof respawn === 'string' ? respawn : 'respawn marked'}` : ''
+  let line = head + turns + word
+  if (counted) return columns > 0 && line.length > columns ? head + word + turns : line
   const age = Math.floor((nowMs - Date.parse(String(m.ts))) / 1000)
   if (Number.isFinite(age) && age > STALE_S) line += ` · ${age}s old`
   return line
@@ -762,46 +848,39 @@ export const register: Register = on => {
     let below: any = null
     try { below = await next(e) } catch { below = null }
     const columns = Number(props.bodyColumns ?? 0)
-    const rows: string[] = []
-    if (!dir) rows.push(NO_METER)
+    const rows: any[] = []
+    if (!dir) rows.push(paint(NO_METER, columns))
     else {
       let meter: string | null = null
-      let respawn: boolean | string = false
       let band: string | null = null
       try { meter = String(await $.fs.read(`${dir}/meter.json`)) } catch { meter = null }
-      let marker: string | null = null
-      try { marker = String(await $.fs.read(`${dir}/respawn.json`)) } catch { marker = null }
-      if (marker !== null) {            // rc1 R3: a chained marker no confirm follows says so
-        let confirm: string | null = null
-        try { confirm = String(await $.fs.read(`${dir}/respawn-main.json`)) } catch { confirm = null }
-        respawn = respawnWord(marker, confirm)
+      const read = async (path: string): Promise<string | null> => {
+        try { return String(await $.fs.read(path)) } catch { return null }
       }
-      if (heldAt) {
-        let held: string | null = null
-        try { held = String(await $.fs.read(heldAt)) } catch { held = null }
-        respawn = heldWord(held, /\/sessions\/([^/]+)\/?$/.exec(dir)?.[1] ?? '') ?? respawn
-      }
-      let limited: string | null = null
-      let ended: string | null = null
-      try { limited = String(await $.fs.read(`${dir}/limited.json`)) } catch { limited = null }
-      if (limited !== null) {
-        try { ended = String(await $.fs.read(`${dir}/turn-ended.json`)) } catch { ended = null }
-      }
+      const marker = await read(`${dir}/respawn.json`)
+      const held = heldAt ? await read(heldAt) : null
+      const limited = await read(`${dir}/limited.json`)
+      const ended = marker !== null || limited !== null ? await read(`${dir}/turn-ended.json`) : null
+      const of = (name: string): Promise<string | null> | null => (marker === null ? null : read(`${dir}/${name}`))
+      const files: RespawnFiles = { marker, held, ended, confirm: await of('respawn-main.json'),
+        activity: await of('activity.json'), first: await of('respawn-first.json'),
+        guards: marker !== null && heldAt ? await read(heldAt.replace(/[^/]*$/, 'guards.json')) : null }
       let measure: string | null = null    // S41: the engine's window, display only
       try { measure = String(await $.fs.read(`${dir}/measure.json`)) } catch { measure = null }
       const at = bandPath(dir)
       if (at) { try { band = String(await $.fs.read(at)) } catch { band = null } }
       const now = Number(await $.clock.now())
-      rows.push(bandLine(meter, respawn, now, limited, ended, measure))
+      const sid = /\/sessions\/([^/]+)\/?$/.exec(dir)?.[1] ?? ''
+      const part = respawnPart(files, sid, now)                              // cd1: the countdown
+      const said = bandLine(meter, part?.word ?? false, now, limited, ended, measure, part?.counted ?? false, columns)
+      rows.push(paint(said, columns, part && [said.lastIndexOf(part.word), part.word.length, part.color]))
       const api = lanes ? await apiRecords($, lanes) : []
       const spend = lanes ? await apiSpend($, lanes) : null                   // sb1-band-dollars
-      const sid = /\/sessions\/([^/]+)\/?$/.exec(dir)?.[1] ?? ''
       const line = admissionLine(band, now, sid, api, subCount(band, sid), spend)   // al15c: the owner's form
-      if (line !== null) rows.push(line)
+      if (line !== null) rows.push(paint(line, columns))
     }
-    const kids: any[] = rows.map(l => ({ type: 'Text', props: {}, children: [clip(l, columns)] }))
-    if (below && typeof below === 'object' && below.type !== 'engine') kids.push(below)
-    return { type: 'Box', props: { flexDirection: 'column' }, children: kids }
+    if (below && typeof below === 'object' && below.type !== 'engine') rows.push(below)
+    return { type: 'Box', props: { flexDirection: 'column' }, children: rows }
   })
 
   // ---- The draft's three hooks (sd1-draft-hold D1): `next` first, every fault swallowed ----
