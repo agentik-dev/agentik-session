@@ -31,6 +31,15 @@ if [ -e "$f" ] && [ -f "$o" ] && [ -x "$o" ] && [ -n "$(/usr/bin/find "$f" -type
 # owner's typed /compact too. SubagentStart (packet hw2) is as PreCompact: its stdout is the
 # helper's rule, and an older CLI's exit 2 is dropped. Other events keep the tool's exit
 # (PreToolUse may block).
+# line-wait (packet lr5-wake) is the second command of SessionStart and of Stop, in the background
+# by `asyncRewake`, where exit 2 starts a turn and stderr is what it says. So the wake is the
+# tool's own code, 90 (waiter.py's WAKE), turned into 2 here; any other exit, an older CLI's 2 for
+# a verb it does not know among them, is 0 with nothing on stderr. The waiter ends once the
+# process named here is gone, so one the engine cuts leaves no box held.
+if [ "$1" = line-wait ]; then
+  export AGENTIK_SESSION_WAITER=$$; said=$("$tool" line wait 2>&1 >/dev/null); [ $? = 90 ] || exit 0
+  printf '%s\n' "$said" >&2; exit 2
+fi
 # Measure (packet S49, Amendment 1): the start, empty if `date` fails. The CLI ends the row.
 export AGENTIK_SESSION_HOOK_T0="$(date +%s%N 2>/dev/null)"
 case "$1" in

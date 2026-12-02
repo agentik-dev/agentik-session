@@ -19,6 +19,8 @@ import pytest
 
 from claude_session import cli, doctor, hooks, meter, resolver
 
+from test_doctor import WAITER
+
 ROOT = Path(__file__).resolve().parents[1]
 SID = "ss5-rest-sess-0000-1111"
 NOTE = " ($CLAUDE_CODE_SESSION_ID unset: the newest session)"
@@ -38,7 +40,7 @@ def box(tmp_path):
     install = tmp_path / "install"
     (install / "hooks").mkdir(parents=True)
     (install / "hooks" / "hooks.json").write_text(json.dumps({"hooks": {
-        e: [] for e in doctor.HOOK_EVENTS}}))
+        e: WAITER if e in doctor.WAITER_EVENTS else [] for e in doctor.HOOK_EVENTS}}))
     plugins = [{"id": doctor.PLUGIN_ID, "version": "2.0.0", "enabled": True,
                 "installPath": str(install)}]
     (tmp_path / "plugins.json").write_text(json.dumps(plugins))

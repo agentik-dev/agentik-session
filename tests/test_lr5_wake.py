@@ -676,3 +676,113 @@ def test_a3_the_sweep_and_the_list_read_past_the_waiter_s_files(on, capsys):
         "0123456789ab"]
     assert [it["id"] for it in lines.listing(state(), str(alpha.resolve()))["to"]] == [
         "0123456789ab"]
+
+
+# ---- A2: the shim -----------------------------------------------------------------------------
+
+def shim(tmp_path, body, name="line-wait", env=None):
+    d = tmp_path / "plug" / "bin"
+    d.mkdir(parents=True, exist_ok=True)
+    tool = d / "agentik-session"
+    tool.unlink(missing_ok=True)
+    if body is not None:
+        tool.write_text("#!/bin/sh\n" + body)
+        tool.chmod(0o755)
+    return subprocess.run([str(PLUGIN / "hooks" / "run"), name], input='{"session_id": "s"}',
+                          env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path),
+                               "CLAUDE_PLUGIN_ROOT": str(d.parent), **(env or {})},
+                          capture_output=True, text=True, timeout=60)
+
+
+SAY = 'echo "out words"; echo "err words" >&2; '
+
+
+@pytest.mark.parametrize("code", [0, 1, 2, 3, 120, 126, 127, 143])
+def test_a2_every_other_exit_is_0_with_nothing_said(tmp_path, code):
+    r = shim(tmp_path, f"{SAY}exit {code}\n")
+    assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
+
+
+def test_a2_the_wake_is_2_with_its_words_on_stderr(tmp_path):
+    r = shim(tmp_path, f'cat > "{tmp_path}/in"; echo "$*" >> "{tmp_path}/in"; {SAY}exit {waiter.WAKE}\n')
+    assert (r.returncode, r.stdout, r.stderr) == (2, "", "err words\n")
+    assert (tmp_path / "in").read_text() == '{"session_id": "s"}line wait\n'
+
+
+def test_a2_a_crash_a_signal_and_no_launcher_are_0(tmp_path):
+    for body in (None, "kill -9 $$\n", "kill -TERM $$\n"):
+        r = shim(tmp_path, body)
+        assert (r.returncode, r.stdout, r.stderr) == (0, "", ""), body
+
+
+def test_a2_the_shim_gives_the_tool_its_own_process(tmp_path):
+    r = shim(tmp_path, f'echo "$AGENTIK_SESSION_WAITER" > "{tmp_path}/p"; ps -o args= -p '
+                       f'"$AGENTIK_SESSION_WAITER" >> "{tmp_path}/p"; exit 0\n')
+    assert r.returncode == 0 and "hooks/run line-wait" in (tmp_path / "p").read_text()
+    assert waiter.SHIM == "AGENTIK_SESSION_WAITER"
+
+
+def test_a2_the_other_arms_are_as_they_were(tmp_path):
+    for name, want in (("Stop", (0, "out words\n", "")), ("SessionStart", (2, "out words\n",
+                                                                           "err words\n"))):
+        r = shim(tmp_path, f"{SAY}exit 2\n", name)
+        assert (r.returncode, r.stdout, r.stderr) == want, name
+
+
+def test_a2_the_real_tool_under_the_shim_says_nothing_with_the_key_off(two):
+    r = subprocess.run([str(PLUGIN / "hooks" / "run"), "line-wait"], input=json.dumps(
+        payload(two[0])), env={**os.environ, "CLAUDE_PLUGIN_ROOT": str(PLUGIN)},
+        capture_output=True, text=True, timeout=60)
+    assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
+    assert not (state() / "hooks.jsonl").exists()           # no hook's row
+
+
+def test_a2_a_usage_error_of_the_real_tool_is_its_2_and_not_the_wake(two):
+    r = subprocess.run([str(PLUGIN / "bin" / "agentik-session"), "line", "wait", "--no-such"],
+                       input="{}", env=dict(os.environ), capture_output=True, text=True, timeout=60)
+    assert r.returncode == 2 != waiter.WAKE
+
+
+# ---- A5: the hook file and doctor -------------------------------------------------------------
+
+def test_a5_the_two_commands_and_no_third():
+    doc = json.loads(HOOKS_JSON.read_text())["hooks"]
+    got = {e: h for e, gs in doc.items() for g in gs for h in g["hooks"]
+           if h["command"].endswith("line-wait")}
+    want = {"type": "command", "command": WAIT_CMD, "asyncRewake": True, "timeout": 86400}
+    assert got == {"SessionStart": want, "Stop": want}
+    assert sum(len(g["hooks"]) for gs in doc.values() for g in gs) == 16
+
+
+def checked(tmp_path, change):
+    doc = json.loads(HOOKS_JSON.read_text())
+    change(doc["hooks"])
+    f = tmp_path / "install" / "hooks" / "hooks.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(doc))
+    return doctor._check_plugin({doctor.PLUGIN_ID: {
+        "version": "2.0.0", "enabled": True, "installPath": str(f.parents[1])}}, None)
+
+
+def test_a5_doctor_passes_the_shipped_file(tmp_path):
+    assert checked(tmp_path, lambda d: None).ok is True
+
+
+@pytest.mark.parametrize("event", ["SessionStart", "Stop"])
+@pytest.mark.parametrize("how", ["absent", "held", "cut", "no-timeout", "group"])
+def test_a5_doctor_names_a_waiter_that_is_not_there(tmp_path, event, how):
+    def change(d):
+        h = d[event][0]["hooks"]
+        if how == "absent":
+            h.pop()
+        elif how == "held":
+            h[1].pop("asyncRewake")
+        elif how == "cut":
+            h[1]["timeout"] = 600
+        elif how == "no-timeout":
+            h[1].pop("timeout")
+        else:
+            d[event] = [None, "x", {"hooks": None}, {"hooks": [None, {}]}]
+    c = checked(tmp_path, change)
+    assert c.ok is False and c.detail.startswith(f"hooks not registered: {event}'s line-wait;")
+    assert c.remedy == f"claude plugin update {doctor.PLUGIN_ID}"
