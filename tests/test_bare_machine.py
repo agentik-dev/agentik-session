@@ -544,6 +544,11 @@ READERS = {
     ("admission", "_load_carry"): (                      # packet S53 F2: the mix's carry
         "state/agentik-session/admission/mix.json", {"k": {}},
         lambda m, d: m["admission"]._load_carry(d / "state/agentik-session/admission")),
+    ("chain", "saved_start"): (
+        "respawn/c1/start.json",                         # rj1 A1
+        {"format": 1, "launched": 5.0, "cwd": "/r", "argv": ["a"], "argv_again": ["a"],
+         "args": [], "args_again": [], "names": {}, "profile": None, "config_dir": None,
+         "flags": {}}, lambda m, d: m["chain"].saved_start(d, "c1")),
     ("chain", "_json"): ("c.json", {"a": 1}, lambda m, d: m["chain"]._json(d / "c.json")),
     ("cli", "_session_section"): (
         "state/agentik-session/sessions/%s/resolved.json" % S, RESOLVED, None),
@@ -628,7 +633,7 @@ READERS = {
 }
 # What reads JSON that is not this tool's state between versions, or reads it by name in a verb
 # the test above drives: a stdin, a transcript, Claude Code's files, this package's manifest.
-NOT_STATE = {("__init__", "_pin"), ("admission", "decode"), ("chain", "_checks"), ("cli", "_coerce"),
+NOT_STATE = {("__init__", "_pin"), ("admission", "decode"), ("chain", "file_checks"), ("cli", "_coerce"),
              ("doctor", "_plugin_list"), ("doctor", "_check_plugin"), ("doctor", "_check_meter_hook"),
              ("doctor", "hooks_of"), ("hooks", "_with_gate"), ("hooks", "dispatch"), ("hooks", "_confirm"),
              ("ledger", "read_chains"), ("ledger", "restarts_in"), ("meter", "_scan"), ("unattended", "_parse"),

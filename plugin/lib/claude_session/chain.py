@@ -15,6 +15,12 @@ before each start the launcher writes the sitting's id into the chain home's `si
 which names the one session that takes the chain's inbox, and starts the gate's runner where
 the queue holds an entry; `_ready` waits for nothing of the gate; the stop line says how many
 lines the chain's inbox still holds.
+
+The start is saved (packet rj1-start-saved, design/43 items 1, 2 and 10): with the lock held
+and the guards resolved the launcher writes `launcher.json`, its own process, and `start.json`,
+how it was started, in the chain's home, both the user's alone; its launch time goes into
+`start.json`, `sitting.json` and the stop line. No verb prints a value of `start.json` but the
+launcher's own words.
 """
 
 from __future__ import annotations
@@ -38,7 +44,7 @@ try:
 except ImportError:                                     # pragma: no cover  (not POSIX)
     termios = None
 
-from . import charter, gate, hooks, launch, ledger, meter, models, resolver
+from . import charter, gate, hooks, launch, ledger, meter, models, resolver, store
 from . import state as statefile
 
 # §3.1's allowlist; a refused flag is named, and adding one is a one-line change.
@@ -61,6 +67,9 @@ _LISTS = frozenset({"--tools", "--allowedTools", "--allowed-tools", "--disallowe
 DEFAULTS = {"cap": 40, "floor": 600, "settle": 60}
 HOLD_MAX = "hold_max"                # nw6b H1: the held respawn's ceiling, run_guards' fourth key
 LAUNCHER_GUARDS = "guards.json"      # nw6b H4: the launcher's resolved settle and hold_max
+LAUNCHER = "launcher.json"           # rj1 A1: the launcher's process, `{pid, started}`
+START = "start.json"                 # rj1 A1: how the chain was started (saved_start)
+START_FORMAT = 1
 HELD = "held.json"                   # the chain home's word on a hold (S37 ruling 2)
 # sd1-draft-hold D2: the mod's word on the prompt box, `{at, length, text}` in the session's
 # folder; a draft with text written inside `draft_quiet` seconds holds the signal.
@@ -351,6 +360,114 @@ def launcher_alive(pid, started) -> bool:
     (gate._alive) whose start time is the record's `started`. A pid reused by another
     process, or a record with no start time, is stale."""
     return bool(_num(started) and gate._alive(pid) and proc_started(pid) == started)
+
+
+def launcher_gone(state, name: str) -> bool:
+    """rj1 A4: no launcher lives for the chain `name`: its launcher.json names no process, one
+    that is not alive, or one whose start time is another's. A start time that cannot be said
+    is no gone launcher. The lock is never read: testing it takes it."""
+    d = hooks._small_json(Path(state) / "respawn" / name / LAUNCHER) or {}
+    pid, started = d.get("pid"), d.get("started")
+    if not gate._alive(pid):
+        return True
+    now = proc_started(pid) if _num(started) else None
+    return now is not None and abs(now - started) > 1
+
+
+def saved_start(state, name: str) -> dict | None:
+    """rj1 A1: the chain's start.json where this install reads it: format START_FORMAT and
+    each field of its kind; None otherwise. Never waits and never raises."""
+    try:
+        d = json.loads(store.read_regular(Path(state) / "respawn" / name / START))
+    except (OSError, ValueError, RecursionError):
+        return None
+
+    def words(v):
+        return isinstance(v, list) and all(isinstance(a, str) for a in v)
+    if not isinstance(d, dict) or d.get("format") is True or d.get("format") != START_FORMAT:
+        return None
+    ok = (_num(d.get("launched")) and isinstance(d.get("cwd"), str)
+          and all(words(d.get(k)) for k in ("argv", "argv_again", "args", "args_again"))
+          and all(isinstance(d.get(k), dict) for k in ("names", "flags"))
+          and all(d.get(k) is None or isinstance(d[k], str) for k in ("profile", "config_dir")))
+    return d if ok else None
+
+
+def left(state, sid: str) -> str | None:
+    """rj1 A4: the chain whose sitting.json names the session `sid` and whose launcher is
+    gone, or None. A read of each chain's home; a home that cannot be read names none."""
+    root = Path(state) / "respawn"
+    try:
+        names = sorted(n for n in os.listdir(root) if hooks.CHAIN_RE.match(n))
+    except OSError:
+        return None
+    for name in names:
+        d = hooks._small_json(root / name / gate.SITTING)
+        if d is not None and d.get("session") == sid and launcher_gone(state, name):
+            return name
+    return None
+
+
+def rejoinable(state, name: str, sid: str) -> bool:
+    """rj1 A4: the file tests of design/43 item 6: start.json is readable and of the launch
+    sitting.json names; the transcript is where request.json says; and the launcher's checks
+    (a), (b) and (c) hold the sitting, so the launcher would not have restarted it. The
+    charter's time is read against the sitting's own start, its meter's (item 9), else
+    sitting.json's. Any fault is False."""
+    try:
+        sit = hooks._small_json(Path(state) / "respawn" / name / gate.SITTING) or {}
+        start = saved_start(state, name)
+        if (start is None or sit.get("session") != sid or not _num(sit.get("launched"))
+                or start["launched"] != sit["launched"]):
+            return False
+        sdir = resolver.session_dir(Path(state), sid)
+        tp = (resolver.load_request(sdir) or {}).get("transcript_path")
+        if not (isinstance(tp, str) and os.path.isfile(tp)):
+            return False
+        began = ledger._epoch((meter.load(sdir) or {}).get("started"))
+        if began is None:
+            began = sit["at"]
+        return bool(file_checks(sdir, sid, began, "ab")
+                    or stop_file(state, name, sit["launched"]))
+    except Exception:                                   # noqa: BLE001 - a read
+        return False
+
+
+def file_checks(sdir: Path, sid: str, start: float, which: str = "ab") -> str | None:
+    """The first of the launcher's checks (a) and (b), which read the sitting's files alone,
+    that holds the sitting, by its reason."""
+    try:
+        raw = (sdir / hooks.MARKER).read_bytes()
+        marker = json.loads(raw)
+    except (OSError, ValueError):
+        raw, marker = b"", None
+    if "a" in which:
+        conf = _json(sdir / hooks.CONFIRMED) or {}
+        if (not isinstance(marker, dict) or marker.get("session") != sid
+                or conf.get("marker_sha256") != hashlib.sha256(raw).hexdigest()):
+            return "not-main"
+    if "b" in which:
+        path = marker.get("charter") if isinstance(marker, dict) else None
+        try:
+            st = os.stat(path)
+            line = charter.next_act_line(Path(path).read_bytes().decode("utf-8", "replace"))
+        except (OSError, TypeError, ValueError):
+            return "not-respawn"
+        if line is None or not charter.RESPAWN.match(line) or st.st_mtime < start:
+            return "not-respawn"
+    return None
+
+
+def stop_file(state, name: str, since: float) -> bool:
+    """A stop file counts when its mtime is at or after the chain's start (§3.5)."""
+    root = Path(state) / "respawn"
+    for p in (root / "STOP", root / name / "STOP"):
+        try:
+            if os.stat(p).st_mtime >= since:
+                return True
+        except OSError:
+            pass
+    return False
 
 
 def held_by(state, name: str, sid: str, now: float, alive=None) -> dict | None:
@@ -742,11 +859,13 @@ class Chain:
     rs2-start-launcher R1, for `start` alone: `names` are laid over each child's
     environment, after the scrub; `again` is (claude's arguments at each restart, this
     launcher's argv once one was made), in place of `args` and `argv`; `unheld` answers a
-    failure before the first spawn (Z1): it takes the reason and returns `run`'s code."""
+    failure before the first spawn (Z1): it takes the reason and returns `run`'s code.
+    Packet rj1 A1, for start.json alone: `flags`, the respawn flags given on the line, and
+    `added`, the names the caller put in the launcher's own environment for the start."""
 
     def __init__(self, name, args, state, effects, guards, *, poll=2, grace=10,
                  kill_grace=30, argv=None, warnings=(), stale_call=STALE_CALL,
-                 names=None, again=None, unheld=None):
+                 names=None, again=None, unheld=None, flags=None, added=None):
         self.name, self.args, self.state, self.fx = name, list(args), Path(state), effects
         self.warnings = list(warnings)  # said once, after the lock and the guards hold
         self._guards = guards
@@ -758,6 +877,7 @@ class Chain:
         self.argv = list(argv) if argv else ["agentik", "session", "run", "--chain", name,
                                              "--", *self.args]
         self.names, self.unheld = dict(names or {}), unheld
+        self.flags, self.added = dict(flags or {}), dict(added or {})
         self.again, self.argv_again = map(list, again or (self.args, self.argv))
         self.home = self.state / "respawn" / name
         self.got: list[int] = []        # the signals the launcher took, in order
@@ -775,6 +895,36 @@ class Chain:
         self._ids = None                # the ids those labels were last read for (Z4)
         self._want = None               # and the ids of this poll's read
         self._pid_started = None        # this launcher's start time, beside its pid (Z3)
+
+    # ---- the start, saved (rj1 A1) -------------------------------------------------------
+
+    def _save(self, name: str, doc) -> None:
+        """One file of the chain's home, 0600: a write that fails removes the old one and is
+        said in one line, and the launch goes on."""
+        path = self.home / name
+        try:
+            store._write_private(path, json.dumps(doc()) + "\n")
+        except (OSError, TypeError, ValueError) as e:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass                        # its launch is not sitting.json's, so it is not used
+            self.fx.say(f"{self.name}: {name} was not written ({e})")
+
+    def _save_start(self, env) -> None:
+        """launcher.json, this process, and start.json, how the chain was started: a restart's
+        words beside the first's, an absent profile or configuration folder as null."""
+        if self._pid_started is None:
+            self._pid_started = proc_started(os.getpid()) or 0
+        self._save(LAUNCHER, lambda: {"pid": os.getpid(), "started": self._pid_started or None})
+        self._save(START, lambda: {
+            "format": START_FORMAT, "launched": self.started, "cwd": os.getcwd(),
+            "argv": [str(a) for a in self.argv],
+            "argv_again": [str(a) for a in self.argv_again],
+            "args": [str(a) for a in self.args], "args_again": [str(a) for a in self.again],
+            "names": {**self.added, **self.names},
+            "profile": env.get("CLAUDE_SESSION_PROFILE"),
+            "config_dir": env.get("CLAUDE_CONFIG_DIR"), "flags": self.flags})
 
     # ---- the run -----------------------------------------------------------------------
 
@@ -877,6 +1027,7 @@ class Chain:
         child_env.update(self.names)                       # rs2 R1: the scrub would take some
         child_env[hooks.CHAIN_VAR] = self.name
         self.started = self.fx.now()
+        self._save_start(env)
         attrs = self.fx.tty_save()
         sid, n, args = self.fx.uuid(), 0, list(self.args)
         prev = None                              # the session that just ended, if any
@@ -1159,7 +1310,8 @@ class Chain:
         it follows, then the runner's start; a fault in either is no stop (the chain's lines
         then wait in its inbox)."""
         try:
-            gate.write_sitting(self.state, self.name, sid, self.fx.now(), prev=prev)
+            gate.write_sitting(self.state, self.name, sid, self.fx.now(), prev=prev,
+                               launched=self.started)
         except OSError as e:
             self.fx.say(f"{self.name}: sitting.json was not written ({e})")
         self._sid, self._guards_said = sid, None
@@ -1226,25 +1378,9 @@ class Chain:
     def _checks(self, sdir: Path, sid: str, start: float, now: float,
                 which: str = "abcde") -> str | None:
         """The first of checks (a) to (e) that holds the sitting, by its reason."""
-        try:
-            raw = (sdir / hooks.MARKER).read_bytes()
-            marker = json.loads(raw)
-        except (OSError, ValueError):
-            raw, marker = b"", None
-        if "a" in which:
-            conf = _json(sdir / hooks.CONFIRMED) or {}
-            if (not isinstance(marker, dict) or marker.get("session") != sid
-                    or conf.get("marker_sha256") != hashlib.sha256(raw).hexdigest()):
-                return "not-main"
-        if "b" in which:
-            path = marker.get("charter") if isinstance(marker, dict) else None
-            try:
-                st = os.stat(path)
-                line = charter.next_act_line(Path(path).read_bytes().decode("utf-8", "replace"))
-            except (OSError, TypeError, ValueError):
-                return "not-respawn"
-            if line is None or not charter.RESPAWN.match(line) or st.st_mtime < start:
-                return "not-respawn"
+        why = file_checks(sdir, sid, start, which)
+        if why is not None:
+            return why
         if "c" in which and self._stop_file():
             return "stop-file"
         if "d" in which:
@@ -1257,13 +1393,7 @@ class Chain:
 
     def _stop_file(self) -> bool:
         """A stop file counts when its mtime is at or after the chain's start (§3.5)."""
-        for p in (self.state / "respawn" / "STOP", self.home / "STOP"):
-            try:
-                if os.stat(p).st_mtime >= self.started:
-                    return True
-            except OSError:
-                pass
-        return False
+        return stop_file(self.state, self.name, self.started)
 
     def _count(self, now: float) -> int | None:
         """The restarts in the past 24 h: the larger of the ledger's count and the
@@ -1341,7 +1471,8 @@ class Chain:
         entry = {"kind": "stop", "chain": self.name, "session": sid,
                  "profile": env.get("CLAUDE_SESSION_PROFILE") or None,
                  "repo": Path.cwd().name, "reason": reason, "exit_status": code,
-                 "sitting_seconds": seconds, "restarts": self.restarts}
+                 "sitting_seconds": seconds, "restarts": self.restarts,
+                 "launched": self.started}                   # rj1 A2
         quiet = reason == "hangup"                           # §3.7: nothing more to the tty
         try:
             self.fx.append(self.state, entry)
