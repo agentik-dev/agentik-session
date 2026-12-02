@@ -9,7 +9,7 @@ from claude_session.resolver import ResolveError, resolve
 
 SID = "test-session"
 TABLE = {"fable": 1000000, "mythos": 1000000, "opus": 200000, "opus-1m": 1000000,
-         "sonnet": 200000, "haiku": 200000}
+         "sonnet": 200000, "sonnet-1m": 1000000, "haiku": 200000, "haiku-1m": 1000000}
 K180 = {"context": 180000, "turns": 400}
 K400 = {"context": 400000, "turns": 400}
 
@@ -25,7 +25,8 @@ K400 = {"context": 400000, "turns": 400}
     ("opus[1m]", "opus", 1000000),
     ("claude-opus-5-5[1m]", "opus", 1000000),
     ("CLAUDE-OPUS-5-5[1M]", "opus", 1000000),
-    ("sonnet[1m]", "sonnet", 200000),           # the table has no sonnet-1m
+    ("sonnet[1m]", "sonnet", 1000000),          # sw1 F2: the table has sonnet-1m
+    ("haiku[1m]", "haiku", 1000000),
     ("claude-haiku-4-5-20251001", "haiku", 200000),
     ("local/default", None, None),
     ("<synthetic>", None, None),
