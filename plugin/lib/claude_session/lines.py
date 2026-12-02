@@ -31,6 +31,14 @@ says whether a pointer is a pointer and, where not, which of the five `WHYS`; `s
 `send_text`, `close` and the take's report ask it before they write, and the take sets aside
 only on an answer of the resolver (`WAIT`). A pointer set aside is said once to its sender's
 checkout by a text line marked `tool` (`_report`), and the prune takes it after 14 days.
+
+Packet lr2-answers (design/42 items 1, 3, 4): where the map (`answers.py`) names a checkout H
+that answers for the addressee T, every writer (`send`, `send_text`, `close`'s line back,
+`_report`) writes into H's box: `to` is H, `for` is T, and the stored head opens `for <T's
+name>: `. `for` is checked as a path's spelling, never read as a place, and widens no check by
+itself: only where the map, read at the question, names `to` as `for`'s answerer may a
+close-back's file be under `for` or its records folder too (review 1, F1, F2). A repo in the map
+takes no line (`taker`). A map's fault routes nothing, and each writer but the take says so.
 """
 from __future__ import annotations
 
@@ -40,6 +48,7 @@ import math
 import os
 import re
 import secrets
+import sys
 import time
 import unicodedata
 from pathlib import Path
@@ -244,6 +253,31 @@ def _by(sid) -> dict:                       # ln1 L1: the sender's session, neve
     return {"by": sid} if _SID.match(sid or "") else {}
 
 
+def _answerer(t: str) -> tuple[str | None, str | None]:
+    """lr2 A1: (the checkout the map names to answer for `t`, or None; the map's fault)."""
+    from . import answers                   # answers reads this module's folding
+    return answers.answerer(t)
+
+
+def _opening(t: str) -> str:
+    """lr2 A2: the stored head's opening for a pointer routed for `t`: `for <its name>: `."""
+    return f"for {_cut(_clean(spelling(t)), NAME).strip() or '?'}: "
+
+
+def _route(ptr: dict, verb: str, say: bool = True) -> dict:
+    """lr2 A2: `ptr` as it is written: where the map names H for its `to` T, `to` is H, `for`
+    is T and the head opens `for <T's name>: `; else `ptr` itself. A fault routes nothing and,
+    with `say`, is said on stderr."""
+    h, fault = _answerer(ptr["to"])
+    if fault and say:
+        print(f"{verb}: {fault}; no line is routed by the map", file=sys.stderr)
+    if h is None or same(h, ptr["to"]):
+        return ptr
+    head = _opening(ptr["to"]) + ptr["head"]
+    return dict(ptr, to=h, head=head if ptr.get("form") == TEXT else _cut_bytes(head, STORED),
+                **{"for": ptr["to"]})
+
+
 def _new(root, ptr: dict, verb: str) -> str:
     """Write `ptr` under a fresh id, by a link that never overwrites; the id. Its bytes are
     checked before anything is written."""
@@ -338,7 +372,7 @@ def send(root, target: str, file: str, start: str, now=None, by=None) -> str:
     if _bad(real) or _bad(frm) or _bad(to):
         raise Refused("line send: a path holds a line break, a control or format character, "
                       "or a lone surrogate")
-    ptr = _pointer(to, frm, real, _first_line(real), now=now) | _by(by)
+    ptr = _route(_pointer(to, frm, real, _first_line(real), now=now) | _by(by), "line send")
     why = _ask(ptr)
     if why is not None:
         raise Refused(f"line send: the addressee's take would set it aside ({why})")
@@ -383,8 +417,12 @@ def send_text(root, target: str, text: str, now=None, by=None) -> str:
     if _bad(to):
         raise Refused("line send: a path holds a line break, a control or format character, "
                       "or a lone surrogate")
-    ptr = {"id": "0" * 12, "to": to, "head": text.strip(),
-           "sent": time.time() if now is None else now, "form": TEXT} | _by(by)
+    ptr = _route({"id": "0" * 12, "to": to, "head": text.strip(),
+                  "sent": time.time() if now is None else now, "form": TEXT} | _by(by),
+                 "line send")
+    if "for" in ptr and _text_why(ptr["head"]) is not None:    # lr2 A2: the opening counts
+        raise Refused(f"line send: --text is {_enc(ptr['head'])} bytes with its opening "
+                      f"`{_opening(ptr['for'])}`, over {HEAD}")
     why = _ask(ptr)
     if why is not None:
         raise Refused(f"line send: the addressee's take would set it aside ({why})")
@@ -402,7 +440,7 @@ def _text_why_not(ptr: dict, name: str, to: str | None) -> str | None:
     `from`, `file` or `closes`, its head passes R3 and is its own `str.strip()`, so the head
     printed is the head stored, and its `to` is the taker's; else the why (lr1 N4)."""
     if ptr.get("form") != TEXT or {"from", "file", "closes"} & set(ptr) \
-            or not set(TEXT_REQUIRED) <= set(ptr):
+            or not set(TEXT_REQUIRED) <= set(ptr) or not _spelt(ptr):
         return NO_POINTER
     for k, t in TEXT_REQUIRED.items():
         if not isinstance(ptr[k], t) or isinstance(ptr[k], bool):
@@ -419,14 +457,29 @@ def _text_why_not(ptr: dict, name: str, to: str | None) -> str | None:
     return None
 
 
+def _spelt(ptr: dict) -> bool:
+    """lr2 A2: no `for`, or one spelt as an absolute, normal path no printed line breaks on.
+    Its place is never read: the checkout it names may be gone by the take."""
+    f = ptr.get("for", "/")
+    return isinstance(f, str) and not _bad(f) and os.path.isabs(f) and os.path.normpath(f) == f
+
+
+def _answers(ptr: dict) -> bool:
+    """lr2 review 1, F1: whether the map, read now, names the pointer's `to` as the answerer of
+    its `for`. The map alone is read, so a mapped checkout may be gone; a fault names none."""
+    h = _answerer(ptr["for"])[0]
+    return h is not None and same(h, ptr["to"])
+
+
 def _why_not(ptr, name: str, to: str | None, from_checkout: bool = True) -> str | None:
     """None when the fields are a pointer's (R5), else one of WHYS, or WAIT: each known key of
     its type (an unknown one is ignored, as every reader here ignores one, and never printed),
     `id` the file's name, no path holding a character `_breaks` names, `to` the taker's
     checkout by the box's key, `from` a checkout's top and no worktree (unless `from_checkout`
-    is False: a close), `file` under `from`, or under `to` or `from` for a close-back (lr1 N2),
-    or, rr5c R2, under that checkout's records folder where the resolver answers `out` for it;
-    WAIT where only the resolver's answer could hold it and it gave none (lr1 N3)."""
+    is False: a close), `file` under `from`, or under `to` or `from` for a close-back (lr1 N2;
+    lr2: or under its `for`, where the map names `to` as `for`'s answerer), or, rr5c R2, under
+    that checkout's records folder where the resolver answers `out` for it; WAIT where only the
+    resolver's answer could hold it and it gave none (lr1 N3)."""
     if isinstance(ptr, dict) and "form" in ptr:          # in5t R4: a text line, or none
         return _text_why_not(ptr, name, to)
     if not isinstance(ptr, dict) or not set(REQUIRED) <= set(ptr):
@@ -439,6 +492,8 @@ def _why_not(ptr, name: str, to: str | None, from_checkout: bool = True) -> str 
     for k in ("from", "to", "file"):
         if _bad(ptr[k]) or not os.path.isabs(ptr[k]) or os.path.normpath(ptr[k]) != ptr[k]:
             return NO_POINTER
+    if not _spelt(ptr):
+        return NO_POINTER
     if "closes" in ptr and not (isinstance(ptr["closes"], str) and ID.match(ptr["closes"])):
         return NO_POINTER
     if not _closed_ok(ptr.get("closed")):
@@ -447,7 +502,10 @@ def _why_not(ptr, name: str, to: str | None, from_checkout: bool = True) -> str 
         return ELSEWHERE
     if from_checkout and (top(ptr["from"]) is None or not same(top(ptr["from"]), ptr["from"])):
         return GONE
-    held = _held(ptr["file"], (ptr["to"], ptr["from"]) if "closes" in ptr else (ptr["from"],))
+    bases = (ptr["to"], ptr["from"]) if "closes" in ptr else (ptr["from"],)
+    if "closes" in ptr and "for" in ptr and _answers(ptr):
+        bases = (ptr["for"], *bases)            # lr2: a line back to a routed sender
+    held = _held(ptr["file"], bases)
     return WAIT if held is None else None if held else OUTSIDE
 
 
@@ -515,15 +573,19 @@ def render(ptr: dict) -> str | None:
 def taker(payload: dict, env) -> str | None:
     """R3: the checkout a session takes for, or None: a helper (`agent_id`,
     `CLAUDE_SESSION_HELPER=1`), a `claude -p` or SDK child (`CHILD_ENTRYPOINTS`), a project
-    directory that is no checkout's top or is a worktree. `CLAUDE_PROJECT_DIR` first, which a
-    `cd` does not move; the payload's `cwd` only where it is unset."""
+    directory that is no checkout's top or is a worktree, a checkout the map answers for (lr2
+    A3). `CLAUDE_PROJECT_DIR` first, which a `cd` does not move; the payload's `cwd` only where
+    it is unset."""
     if payload.get("agent_id") or env.get("CLAUDE_SESSION_HELPER") == "1" \
             or env.get("CLAUDE_CODE_ENTRYPOINT") in CHILD_ENTRYPOINTS:
         return None
     pd = env.get("CLAUDE_PROJECT_DIR") or payload.get("cwd")
     if not isinstance(pd, str) or not os.path.isabs(pd):
         return None
-    return top(pd)
+    t = top(pd)
+    if t is not None and _answerer(t)[0] is not None:
+        return None                         # lr2 A3: a repo in the map takes no line
+    return t
 
 
 def _oldest(d: Path) -> list[Path]:
@@ -575,14 +637,18 @@ def take(root, payload: dict, env, start: bool = False) -> str | None:
             why = _take_why(p, ptr, t)
             if why == WAIT:
                 continue                    # lr1 N3: no answer, so it waits for a later hook
-            got = _move(p, dest)
-            if got is None:
-                continue
-            line = render(ptr) if why is None else None
-            if line is not None:
-                return line
             told = (b / ASIDE / p.name).exists()            # lr1 N4: no second for that line
-            if _move(got, b / ASIDE) is not None and not told:
+            if why is None:
+                got = _move(p, dest)
+                if got is None:
+                    continue
+                line = render(ptr)
+                if line is not None:
+                    return line
+                moved = _move(got, b / ASIDE)
+            else:                           # lr2 A5: straight aside, never through `taken/`
+                moved = _move(p, b / ASIDE)
+            if moved is not None and not told:
                 _report(root, ptr, p.stem, t, why or TOO_LONG)
             aside += 1
             if aside >= ASIDE_MOST:
@@ -607,7 +673,8 @@ def _report(root, ptr, name: str, t: str, why: str) -> str | None:
     """lr1 N4: one text line to the checkout of a set-aside pointer's `from`, where its id and
     `from` are well formed and `from` is a checkout's top: `line <id> to <repo> was set aside
     (<why>)`, marked `tool` (it wakes no session), asked the take's question first. The box is
-    the sender's own until design/42 item 3's map routes it (lr2). Never raises; its id."""
+    the sender's checkout's, or its answerer's where the map names one (lr2 A2), the repo's
+    name cut so the head with its opening is within HEAD. Never raises; its id."""
     try:
         if not isinstance(ptr, dict) or not ID.match(name) or ptr.get("id") != name:
             return None
@@ -618,9 +685,13 @@ def _report(root, ptr, name: str, t: str, why: str) -> str | None:
         to = top(frm)
         if to is None or not same(to, frm) or _bad(to):
             return None
-        repo = _cut(_clean(spelling(t)), NAME).strip() or "?"
+        h = _answerer(to)[0]
+        rest = f"line {name} to  was set aside ({why})"
+        room = HEAD - _enc(rest) - (_enc(_opening(to)) if h is not None else 0)
+        repo = _cut(_clean(spelling(t)), min(NAME, room)).strip() or "?"
         rep = {"id": _PLACE, "to": to, "head": f"line {name} to {repo} was set aside ({why})",
                "sent": time.time(), "form": TEXT, "tool": True}
+        rep = _route(rep, "line take", say=False)
         if _ask(rep) is not None:
             return None
         return _new(root, rep, "line take")
@@ -655,7 +726,7 @@ def _item(f: str, p: Path, ptr) -> dict:
     c = ok.get("closed")
     return {"id": ok["id"], "state": _state(f, ok), "from": ok.get("from"), "to": ok["to"],
             "file": ok.get("file"), "head": head_of(ok), "sent": ok["sent"],
-            "closes": ok.get("closes"),
+            "closes": ok.get("closes"), **({"for": ok["for"]} if "for" in ok else {}),
             "closed": None if c is None else {"as": c["as"], "note": c.get("note"),
                                               "at": c["at"]}}
 
@@ -728,9 +799,12 @@ def close(root, t: str, lid: str, how: str, note=None, now=None, by=None) -> tup
                 ok["from"], t, ok["file"], f"line {lid} closed as {how}"
                 + (f": {note}" if note else ""), closes=lid, now=now)
             if back is not None:
-                back.update(_by(by))
-                _pack(back, verb)
-                asked = _ask(back)                          # lr1 N3: the take's question
+                back = _route(back | _by(by), verb)         # lr2 A2: to its answerer
+                try:
+                    _pack(back, verb)
+                    asked = _ask(back)                      # lr1 N3: the take's question
+                except Refused:                             # lr2 A4: over the bound, closed
+                    asked = TOO_LONG
                 if asked is not None:
                     back, why = None, f"the line back would be set aside ({asked})"
         got = _move(src, b / CLOSING)

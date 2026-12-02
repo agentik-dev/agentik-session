@@ -1003,6 +1003,20 @@ def _check_records(cwd) -> Check | None:
     return Check("records", True, records.line(a), warn=True)
 
 
+def _check_answers(env) -> Check | None:
+    """Packet lr2-answers A1: the map of who answers for a repo, only where its file exists:
+    `ok` with its count, `fail` naming the fault, under which no line is routed."""
+    from . import answers
+    if not os.path.lexists(answers.path(env)):
+        return None
+    whom, fault = answers.read(env)
+    if fault:
+        return Check("answers", False, f"{fault}; no line is routed by the map")
+    n, rows = len(whom), len({answers.lines._fold(h) for h in whom.values()})
+    return Check("answers", True, f"{rows} answerer{'s' * (rows != 1)} for {n} "
+                                  f"checkout{'s' * (n != 1)}")
+
+
 class NoCwd(Exception):
     """The working directory is gone (review 2, R2-F3) or cannot be read: `getcwd`'s error."""
 
@@ -1053,6 +1067,9 @@ def run(env=None, cwd=None) -> Report:
         add(row)                 # agentik-r1 §6.3: after measure, so no row moves
     for row in _check_bands(env):
         add(row)                 # packet S44: only on a bad file
+    ans = _check_answers(env)
+    if ans:
+        add(ans)                 # lr2 A1: only where the map's file exists
     sub = _check_subagent_model(env, sections, cwd)
     if sub:
         add(sub)                 # mt1 R2: only when the variable is off the table

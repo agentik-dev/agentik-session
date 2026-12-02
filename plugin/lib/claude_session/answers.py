@@ -1,0 +1,128 @@
+"""Packet lr2-answers (design/42 §3 A, items 1, 3 and 4): the map of who answers for a repo.
+
+`~/.claude/agentik/answers.yaml` (`$CLAUDE_CONFIG_DIR/agentik/answers.yaml` where that path
+exists) holds named rows in the YAML subset, each a `checkout:` path and a flat `for:` list of
+paths:
+
+    example:
+      checkout: ~/src/example/example-hq
+      for:
+        - ~/src/example/a-repo-no-sitting-opens
+
+A checkout is answered for by at most one other, and an answerer is answered for by none. A
+file that breaks either rule, cannot be read, or is no regular file (a link is none) is a fault:
+every writer reports it and routes nothing, and `doctor` names it. No file is no map, and every
+line goes where it went before.
+
+The map is no session setting: it changes no session's posture, only the box a pointer is
+written in (`lines._route`), and a repo in it takes no line of its own (`lines.taker`). The
+profiles file and the resolver never read it. Each path is compared by its real path, folded
+as a line box's key; nothing here writes.
+"""
+from __future__ import annotations
+
+import os
+import stat
+from pathlib import Path
+
+from . import lines
+from .yamlsubset import YAMLSubsetError, load
+
+NAME = "answers.yaml"
+_MOST = 1 << 20                             # a map past a mebibyte is no map: a fault
+_ROW = {"checkout", "for"}
+
+
+def path(env=None) -> Path:
+    env = os.environ if env is None else env
+    ccd = env.get("CLAUDE_CONFIG_DIR")
+    if ccd and os.path.lexists(Path(ccd) / "agentik" / NAME):
+        return Path(ccd) / "agentik" / NAME
+    return Path(env.get("HOME") or Path.home()) / ".claude" / "agentik" / NAME
+
+
+def _place(v, env, where: str) -> str:
+    if not isinstance(v, str) or not v or lines._bad(v):
+        raise ValueError(f"{where} is no path")
+    if v == "~" or v.startswith("~/"):
+        v = str(Path(env.get("HOME") or Path.home())) + v[1:]
+    if not os.path.isabs(v):
+        raise ValueError(f"{where} is no absolute path: {v}")
+    return os.path.realpath(v)
+
+
+def _rows(doc, env) -> dict:
+    """The folded checkout answered for, to its answerer's real path; ValueError on a fault."""
+    if doc is None:
+        return {}
+    if not isinstance(doc, dict):
+        raise ValueError("the file is no mapping of named rows")
+    whom, answerers = {}, {}
+    for name, row in doc.items():
+        if not isinstance(row, dict) or set(row) - _ROW or "checkout" not in row:
+            raise ValueError(f"row {name} is no `checkout:` and `for:` list")
+        h = _place(row["checkout"], env, f"row {name}'s checkout")
+        fors = row.get("for") or []
+        if not isinstance(fors, list):
+            raise ValueError(f"row {name}'s `for` is no list")
+        answerers[lines._fold(h)] = h
+        for i, f in enumerate(fors):
+            t = _place(f, env, f"row {name}'s for item {i + 1}")
+            key = lines._fold(t)
+            if key in whom and not lines.same(whom[key], h):
+                raise ValueError(f"{t} has two answerers, {whom[key]} and {h}")
+            whom[key] = h
+    for key, h in answerers.items():
+        if key in whom:
+            raise ValueError(f"{h} answers and is answered for")
+    return whom
+
+
+def _bytes(p: Path) -> bytes | None:
+    """The file's bytes to one past the bound, or None where `p` is no regular file: a link, a
+    FIFO, a device or a folder is never opened to be read (review 1, F3). The open never
+    blocks and follows no link, and what it opened is asked again."""
+    if not stat.S_ISREG(os.lstat(p).st_mode):
+        return None
+    fd = os.open(p, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        with os.fdopen(fd, "rb", closefd=False) as fh:
+            return fh.read(_MOST + 1)
+    finally:
+        os.close(fd)
+
+
+def read(env=None) -> tuple[dict, str | None]:
+    """(the map, None), ({}, None) with no file, or ({}, the fault). Never raises."""
+    env = os.environ if env is None else env
+    p = path(env)
+    try:
+        if not os.path.lexists(p):
+            return {}, None
+        data = _bytes(p)
+        if data is None:
+            return {}, f"{p}: unreadable: no regular file"
+        if len(data) > _MOST:
+            return {}, f"{p}: over {_MOST} bytes"
+        return _rows(load(data.decode("utf-8")), env), None
+    except YAMLSubsetError as e:
+        return {}, f"{p}: {e}"
+    except UnicodeDecodeError:
+        return {}, f"{p}: not UTF-8"
+    except OSError as e:
+        return {}, f"{p}: unreadable: {e.strerror or e}"
+    except (ValueError, RecursionError) as e:
+        return {}, f"{p}: {e}"
+
+
+def answerer(t: str, env=None) -> tuple[str | None, str | None]:
+    """(the checkout that answers for the real path `t`, or None; the map's fault, or None)."""
+    whom, fault = read(env)
+    return whom.get(lines._fold(t)) if whom else None, fault
+
+
+def answered(t: str, env=None) -> bool:
+    """Whether the map names an answerer for `t`: a fault names none."""
+    return answerer(t, env)[0] is not None
