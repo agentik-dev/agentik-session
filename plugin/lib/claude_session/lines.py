@@ -451,9 +451,13 @@ def _why_not(ptr, name: str, to: str | None, from_checkout: bool = True) -> str 
     return WAIT if held is None else None if held else OUTSIDE
 
 
-def valid(ptr, name: str, to: str | None, from_checkout: bool = True) -> dict | None:
-    """The pointer when its fields are a pointer's (`_why_not` is None), else None."""
-    return ptr if _why_not(ptr, name, to, from_checkout) is None else None
+def valid(ptr, name: str, to: str | None, from_checkout: bool = True,
+          waits: bool = False) -> dict | None:
+    """The pointer when its fields are a pointer's (`_why_not` is None), else None. With
+    `waits` (`line list`, `close`) a pointer the resolver gave no answer for is one too: the
+    take leaves it waiting, so every reader sees it waiting (lr1 review 1's F1)."""
+    why = _why_not(ptr, name, to, from_checkout)
+    return ptr if why is None or (waits and why == WAIT) else None
 
 
 def question(ptr, name: str, to: str | None, from_checkout: bool = True) -> str | None:
@@ -645,7 +649,7 @@ def _all(root):
 
 
 def _item(f: str, p: Path, ptr) -> dict:
-    ok = valid(ptr, p.stem, None, from_checkout=False) if f != ASIDE else None
+    ok = valid(ptr, p.stem, None, from_checkout=False, waits=True) if f != ASIDE else None
     if ok is None:
         return {"id": _cut(_clean(p.stem), 64), "state": "set aside"}
     c = ok.get("closed")
@@ -705,7 +709,7 @@ def close(root, t: str, lid: str, how: str, note=None, now=None, by=None) -> tup
         src = (b / f if f else b) / f"{lid}.json"
         if not src.is_file():
             continue
-        ok = valid(_load(src), lid, t, from_checkout=False)
+        ok = valid(_load(src), lid, t, from_checkout=False, waits=True)
         if ok is not None and "closed" not in ok:
             if "closes" in ok and note is not None:         # lr1 N1: a notice asks nothing
                 raise Refused(f"{verb}: {lid} is a close-back, a notice that asks for nothing, "
@@ -750,14 +754,13 @@ def close(root, t: str, lid: str, how: str, note=None, now=None, by=None) -> tup
     raise Refused(f"{verb}: {lid} is not addressed to this checkout, {t}")
 
 
-def _sent_at(p: Path, ptr, aside: bool) -> float | None:
-    """A pointer's `sent` where it is a finite number; for a set-aside one, else its file's
-    time (lr1 N4)."""
+def _sent_at(p: Path, ptr, now: float) -> float | None:
+    """A pointer's `sent` where it is a finite number not past `now`; else its file's time
+    (lr1 N4; review 1's F2, the coordinator's ruling: a `sent` in the future is not trusted)."""
     at = ptr.get("sent") if isinstance(ptr, dict) else None
-    if isinstance(at, (int, float)) and not isinstance(at, bool) and math.isfinite(at):
+    if isinstance(at, (int, float)) and not isinstance(at, bool) and math.isfinite(at) \
+            and at <= now:
         return at
-    if not aside:
-        return None
     try:
         return p.stat().st_mtime
     except OSError:
@@ -766,9 +769,9 @@ def _sent_at(p: Path, ptr, aside: bool) -> float | None:
 
 def prune(root, now: float) -> None:
     """R8: a closed pointer whose close is older than KEEP leaves; lr1 N1 and N4: so does a
-    printed notice (`taken/`, `again/`) and a set-aside pointer sent longer ago than KEEP. A
-    waiting pointer never leaves, nor an open request. A symlinked `lines/`, box or folder is
-    passed over (C6)."""
+    printed notice (`taken/`, `again/`) and a set-aside pointer sent longer ago than KEEP, by
+    `_sent_at`. A waiting pointer never leaves, nor an open request. A symlinked `lines/`, box
+    or folder is passed over (C6), each folder alone."""
     top_dir = Path(root) / DIR
     if os.path.islink(top_dir):
         return
@@ -777,9 +780,7 @@ def prune(root, now: float) -> None:
     except OSError:
         return
     for b in boxes:
-        if os.path.islink(b / CLOSED):
-            continue
-        for p in _oldest(b / CLOSED):
+        for p in ([] if os.path.islink(b / CLOSED) else _oldest(b / CLOSED)):
             ptr = _load(p)
             c = ptr.get("closed") if isinstance(ptr, dict) else None
             at = c.get("at") if isinstance(c, dict) else None
@@ -795,7 +796,7 @@ def prune(root, now: float) -> None:
                 ptr = _load(p)
                 if f != ASIDE and not notice(ptr):
                     continue
-                at = _sent_at(p, ptr, f == ASIDE)
+                at = _sent_at(p, ptr, now)
                 if at is not None and now - at > KEEP:
                     try:
                         os.unlink(p)
