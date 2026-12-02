@@ -57,6 +57,7 @@ from . import gate, records
 
 DIR = "lines"
 TAKEN, AGAIN, CLOSING, CLOSED, ASIDE = "taken", "again", "closing", "closed", "aside"
+PRINTED = (TAKEN, AGAIN, CLOSED)            # lr3 A5: past the take's check, or closed by hand
 OPEN = ("", TAKEN, AGAIN)                   # the folders of a pointer not closed, in its order
 KEEP = gate.KEEP                            # 14 days, as the gate's results (R8)
 SHARE = 256                                 # a hook's bytes kept for its line (R4)
@@ -464,14 +465,21 @@ def _spelt(ptr: dict) -> bool:
     return isinstance(f, str) and not _bad(f) and os.path.isabs(f) and os.path.normpath(f) == f
 
 
-def _answers(ptr: dict) -> bool:
+def _answers(ptr: dict) -> bool | None:
     """lr2 review 1, F1: whether the map, read now, names the pointer's `to` as the answerer of
-    its `for`. The map alone is read, so a mapped checkout may be gone; a fault names none."""
-    h = _answerer(ptr["for"])[0]
-    return h is not None and same(h, ptr["to"])
+    its `for`. The map alone is read, so a mapped checkout may be gone; None on its fault (lr3
+    A5), which names none."""
+    h, fault = _answerer(ptr["for"])
+    return None if fault else h is not None and same(h, ptr["to"])
 
 
-def _why_not(ptr, name: str, to: str | None, from_checkout: bool = True) -> str | None:
+def _routed_back(ptr) -> bool:
+    """A close-back the map routed: the one pointer whose check reads the map."""
+    return isinstance(ptr, dict) and "closes" in ptr and "for" in ptr
+
+
+def _why_not(ptr, name: str, to: str | None, from_checkout: bool = True,
+             printed: bool = False) -> str | None:
     """None when the fields are a pointer's (R5), else one of WHYS, or WAIT: each known key of
     its type (an unknown one is ignored, as every reader here ignores one, and never printed),
     `id` the file's name, no path holding a character `_breaks` names, `to` the taker's
@@ -479,7 +487,9 @@ def _why_not(ptr, name: str, to: str | None, from_checkout: bool = True) -> str 
     is False: a close), `file` under `from`, or under `to` or `from` for a close-back (lr1 N2;
     lr2: or under its `for`, where the map names `to` as `for`'s answerer), or, rr5c R2, under
     that checkout's records folder where the resolver answers `out` for it; WAIT where only the
-    resolver's answer could hold it and it gave none (lr1 N3)."""
+    resolver's answer could hold it and it gave none (lr1 N3), or the map's fault leaves a
+    routed close-back's file unheld (lr3 A5). With `printed`, a routed close-back's file was
+    judged at its take and is not asked again: no map's fault or dropped row undoes a print."""
     if isinstance(ptr, dict) and "form" in ptr:          # in5t R4: a text line, or none
         return _text_why_not(ptr, name, to)
     if not isinstance(ptr, dict) or not set(REQUIRED) <= set(ptr):
@@ -503,18 +513,25 @@ def _why_not(ptr, name: str, to: str | None, from_checkout: bool = True) -> str 
     if from_checkout and (top(ptr["from"]) is None or not same(top(ptr["from"]), ptr["from"])):
         return GONE
     bases = (ptr["to"], ptr["from"]) if "closes" in ptr else (ptr["from"],)
-    if "closes" in ptr and "for" in ptr and _answers(ptr):
-        bases = (ptr["for"], *bases)            # lr2: a line back to a routed sender
+    if _routed_back(ptr):
+        if printed:
+            return None
+        answers = _answers(ptr)
+        if answers:
+            bases = (ptr["for"], *bases)        # lr2: a line back to a routed sender
+        elif answers is None:                   # lr3 A5: the map's fault, so it waits
+            return None if _held(ptr["file"], bases) else WAIT
     held = _held(ptr["file"], bases)
     return WAIT if held is None else None if held else OUTSIDE
 
 
 def valid(ptr, name: str, to: str | None, from_checkout: bool = True,
-          waits: bool = False) -> dict | None:
+          waits: bool = False, printed: bool = False) -> dict | None:
     """The pointer when its fields are a pointer's (`_why_not` is None), else None. With
     `waits` (`line list`, `close`) a pointer the resolver gave no answer for is one too: the
-    take leaves it waiting, so every reader sees it waiting (lr1 review 1's F1)."""
-    why = _why_not(ptr, name, to, from_checkout)
+    take leaves it waiting, so every reader sees it waiting (lr1 review 1's F1). `printed`: in
+    a folder only a take that printed it moves a pointer to (PRINTED)."""
+    why = _why_not(ptr, name, to, from_checkout, printed)
     return ptr if why is None or (waits and why == WAIT) else None
 
 
@@ -635,8 +652,9 @@ def take(root, payload: dict, env, start: bool = False) -> str | None:
             if isinstance(by, str) and by == payload.get("session_id"):
                 continue                    # ln1 M1: its own, left as it is; `valid` is not asked
             why = _take_why(p, ptr, t)
-            if why == WAIT:
+            if why == WAIT or (src == b / TAKEN and why == OUTSIDE and _routed_back(ptr)):
                 continue                    # lr1 N3: no answer, so it waits for a later hook
+                #                             (lr3 A5: or printed once and its row dropped)
             told = (b / ASIDE / p.name).exists()            # lr1 N4: no second for that line
             if why is None:
                 got = _move(p, dest)
@@ -720,7 +738,8 @@ def _all(root):
 
 
 def _item(f: str, p: Path, ptr) -> dict:
-    ok = valid(ptr, p.stem, None, from_checkout=False, waits=True) if f != ASIDE else None
+    ok = valid(ptr, p.stem, None, from_checkout=False, waits=True,
+               printed=f in PRINTED) if f != ASIDE else None
     if ok is None:
         return {"id": _cut(_clean(p.stem), 64), "state": "set aside"}
     c = ok.get("closed")
@@ -780,7 +799,7 @@ def close(root, t: str, lid: str, how: str, note=None, now=None, by=None) -> tup
         src = (b / f if f else b) / f"{lid}.json"
         if not src.is_file():
             continue
-        ok = valid(_load(src), lid, t, from_checkout=False, waits=True)
+        ok = valid(_load(src), lid, t, from_checkout=False, waits=True, printed=f in PRINTED)
         if ok is not None and "closed" not in ok:
             if "closes" in ok and note is not None:         # lr1 N1: a notice asks nothing
                 raise Refused(f"{verb}: {lid} is a close-back, a notice that asks for nothing, "

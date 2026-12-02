@@ -12,7 +12,7 @@ paths:
 A checkout is answered for by at most one other, and an answerer is answered for by none. A
 file that breaks either rule, cannot be read, or is no regular file (a link is none) is a fault:
 every writer reports it and routes nothing, and `doctor` names it. No file is no map, and every
-line goes where it went before.
+line goes where it went before; a path `lstat` cannot read is a fault, no missing file (`there`).
 
 The map is no session setting: it changes no session's posture, only the box a pointer is
 written in (`lines._route`), and a repo in it takes no line of its own (`lines.taker`). The
@@ -33,10 +33,22 @@ _MOST = 1 << 20                             # a map past a mebibyte is no map: a
 _ROW = {"checkout", "for"}
 
 
+def there(p) -> bool:
+    """lr3 A5: False only where `lstat` says the file is missing. Any other error is a file the
+    read then names as a fault: a folder that cannot be searched is not a missing map."""
+    try:
+        os.lstat(p)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except (OSError, ValueError):
+        pass
+    return True
+
+
 def path(env=None) -> Path:
     env = os.environ if env is None else env
     ccd = env.get("CLAUDE_CONFIG_DIR")
-    if ccd and os.path.lexists(Path(ccd) / "agentik" / NAME):
+    if ccd and there(Path(ccd) / "agentik" / NAME):
         return Path(ccd) / "agentik" / NAME
     return Path(env.get("HOME") or Path.home()) / ".claude" / "agentik" / NAME
 
@@ -99,7 +111,7 @@ def read(env=None) -> tuple[dict, str | None]:
     env = os.environ if env is None else env
     p = path(env)
     try:
-        if not os.path.lexists(p):
+        if not there(p):
             return {}, None
         data = _bytes(p)
         if data is None:
