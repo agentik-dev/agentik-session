@@ -156,7 +156,8 @@ def test_a1_it_reads_only(two, tmp_path, capsys):
                 for p in [state(), *state().rglob("*")]}
     was = seen()
     for argv in ((), ("--all",), ("--older", "0s"), ("--all", "--json")):
-        verb(capsys, "list", "--stranded", *argv)
+        rc, out, err = verb(capsys, "list", "--stranded", *argv)
+        assert rc == 0 and out, err
     assert seen() == was
 
 
