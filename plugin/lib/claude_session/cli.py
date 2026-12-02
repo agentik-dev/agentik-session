@@ -2222,12 +2222,20 @@ def _lines_open(root, sid, env) -> str | None:
 def _line_told(root, ptr: dict, by) -> None:
     """Packet lr3-standing A2: one line on stderr, how the addressee stands. The line is sent
     by now, so a fault here says nothing; nor is anything said where stderr is closed, since a
-    print to no file goes to stdout, which holds the id alone (review 1, F4)."""
+    print to no file goes to stdout, which holds the id alone (review 1, F4). It is one write to
+    stderr's descriptor: a print that fails leaves its text in the buffer, and the flush at exit
+    then fails again and makes the send's exit 120 (review 2, F1)."""
     from . import standing
     if sys.stderr is None:
         return
     try:
-        print(standing.told(root, ptr, time.time(), by), file=sys.stderr)
+        said = standing.told(root, ptr, time.time(), by) + "\n"
+        try:
+            fd = sys.stderr.fileno()
+        except (AttributeError, ValueError):            # no descriptor (a capture in process)
+            sys.stderr.write(said)
+            return
+        os.write(fd, said.encode(sys.stderr.encoding or "utf-8", "backslashreplace"))
     except Exception:                                   # noqa: BLE001 - the id is out
         pass
 

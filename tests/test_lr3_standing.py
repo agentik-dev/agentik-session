@@ -925,3 +925,46 @@ def test_r1_n6_the_once_is_looked_at_before_the_map_is_read(two, monkeypatch):
     monkeypatch.setattr(lines, "taker", lambda *a: read.append(a) or real(*a))
     call("UserPromptSubmit", alpha)
     assert len(read) == 1                                       # the take's own
+
+
+# Review 2, F1: a send that succeeded exits 0 whatever its stderr is.
+
+LAUNCHER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "plugin", "bin", "agentik-session")
+UNWRITABLE = {
+    "a pipe whose reader has ended": "mkfifo f; exec 9<>f; exec 8>f; exec 9<&-; {} 2>&8",
+    "a read-only descriptor": "{} 2</dev/null",
+    "stderr alone to true": "{{ {} 2>&1 >&3 | true; exit ${{PIPESTATUS[0]}}; }} 3>&1",
+    "closed": "{} 2>&-",
+}
+
+
+def launched(co, to, cwd, form, script):
+    """(the process, the sender's pointers at `to`) of one send by the launcher under `script`."""
+    (co / "intake.md").write_text("fix it\n")
+    what = {"file": f"--file '{co / 'intake.md'}'", "text": "--text 'a word'"}[form]
+    cmd = script.format(f"'{LAUNCHER}' line send '{to}' {what}")
+    env = dict(os.environ, CLAUDE_PROJECT_DIR=str(co), AGENTIK_PYTHON=sys.executable)
+    p = subprocess.run(["/bin/bash", "-c", cmd], env=env, cwd=cwd, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", timeout=60)
+    return p, sorted(f.stem for f in lines.box(state(), os.path.realpath(to)).glob("*.json"))
+
+
+@pytest.mark.parametrize("form", ["file", "text"])
+@pytest.mark.parametrize("how", sorted(UNWRITABLE))
+def test_r2_f1_a_send_exits_0_where_stderr_cannot_be_written(two, tmp_path, how, form):
+    alpha, beta = two
+    p, ids = launched(beta, alpha, tmp_path, form, UNWRITABLE[how])
+    assert len(ids) == 1
+    assert (p.returncode, p.stdout, p.stderr) == (0, ids[0] + "\n", "")
+
+
+@pytest.mark.parametrize("form", ["file", "text"])
+@pytest.mark.parametrize("script", ["{}", "{} 2>said; rc=$?; cat said >&2; exit $rc"])
+def test_r2_f1_a_good_stderr_gets_the_line_whole(two, tmp_path, script, form):
+    alpha, beta = two
+    alpha = alpha.rename(alpha.with_name("alph\u00e4"))          # more bytes than letters
+    p, ids = launched(beta, alpha, tmp_path, form, script)
+    assert (p.returncode, p.stdout) == (0, ids[0] + "\n") and len(ids) == 1
+    assert p.stderr == (f"line send: box of {os.path.realpath(alpha)}: no session; it waits for "
+                        "the next one started there\n")
