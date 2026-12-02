@@ -2272,8 +2272,20 @@ def _line_stranded(root, here, args) -> int:
     return 0
 
 
+def _line_wait(root, env) -> int:
+    """Packet lr5-wake A1, A2: the hook's payload on stdin; `waiter.WAKE` for a wake, else 0. A
+    terminal's shell sends no payload, so it is answered at once."""
+    from . import waiter
+    try:
+        raw = "" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read()
+        payload = json.loads(raw)
+    except (OSError, ValueError, RecursionError):
+        return 0
+    return waiter.wait(root, payload, env) if isinstance(payload, dict) else 0
+
+
 def cmd_line(args) -> int:
-    """`agentik session line send|list|show|close` (packet in3-line): a pointer under the
+    """`agentik session line send|list|show|close|wait` (packet in3-line): a pointer under the
     state root, never a file of a checkout. This checkout is `CLAUDE_PROJECT_DIR`'s, else
     the shell's. `send --text` (packet in5t-line-text) reads neither: a text line names no
     sender, so it is sent the same from any folder. A refusal is exit 2 with its reason."""
@@ -2285,6 +2297,8 @@ def cmd_line(args) -> int:
     start = None if text is not None else lines.here(env)   # in5t R2: a text names no sender
     by = env.get("CLAUDE_CODE_SESSION_ID")                  # ln1 L1: kept, never printed
     try:
+        if verb == "wait":
+            return _line_wait(root, env)
         if verb == "send":
             def wrote(lid, ptr):                # lr3 A2: the id alone, then how they stand
                 print(lid, flush=True)
@@ -3314,7 +3328,7 @@ def build_parser() -> argparse.ArgumentParser:
     ln = sub.add_parser("line", help="a line between sittings: send a file's pointer, or one "
                                       "line of text, to a checkout; list, show, close (packet "
                                       "in3-line)")
-    lsub = ln.add_subparsers(dest="line_verb", required=True, metavar="send|list|show|close")
+    lsub = ln.add_subparsers(dest="line_verb", required=True, metavar="send|list|show|close|wait")
     ls_ = lsub.add_parser("send", help="send a file of this checkout, or one line of text, "
                                        "to another checkout's sitting; print the line's id")
     ls_.add_argument("checkout", help="the checkout's top level the line is addressed to")
@@ -3343,6 +3357,8 @@ def build_parser() -> argparse.ArgumentParser:
     lc.add_argument("id")
     lc.add_argument("--as", dest="how", required=True, choices=("done", "declined", "waits"))
     lc.add_argument("--note", metavar="TEXT")
+    lsub.add_parser("wait", help="what the hooks run in the background: wait for a line and wake "
+                                 "the idle session (lines.wake)")
     ln.set_defaults(func=cmd_line)
 
     rk = sub.add_parser("reconcile", help="the reconciler's detectors when due "

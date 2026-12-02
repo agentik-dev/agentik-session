@@ -7,7 +7,7 @@ record (`forget`), and any reader removes one whose process is gone (`live`): no
 that id, or one whose start time is another. A start time `ps` cannot say is no gone process,
 since a sandboxed shell may not run `ps`. A record that cannot be read, is no regular file or
 is no record is read as gone. `send` reads the live ones and says the newest's state (`told`);
-the state is a pure function of the record (`state`). Nothing here blocks or raises in a hook.
+the state is a pure function of the record and of whether a wake is armed (`state`). Nothing here blocks or raises in a hook.
 """
 from __future__ import annotations
 
@@ -162,24 +162,27 @@ def live(root, t: str, now: float, but: str | None = None) -> list[dict]:
     return sorted(found, key=lambda r: -r["last"])
 
 
-def state(rec: dict | None, now: float) -> str:
-    """A2: how the session of `rec` stands, by its record alone."""
+def state(rec: dict | None, now: float, armed: bool = False) -> str:
+    """A2: how the session of `rec` stands, by its record alone; `armed`, a live waiter holds
+    its box and may wake (lr5 A3)."""
     from . import mod
     if rec is None:
         return NOBODY
     age = max(0.0, now - rec["last"])
     if age <= LIVE:
         return "live"
-    return f"idle {mod._ago(age)}, nothing will wake it"
+    return f"idle {mod._ago(age)}, {'wake armed' if armed else 'nothing will wake it'}"
 
 
 def told(root, ptr: dict, now: float, by: str | None = None) -> str:
     """A2: `send`'s one line on the pointer it wrote: the box, the answerer's rule where the
     map routed it, and the newest live record's state, with the count where there are several.
     The sender's own session (`by`) is left out: the take passes over what it sent itself."""
+    from . import waiter
     recs = live(root, ptr["to"], now, but=by)
+    wakes = waiter.armed(root, ptr["to"], now, {r["session"] for r in recs})
     routed = f", which answers for {ptr['for']} by the map" if "for" in ptr else ""
     many = f" (the newest of {len(recs)} sessions)" if len(recs) > 1 else ""
     waits = "" if recs else "; it waits for the next one started there"
     return lines._clean(f"line send: box of {ptr['to']}{routed}: "
-                        f"{state(recs[0] if recs else None, now)}{many}{waits}")
+                        f"{state(recs[0] if recs else None, now, wakes)}{many}{waits}")

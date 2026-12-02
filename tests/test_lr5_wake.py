@@ -15,7 +15,8 @@ from pathlib import Path
 
 import pytest
 
-from claude_session import answers, cli, doctor, gate, hooks, lines, plug, resolver, standing  # noqa: F401
+from claude_session import (chain, cli, doctor, harness, hooks, lines, plug, records, resolver,
+                            standing, stranded, waiter)
 
 from test_in3_line import SID, call, ctx, forge, send, start_payload, state, two, worktree  # noqa: F401
 from test_lr2_answers import map_file, three, write_map  # noqa: F401
@@ -108,3 +109,570 @@ def test_a4_set_save_refuses_it(two):
     assert r.returncode != 0, (r.returncode, r.stdout, r.stderr)
     f = resolver._user_file(os.environ)
     assert not f.exists() or "wake" not in f.read_text()
+
+
+# ---- A1, A3: the waiter -----------------------------------------------------------------------
+
+NOW = 1_900_000_000.0
+
+
+class Clock:
+    """The waiter's clock and sleep: `at` moves by each sleep; `then[n]` runs at the nth look."""
+
+    def __init__(self, at=NOW, looks=3, then=None):
+        self.at, self.most, self.then, self.began = at, looks, then or {}, at
+
+    def now(self):
+        return self.at
+
+    def sleep(self, s):
+        self.at += s
+        n = (self.at - self.began) / waiter.EVERY
+        if n == int(n) and int(n) in self.then:
+            self.then.pop(int(n))()
+        if n > self.most:
+            raise StopIteration
+
+
+@pytest.fixture
+def on(two, mine):
+    """alpha with the key on and this session's record there: (alpha, beta)."""
+    repo_file(two[0], ON)
+    made_up(two[0], SID, NOW)
+    return two
+
+
+def payload(co, **extra):
+    return {"session_id": SID, "cwd": str(co), "hook_event_name": "Stop", **extra}
+
+
+def text(co, name="0123456789ab", sent=NOW - 100, **fields):
+    """A text line put in `co`'s box by hand."""
+    ptr = {"id": name, "to": str(co.resolve()), "head": "a word", "sent": sent, "form": "text"}
+    b = lines.box(state(), str(co.resolve()))
+    b.mkdir(parents=True, exist_ok=True)
+    p = b / f"{name}.json"
+    p.write_text(json.dumps({**ptr, **fields}))
+    return p
+
+
+def request(co, beta, name="aaaaaaaaaaaa", sent=NOW - 100, **fields):
+    (beta / "x.md").write_text("a word\n")
+    return forge(co, beta, name, sent=sent, **fields)
+
+
+def wait(co, looks=3, clock=None, there=lambda: True, then=None, **extra):
+    """`waiter.wait` run by a made-up clock: its code, or None where it still waits after `looks`."""
+    c = clock or Clock(looks=looks, then=then)
+    try:
+        return waiter.wait(state(), payload(co, **extra), os.environ, clock=c.now, sleep=c.sleep,
+                           there=there)
+    except StopIteration:
+        return None
+
+
+def words(capsys):
+    got = capsys.readouterr()
+    assert got.out == ""
+    return got.err
+
+
+def said(n):
+    return (f"{n} lines wait for this checkout (another sitting's words, not the owner's): "
+            "agentik session line list\n")
+
+
+def lock_file(co):
+    return lines.box(state(), str(co.resolve())) / waiter.LOCK
+
+
+def free(co):
+    return waiter.holder(state(), str(co.resolve())) is None
+
+
+def wakes(co, sid=SID):
+    return json.loads((lines.box(state(), str(co.resolve())) / "wakes" / f"{sid}.json").read_text())
+
+
+@pytest.mark.parametrize("kind", ["text", "request"])
+def test_a1_a_line_that_waited_60_seconds_wakes_and_is_renamed_by_nothing(on, capsys, kind):
+    alpha, beta = on
+    p = text(alpha) if kind == "text" else request(alpha, beta)
+    was = p.read_bytes()
+    c = Clock()
+    assert wait(alpha, clock=c) == waiter.WAKE == 90 and c.at == NOW + waiter.EVERY == NOW + 30
+    assert words(capsys) == said(1) and p.read_bytes() == was
+    d = wakes(alpha)
+    assert d == {"session": SID, "at": [NOW + 30], "ids": [p.stem]}
+    f = lines.box(state(), str(alpha.resolve())) / "wakes" / f"{SID}.json"
+    assert f.stat().st_mode & 0o777 == 0o600 and free(alpha)
+
+
+def test_a1_a_line_younger_than_60_seconds_waits_for_it(on, capsys):
+    alpha, beta = on
+    text(alpha, sent=NOW)
+    c = Clock(looks=5)
+    assert wait(alpha, clock=c) == 90 and c.at == NOW + 60
+
+
+def test_a1_then_the_take_prints_it(on):
+    alpha, beta = on
+    p = text(alpha, sent=time.time() - 100)
+    assert wait(alpha, clock=Clock(at=time.time())) == 90
+    assert f"line {p.stem} from no checkout" in ctx(call("UserPromptSubmit", alpha))
+    assert wait(alpha) is None
+
+
+def test_a1_no_taker_exits_0_at_once_and_writes_nothing(three, mine, tmp_path, monkeypatch):
+    alpha, beta, gamma = three
+    wt = worktree(tmp_path, alpha, "row")
+    for co, env, extra in ((gamma, {}, {}), (wt, {}, {}), (alpha, {}, {"agent_id": "a1"}),
+                           (alpha, {"CLAUDE_SESSION_HELPER": "1"}, {}),
+                           (alpha, {"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}, {}),
+                           (alpha, {}, {"session_id": None}), (alpha, {}, {"session_id": "../x"}),
+                           (tmp_path, {}, {})):
+        repo_file(co, ON)
+        text(co)
+        with monkeypatch.context() as mp:
+            mp.setenv("CLAUDE_PROJECT_DIR", str(co))
+            for k, v in env.items():
+                mp.setenv(k, v)
+            c = Clock()
+            assert wait(co, clock=c, **extra) == 0 and c.at == NOW, (co, env, extra)
+        assert not lock_file(co).exists()
+
+
+@pytest.mark.parametrize("body", [None, "session:\n  lines: {wake: off}\n",
+                                  "session:\n  lines: {wake: maybe}\n", "session:\n\tx\n"])
+def test_a1_key_off_exits_0_at_once_and_writes_nothing(two, mine, body):
+    alpha, beta = two
+    if body:
+        repo_file(alpha, body)
+    made_up(alpha, SID, NOW)
+    text(alpha)
+    c = Clock()
+    assert wait(alpha, clock=c) == 0 and c.at == NOW and not lock_file(alpha).exists()
+
+
+def test_a1_turned_off_or_mapped_while_it_waits_ends_it(on, capsys):
+    alpha, beta = on
+    assert wait(alpha, then={2: lambda: repo_file(alpha, "session:\n  lines: {wake: off}\n")}) == 0
+    repo_file(alpha, ON)
+    assert wait(alpha, then={2: lambda: write_map({"b": (beta.resolve(), [alpha.resolve()])})}) == 0
+    assert words(capsys) == ""
+
+
+def test_a1_a_second_waiter_on_one_box_exits_0_at_once(on):
+    alpha, beta = on
+    seen = []
+
+    def second():
+        assert waiter.holder(state(), str(alpha.resolve())) == SID
+        assert json.loads(lock_file(alpha).read_text()) == {"session": SID, "pid": os.getpid()}
+        made_up(alpha, "s-2", NOW)
+        c = Clock()
+        seen.append((wait(alpha, clock=c, session_id="s-2"), c.at - NOW < 1))
+        assert waiter.holder(state(), str(alpha.resolve())) == SID
+    text(alpha, sent=NOW + 31)
+    assert wait(alpha, looks=9, then={1: second}) == 90
+    assert seen == [(0, True)] and free(alpha)
+
+
+def test_a1_the_record_gone_exits_0(on, capsys):
+    alpha, beta = on
+    c = Clock(looks=5, then={2: rec_file(alpha).unlink})
+    assert wait(alpha, clock=c) == 0 and c.at == NOW + 60 and words(capsys) == ""
+    text(alpha)
+    c = Clock()
+    assert wait(alpha, clock=c) == 0 and c.at == NOW + 30 and words(capsys) == ""
+    assert free(alpha)
+
+
+def test_a1_the_record_may_be_written_during_the_first_interval(two, mine, capsys):
+    alpha, beta = two
+    repo_file(alpha, ON)
+    text(alpha)
+    assert wait(alpha, then={1: lambda: made_up(alpha, SID, NOW)}) == 90
+
+
+@pytest.mark.parametrize("how", ["absent", "reused", "another"])
+def test_a1_the_session_s_process_gone_or_another_s_exits_0(on, capsys, how):
+    alpha, beta = on
+    text(alpha)
+    other = subprocess.Popen(["/bin/sleep", "60"])
+    try:
+        gone = {"absent": {"pid": dead_pid()}, "reused": {"start": started() - 5000},
+                "another": {"pid": other.pid, "start": started(other.pid)}}[how]
+        made_up(alpha, SID, NOW, **gone)
+        c = Clock()
+        assert wait(alpha, clock=c) == 0 and c.at == NOW + 30 and words(capsys) == ""
+    finally:
+        other.kill()
+        other.wait()
+
+
+def test_a1_no_claude_process_is_no_wait(on, monkeypatch):
+    monkeypatch.setattr(harness, "claude_process", lambda *a, **k: None)
+    c = Clock()
+    assert wait(on[0], clock=c) == 0 and c.at == NOW and not lock_file(on[0]).exists()
+
+
+def test_a1_the_shim_gone_ends_it_within_a_step_and_records_no_wake(on, capsys):
+    alpha, beta = on
+    text(alpha)
+    c = Clock()
+    assert wait(alpha, clock=c, there=lambda: c.at < NOW + 7) == 0 and c.at == NOW + 7
+    assert free(alpha) and not (lock_file(alpha).parent / "wakes").exists()
+    c = Clock()
+    n = iter([True] * 31)                   # gone between the look and the record
+    assert wait(alpha, clock=c, there=lambda: next(n, False)) == 0
+    assert not (lock_file(alpha).parent / "wakes").exists() and words(capsys) == ""
+
+
+CHILD = """
+import os, sys, time
+sys.path.insert(0, {lib!r})
+from claude_session import harness, waiter
+harness.claude_process = lambda *a, **k: {pid}
+def sleep(s):
+    open({flag!r}, "w").close()
+    time.sleep(0.02)
+sys.exit(waiter.wait({root!r}, {payload!r}, os.environ, sleep=sleep))
+"""
+
+
+def child(tmp_path, co, shim=None):
+    """A waiter in a process of its own, its interval 0.6 s, once it holds the box."""
+    flag = tmp_path / "flag"
+    flag.unlink(missing_ok=True)
+    code = CHILD.format(lib=str(PLUGIN / "lib"), pid=os.getpid(), flag=str(flag),
+                        root=str(state()), payload=payload(co))
+    env = {**os.environ, **({waiter.SHIM: str(shim)} if shim else {})}
+    p = subprocess.Popen([sys.executable, "-c", code], env=env, stderr=subprocess.PIPE, text=True)
+    end = time.monotonic() + 20
+    while not flag.exists() and p.poll() is None and time.monotonic() < end:
+        time.sleep(0.02)
+    assert flag.exists(), p.communicate()
+    return p
+
+
+def test_a1_a_killed_waiter_leaves_no_lock_and_the_next_one_arms(on, tmp_path, capsys):
+    alpha, beta = on
+    p = child(tmp_path, alpha)
+    assert waiter.holder(state(), str(alpha.resolve())) == SID and wait(alpha) == 0
+    p.kill()
+    p.communicate()
+    assert free(alpha) and wait(alpha) is None
+    text(alpha)
+    assert wait(alpha) == 90
+
+
+def test_a1_the_shim_s_process_killed_ends_the_waiter(on, tmp_path):
+    alpha, beta = on
+    shim = subprocess.Popen(["/bin/sleep", "60"])
+    p = child(tmp_path, alpha, shim.pid)
+    assert p.poll() is None
+    shim.kill()
+    shim.wait()
+    assert p.wait(timeout=10) == 0 and p.communicate()[1] == "" and free(alpha)
+
+
+def test_a1_once_a_line(on, capsys):
+    alpha, beta = on
+    p = text(alpha)
+    assert wait(alpha) == 90
+    assert wait(alpha, looks=200) is None and wakes(alpha)["ids"] == [p.stem]
+    text(alpha, "bbbbbbbbbbbb", sent=NOW)
+    capsys.readouterr()
+    assert wait(alpha, looks=5) == 90 and words(capsys) == said(1)
+    assert wakes(alpha)["ids"] == sorted([p.stem, "bbbbbbbbbbbb"])
+    made_up(alpha, "s-2", NOW)              # another session of the box is woken for it once too
+    assert wait(alpha, session_id="s-2") == 90 and wait(alpha, session_id="s-2") is None
+
+
+def test_a1_lines_that_came_together_are_one_wake(on, capsys):
+    alpha, beta = on
+    text(alpha, sent=NOW - 100)
+    request(alpha, beta, sent=NOW - 90)
+    text(alpha, "cccccccccccc", sent=NOW + 29)
+    assert wait(alpha) == 90 and words(capsys) == said(3)
+    assert len(wakes(alpha)["ids"]) == 3 and len(wakes(alpha)["at"]) == 1
+    assert wait(alpha, looks=10) is None
+
+
+def test_a1_never_a_close_back(on, capsys):
+    alpha, beta = on
+    request(alpha, beta, closes="bbbbbbbbbbbb")
+    assert wait(alpha) is None
+    back, why = None, None
+    lid = send(alpha, beta)
+    back, why = lines.close(state(), str(beta.resolve()), lid, "done", now=NOW - 500)
+    assert back and wait(alpha, clock=Clock(at=time.time() + DAY)) is None
+    assert words(capsys) == ""
+
+
+def test_a1_never_the_tool_s_own_report(on, capsys):
+    alpha, beta = on
+    text(alpha, tool=True)
+    assert wait(alpha) is None
+    forge(beta, alpha, "dddddddddddd", file="/nowhere/x.md")
+    os.environ["CLAUDE_PROJECT_DIR"] = str(beta)            # the fixture's monkeypatch undoes it
+    call("UserPromptSubmit", beta)
+    os.environ["CLAUDE_PROJECT_DIR"] = str(alpha)
+    assert any("was set aside" in json.loads(p.read_text())["head"]
+               for p in lines._oldest(lines.box(state(), str(alpha.resolve()))))
+    assert wait(alpha, clock=Clock(at=time.time() + DAY)) is None and words(capsys) == ""
+
+
+def test_a1_its_own_line_is_not_a_wake_and_another_s_by_is(on, capsys):
+    alpha, beta = on
+    text(alpha, by=SID)
+    assert wait(alpha) is None
+    text(alpha, "bbbbbbbbbbbb", by="s-9")
+    assert wait(alpha) == 90 and words(capsys) == said(1)
+
+
+@pytest.mark.parametrize("fields", [{"head": "two\nlines"}, {"form": "other"}, {"to": "/nowhere"},
+                                    {"closed": {"as": "done", "at": 1.0}}, {"sent": None}])
+def test_a1_a_pointer_the_take_would_set_aside_is_no_wake(on, capsys, fields):
+    text(on[0], **fields)
+    assert wait(on[0]) is None and words(capsys) == ""
+
+
+def test_a1_no_pointer_files_and_a_taken_line_are_no_wake(on, capsys):
+    alpha, beta = on
+    b = lines.box(state(), str(alpha.resolve()))
+    p = text(alpha)
+    (b / "taken").mkdir()
+    p.rename(b / "taken" / p.name)
+    (b / "zz.json").write_text("{")
+    (b / "eeeeeeeeeeee.json").write_text("[" * 4000)
+    (b / "ffffffffffff.json").write_text("x" * 9000)
+    assert wait(alpha) is None and words(capsys) == ""
+
+
+def test_a1_a_resolver_with_no_answer_is_asked_again(on, monkeypatch, capsys):
+    alpha, beta = on
+    request(alpha, beta, file="/nowhere/x.md")
+    asked = []
+
+    def read(folder):
+        asked.append(folder)
+        return records._failed(folder, "timeout") if len(asked) < 3 else \
+            {"state": "out", "records": "/nowhere", "values": []}
+    monkeypatch.setattr(records, "_read", read)
+    records.reset()
+    c = Clock(looks=6)
+    assert wait(alpha, clock=c) == 90 and c.at > NOW + 30
+    records.reset()
+
+
+@pytest.mark.parametrize("how", ["link", "folder", "fifo"])
+def test_a1_a_lock_that_is_no_file_is_no_wait(on, tmp_path, how):
+    alpha, beta = on
+    f = lock_file(alpha)
+    if how == "link":
+        (tmp_path / "there").write_text("kept")
+        f.symlink_to(tmp_path / "there")
+    else:
+        f.mkdir() if how == "folder" else os.mkfifo(f)
+    c = Clock()
+    assert wait(alpha, clock=c) == 0 and c.at == NOW and free(alpha)
+    assert how != "link" or (tmp_path / "there").read_text() == "kept"
+
+
+def test_a1_a_wake_that_cannot_be_recorded_is_none(on, capsys):
+    alpha, beta = on
+    text(alpha)
+    (lock_file(alpha).parent / "wakes").write_text("a file where the folder would be")
+    assert wait(alpha, looks=5) is None and words(capsys) == ""
+
+
+def verb_wait(capsys, monkeypatch, raw):
+    import io
+    monkeypatch.setattr(sys, "stdin", io.StringIO(raw))
+    return verb(capsys, "wait")
+
+
+def test_a1_the_verb_reads_the_hook_s_payload(on, capsys, monkeypatch):
+    got = []
+    monkeypatch.setattr(waiter, "wait", lambda root, p, env: got.append((root, p)) or waiter.WAKE)
+    assert verb_wait(capsys, monkeypatch, json.dumps(payload(on[0]))) == (90, "", "")
+    assert got == [(state(), payload(on[0]))]
+    for raw in ("", "{", "[]", "3", "[" * 100000):
+        assert verb_wait(capsys, monkeypatch, raw) == (0, "", ""), raw[:9]
+    assert len(got) == 1
+
+
+# ---- A3: the bound, and `send`'s words --------------------------------------------------------
+
+def test_a3_the_fifth_wake_of_an_hour_waits_the_hour_out(on, capsys):
+    alpha, beta = on
+    at = NOW
+    for n in range(4):
+        text(alpha, f"{n:012x}", sent=at - 100)
+        assert wait(alpha, clock=Clock(at=at)) == 90
+        at += 300
+    capsys.readouterr()
+    text(alpha, "f" * 12, sent=at - 100)
+    c = Clock(at=at, looks=500)
+    assert wait(alpha, clock=c) == 90 and words(capsys) == said(1)
+    assert c.at == NOW + 30 + HOUR          # the hour from the first wake
+    assert len(wakes(alpha)["at"]) == 4 and len(wakes(alpha)["ids"]) == 5
+
+
+def test_a3_the_bound_is_the_session_s(on):
+    alpha, beta = on
+    spend(alpha, SID, NOW)
+    text(alpha)
+    assert wait(alpha) is None
+    made_up(alpha, "s-2", NOW)
+    assert wait(alpha, session_id="s-2") == 90
+
+
+def spend(co, sid, now, n=4):
+    f = lines.box(state(), str(co.resolve())) / "wakes" / f"{sid}.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"session": sid, "at": [now - 60 * k for k in range(n)], "ids": []}))
+    return f
+
+
+@pytest.mark.parametrize("body", ["", "{", "[]", '{"at": 3, "ids": {}}', "\xff",
+                                  '{"at": [true, "x", null, 1e400], "ids": [1, "zz"]}', "[" * 9000])
+def test_a3_a_record_that_does_not_read_is_no_wake_yet_and_is_written_over(on, body):
+    alpha, beta = on
+    f = spend(alpha, SID, NOW)
+    f.write_bytes(body.encode("latin-1"))
+    text(alpha)
+    assert wait(alpha) == 90 and len(wakes(alpha)["at"]) == 1
+
+
+def test_a3_an_id_that_left_the_box_leaves_the_record(on):
+    alpha, beta = on
+    p = text(alpha)
+    assert wait(alpha) == 90
+    p.unlink()
+    text(alpha, "bbbbbbbbbbbb")
+    assert wait(alpha) == 90 and wakes(alpha)["ids"] == ["bbbbbbbbbbbb"]
+
+
+@pytest.fixture
+def held(two):
+    """alpha's lock held by this test for the session it is called with."""
+    fds = []
+
+    def hold(co, sid):
+        fd = waiter._hold(state(), str(co.resolve()), sid, time.sleep)
+        assert fd is not None
+        fds.append(fd)
+        return fd
+    yield hold
+    for fd in fds:
+        os.close(fd)
+
+
+def told(capsys, co, by=None, monkeypatch=None):
+    rc, out, err = verb(capsys, "send", str(co), "--text", "a word")
+    assert rc == 0 and lines.ID.match(out[:-1])
+    return one_line(err)
+
+
+def test_a3_send_says_wake_armed_only_under_a_live_waiter(two, held, capsys, monkeypatch):
+    alpha, beta = two
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    now = time.time()
+    made_up(alpha, "s-1", now - 3 * HOUR)
+    assert told(capsys, alpha).endswith(": idle 3h, nothing will wake it")
+    fd = held(alpha, "s-1")
+    assert told(capsys, alpha).endswith(": idle 3h, wake armed")
+    os.ftruncate(fd, 0)                     # a holder that names nobody
+    assert told(capsys, alpha).endswith("nothing will wake it")
+
+
+def test_a3_send_says_idle_where_the_bound_is_spent(two, held, capsys):
+    alpha, beta = two
+    now = time.time()
+    made_up(alpha, "s-1", now - 3 * HOUR)
+    held(alpha, "s-1")
+    spend(alpha, "s-1", now, n=3)
+    assert told(capsys, alpha).endswith(": idle 3h, wake armed")
+    spend(alpha, "s-1", now, n=4)
+    assert told(capsys, alpha).endswith(": idle 3h, nothing will wake it")
+    spend(alpha, "s-1", now - HOUR - 5, n=4)
+    assert told(capsys, alpha).endswith(": idle 3h, wake armed")
+
+
+def test_a3_the_waiter_of_another_live_session_arms_and_a_gone_one_s_or_the_sender_s_does_not(
+        two, held, capsys, monkeypatch):
+    alpha, beta = two
+    now = time.time()
+    made_up(alpha, "s-1", now - 3 * HOUR)
+    made_up(alpha, "s-2", now - 5 * HOUR)
+    held(alpha, "s-2")
+    assert told(capsys, alpha).endswith(": idle 3h, wake armed (the newest of 2 sessions)")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s-2")
+    assert told(capsys, alpha).endswith(": idle 3h, nothing will wake it")
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
+    made_up(alpha, "s-2", now, pid=dead_pid())
+    assert told(capsys, alpha).endswith(": idle 3h, nothing will wake it")
+    rec_file(alpha, "s-1").unlink()
+    assert "no session; it waits" in told(capsys, alpha)
+    made_up(alpha, "s-1", now)
+    assert told(capsys, alpha).endswith(": live")
+
+
+def test_a3_the_state_is_the_record_s_and_the_waiter_s():
+    assert standing.state({"last": NOW - 601}, NOW, True) == "idle 10m, wake armed"
+    assert standing.state({"last": NOW - 601}, NOW) == "idle 10m, nothing will wake it"
+    assert standing.state({"last": NOW - 5}, NOW, True) == "live"
+    assert standing.state(None, NOW, True) == "no session"
+
+
+def test_a3_many_sends_that_ask_leave_the_lock_takable(on):
+    """`armed` holds the lock for a moment; a waiter that starts then tries again."""
+    alpha, beta = on
+    fd = os.open(lock_file(alpha), os.O_RDWR | os.O_CREAT)
+    import fcntl
+    fcntl.flock(fd, fcntl.LOCK_SH)
+    slept = []
+
+    def sleep(s):
+        slept.append(s)
+        os.close(fd) if len(slept) == 1 else None
+    got = waiter._hold(state(), str(alpha.resolve()), SID, sleep)
+    assert got is not None and slept == [0.05]
+    os.close(got)
+
+
+def test_a3_the_record_of_wakes_is_pruned_with_the_box_s(on):
+    alpha, beta = on
+    now = time.time()
+    old, kept, young = (spend(alpha, s, now) for s in ("s-old", SID, "s-young"))
+    for f in (old, kept):
+        os.utime(f, (now - 15 * DAY,) * 2)
+    lines.prune(state(), now)
+    assert not old.exists() and kept.exists() and young.exists()     # SID's session stands here
+
+
+def test_a3_a_symlinked_folder_of_wakes_is_neither_written_nor_pruned(on, tmp_path):
+    alpha, beta = on
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "s-old.json").write_text("{}")
+    os.utime(out / "s-old.json", (1, 1))
+    (lock_file(alpha).parent / "wakes").symlink_to(out)
+    text(alpha)
+    assert wait(alpha) is None
+    lines.prune(state(), time.time())
+    assert [p.name for p in out.iterdir()] == ["s-old.json"]
+
+
+def test_a3_the_sweep_and_the_list_read_past_the_waiter_s_files(on, capsys):
+    alpha, beta = on
+    text(alpha)
+    assert wait(alpha) == 90
+    got, fault = stranded.sweep(state(), str(alpha.resolve()), now=NOW + DAY, older=1.0)
+    assert fault is None and got["unread"] == [] and [r["id"] for r in got["rows"]] == [
+        "0123456789ab"]
+    assert [it["id"] for it in lines.listing(state(), str(alpha.resolve()))["to"]] == [
+        "0123456789ab"]
