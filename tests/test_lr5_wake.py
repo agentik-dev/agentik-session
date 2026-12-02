@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from claude_session import (chain, cli, doctor, harness, hooks, lines, plug, records, resolver,
+from claude_session import (chain, cli, doctor, gate, harness, hooks, lines, plug, records, resolver,
                             standing, stranded, waiter)
 
 from test_in3_line import SID, call, ctx, forge, send, start_payload, state, two, worktree  # noqa: F401
@@ -51,9 +51,10 @@ def key_of(co, profile=None):
 ON = "session:\n  lines: {wake: on}\n"
 
 
-def test_a4_shipped_off_in_every_profile_the_frontier_s_block_included(tmp_path):
+def test_a4_shipped_off_in_every_profile_and_stated_by_the_defaults_alone(tmp_path):
     defaults, profiles = resolver.load_profiles({"HOME": "/nonexistent"})
-    assert defaults["lines"] == {"wake": "off"} and profiles["frontier"]["lines"] == {"wake": "off"}
+    assert defaults["lines"] == {"wake": "off"}
+    assert [n for n, body in profiles.items() if "lines" in (body or {})] == []     # review 1, F1
     for name in profiles:
         assert key_of(tmp_path, name) == {"wake": "off"}, name
     assert plug._choices("lines.wake", None) == ["on", "off"] and plug.SUMMARIES["lines.wake"]
@@ -69,6 +70,38 @@ def test_a4_the_repo_s_file_the_local_one_and_the_user_s_hold_it(two):
     assert key_of(alpha) == {"wake": "on"}
     user_file("profiles:\n  frontier:\n    lines: {wake: on}\n")
     assert key_of(beta, "frontier") == {"wake": "on"}
+
+
+@pytest.mark.parametrize("profile", ["frontier", "starter", "orchestrator", None])
+def test_a4_the_user_s_defaults_turn_it_on_and_off_under_every_profile(two, monkeypatch, profile):
+    """Review 1, F1: local, repo, the user's profile, the user's `defaults`, in that order."""
+    alpha, beta = two
+    name = profile or "starter"
+    user_file("defaults:\n  lines: {wake: on}\n")
+    assert key_of(alpha, profile) == {"wake": "on"}
+    if profile:
+        monkeypatch.setenv("CLAUDE_SESSION_PROFILE", profile)
+    d, rc = plug.config_read(str(alpha), dict(os.environ), "lines.wake")
+    assert rc == 0 and d["settings"][0]["value"] == "on"
+    user_file(f"defaults:\n  lines: {{wake: on}}\nprofiles:\n  {name}:\n    lines: {{wake: off}}\n")
+    assert key_of(alpha, profile) == {"wake": "off"}
+    repo_file(alpha, ON)
+    assert key_of(alpha, profile) == {"wake": "on"}
+    repo_file(alpha, "session:\n  lines: {wake: off}\n", "config.local.yaml")
+    assert key_of(alpha, profile) == {"wake": "off"}
+
+
+def test_a4_describe_gives_a_named_launch_no_row_of_its_own(two, monkeypatch):
+    """`plug`'s exception for `lines`: the user's profile states it, and the repo's word holds."""
+    alpha, beta = two
+    user_file("profiles:\n  frontier:\n    lines: {wake: off}\n")
+    repo_file(alpha, ON)
+    monkeypatch.setenv("CLAUDE_SESSION_PROFILE", "frontier")
+    d, rc = plug.config_read(str(alpha), dict(os.environ), "lines.wake")
+    [row] = d["settings"]
+    assert rc == 0 and row["value"] == "on" == key_of(alpha, "frontier")["wake"]
+    assert row["source"]["layer"] == "repo" and row["default"] == "off"
+    assert [v["layer"] for v in row["values"]] == ["default", "user", "repo"]
 
 
 def test_a4_a_named_launch_leaves_the_repo_s_word(two):
@@ -194,6 +227,101 @@ def wakes(co, sid=SID):
     return json.loads((lines.box(state(), str(co.resolve())) / "wakes" / f"{sid}.json").read_text())
 
 
+def stamp(sid, **at):
+    """The session's `activity.json` and `turn-ended.json`, as its hooks stamp them."""
+    sdir = resolver.session_dir(state(), sid)
+    sdir.mkdir(parents=True, exist_ok=True)
+    for k, name in (("activity", hooks.ACTIVITY), ("ended", hooks.TURN_ENDED)):
+        if k in at:
+            (sdir / name).write_text(json.dumps({"at": at[k]}))
+
+
+def test_a1_a_running_turn_is_not_woken_and_the_look_after_it_wakes_once(on, capsys):
+    """Review 1, F5."""
+    alpha, beta = on
+    made_up(alpha, SID, NOW - 5 * HOUR)
+    p = text(alpha)
+    stamp(SID, ended=NOW - 300, activity=NOW - 5)
+    c = Clock(looks=9, then={4: lambda: stamp(SID, ended=NOW + 119)})
+    assert wait(alpha, clock=c) == 90 and c.at == NOW + 120
+    assert words(capsys) == said(1) and wakes(alpha) == {"session": SID, "at": [NOW + 120],
+                                                        "ids": [p.stem]}
+    assert wait(alpha, clock=Clock(at=NOW + 120, looks=9)) is None
+
+
+def test_a1_a_line_a_hook_takes_in_the_turn_wakes_nobody_and_costs_no_wake(on, capsys):
+    alpha, beta = on
+    made_up(alpha, SID, NOW - 5 * HOUR)
+    p = text(alpha)
+    stamp(SID, activity=NOW - 5)                # the session's first turn: none has ended
+
+    def took():
+        (p.parent / "taken").mkdir()
+        p.rename(p.parent / "taken" / p.name)
+        stamp(SID, ended=NOW + 60)
+    assert wait(alpha, clock=Clock(looks=9, then={2: took})) is None
+    assert words(capsys) == "" and not (p.parent / "wakes").exists()
+
+
+@pytest.mark.parametrize("at,code", [
+    ({"activity": NOW - 5, "ended": NOW - 4}, 90),
+    ({"activity": NOW - 5, "ended": NOW - 5}, 90),      # at once: the end
+    ({"ended": NOW - 4}, 90),
+    ({}, 90),
+    ({"activity": NOW - 3500}, None),                   # one long call
+    ({"activity": NOW - HOUR}, 90),                     # a turn that ended with no Stop (Escape)
+    ({"activity": NOW + 120}, 90),                      # no stamp: further ahead than AHEAD
+    ({"activity": NOW + 80}, None),                     # ahead by under AHEAD: a stamp
+    ({"activity": "x", "ended": NOW - 4}, 90),
+    ({"activity": NOW - 5, "ended": "x"}, None),
+    ({"activity": 10 ** 400}, 90)])
+def test_a1_the_stamps_that_say_a_turn_runs(on, at, code):
+    alpha, beta = on
+    made_up(alpha, SID, NOW - 5 * HOUR)
+    text(alpha)
+    stamp(SID, **at)
+    assert wait(alpha, looks=1) == code
+
+
+def test_a1_a_session_started_again_after_its_last_call_runs_no_turn(on):
+    """A turn cut with its process: SessionStart's record is newer than the call's stamp."""
+    alpha, beta = on
+    text(alpha)
+    stamp(SID, activity=NOW - 900, ended=NOW - 4000)
+    made_up(alpha, SID, NOW - 800)
+    assert wait(alpha, looks=1) == 90
+
+
+def close_sitting(sid=SID):
+    import hashlib
+    d = state() / "sessions" / sid
+    d.mkdir(parents=True, exist_ok=True)
+    (d / gate.MARKER).write_text("{}")
+    (d / gate.CONFIRMED).write_text(json.dumps(
+        {"marker_sha256": hashlib.sha256(b"{}").hexdigest()}))
+    assert gate.sitting_closed(state(), sid)
+
+
+def test_a1_a_closed_sitting_takes_no_line(on, capsys):
+    """Review 1, F7: closed before the waiter starts, and while it waits."""
+    alpha, beta = on
+    c = Clock(looks=9, then={2: close_sitting})
+    assert wait(alpha, clock=c) == 0 and c.at == NOW + 60 and free(alpha)
+    text(alpha)
+    c = Clock()
+    assert wait(alpha, clock=c) == 0 and c.at == NOW
+    assert words(capsys) == "" and not (lock_file(alpha).parent / "wakes").exists()
+
+
+def test_a1_a_shorter_id_after_a_longer_one_is_read_as_the_holder(on):
+    """`_hold` empties the file first: the id of the waiter before may be longer."""
+    alpha, beta = on
+    for sid in ("s-" + "x" * 90, "s-1"):
+        fd = waiter._hold(state(), str(alpha.resolve()), sid, time.sleep)
+        assert waiter.holder(state(), str(alpha.resolve())) == sid
+        os.close(fd)
+
+
 @pytest.mark.parametrize("kind", ["text", "request"])
 def test_a1_a_line_that_waited_60_seconds_wakes_and_is_renamed_by_nothing(on, capsys, kind):
     alpha, beta = on
@@ -262,13 +390,15 @@ def test_a1_turned_off_or_mapped_while_it_waits_ends_it(on, capsys):
     assert words(capsys) == ""
 
 
-def test_a1_a_second_waiter_on_one_box_exits_0_at_once(on):
+def test_a1_a_second_waiter_on_one_box_exits_0_at_once(on, monkeypatch):
     alpha, beta = on
+    monkeypatch.setenv("CLAUDE_SESSION_PROFILE", "orchestrator")
     seen = []
 
     def second():
         assert waiter.holder(state(), str(alpha.resolve())) == SID
-        assert json.loads(lock_file(alpha).read_text()) == {"session": SID, "pid": os.getpid()}
+        assert json.loads(lock_file(alpha).read_text()) == {
+            "session": SID, "pid": os.getpid(), "profile": "orchestrator"}
         made_up(alpha, "s-2", NOW)
         c = Clock()
         seen.append((wait(alpha, clock=c, session_id="s-2"), c.at - NOW < 1))
@@ -521,6 +651,35 @@ def test_a3_the_fifth_wake_of_an_hour_waits_the_hour_out(on, capsys):
     assert len(wakes(alpha)["at"]) == 4 and len(wakes(alpha)["ids"]) == 5
 
 
+def test_a3_a_clock_set_back_leaves_the_bound_spent(on, capsys):
+    """Review 1, F2."""
+    alpha, beta = on
+    at = NOW
+    for n in range(4):
+        text(alpha, f"{n:012x}", sent=NOW - 4000)
+        assert wait(alpha, clock=Clock(at=at)) == 90
+        at += 40
+    text(alpha, "e" * 12, sent=NOW - 4000)
+    was = wakes(alpha)
+    for back in (at, NOW - 130, NOW - 3000):
+        assert wait(alpha, clock=Clock(at=back)) is None, back
+        assert waiter._spent(was["at"], back) and wakes(alpha) == was
+    assert wait(alpha, clock=Clock(at=NOW + 190 + HOUR)) == 90
+
+
+@pytest.mark.parametrize("ahead,code", [(-HOUR - 40, 90), (-HOUR + 200, None), (1800, None),
+                                        (HOUR - 200, None), (HOUR + 200, 90), (1e12, 90)])
+def test_a3_a_stamp_counts_within_an_hour_of_now_on_either_side(on, ahead, code):
+    """And one past it, a wild one, leaves with the next record."""
+    alpha, beta = on
+    f = lines.box(state(), str(alpha.resolve())) / "wakes" / f"{SID}.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"session": SID, "at": [NOW + ahead] * 4, "ids": []}))
+    text(alpha)
+    assert wait(alpha, looks=1) == code
+    assert wakes(alpha)["at"] == ([NOW + 30] if code else [NOW + ahead] * 4)
+
+
 def test_a3_the_bound_is_the_session_s(on):
     alpha, beta = on
     spend(alpha, SID, NOW)
@@ -562,7 +721,8 @@ def held(two):
     fds = []
 
     def hold(co, sid):
-        fd = waiter._hold(state(), str(co.resolve()), sid, time.sleep)
+        fd = waiter._hold(state(), str(co.resolve()), sid, time.sleep,
+                          hooks.launch_profile(os.environ))
         assert fd is not None
         fds.append(fd)
         return fd
@@ -580,6 +740,7 @@ def told(capsys, co, by=None, monkeypatch=None):
 def test_a3_send_says_wake_armed_only_under_a_live_waiter(two, held, capsys, monkeypatch):
     alpha, beta = two
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    repo_file(alpha, ON)
     now = time.time()
     made_up(alpha, "s-1", now - 3 * HOUR)
     assert told(capsys, alpha).endswith(": idle 3h, nothing will wake it")
@@ -589,8 +750,43 @@ def test_a3_send_says_wake_armed_only_under_a_live_waiter(two, held, capsys, mon
     assert told(capsys, alpha).endswith("nothing will wake it")
 
 
+def test_a3_send_asks_the_key_by_the_files(two, held, capsys, monkeypatch):
+    """Review 1, F4: turned off, the waiter there ends at its next look and wakes nobody; the
+    profile is the holder's, whatever the sender's."""
+    alpha, beta = two
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    made_up(alpha, "s-1", time.time() - 3 * HOUR)
+    monkeypatch.setenv("CLAUDE_SESSION_PROFILE", "orchestrator")
+    held(alpha, "s-1")
+    assert told(capsys, alpha).endswith(": idle 3h, nothing will wake it")      # shipped off
+    repo_file(alpha, ON)
+    assert told(capsys, alpha).endswith(": idle 3h, wake armed")
+    repo_file(alpha, "session:\n  lines: {wake: off}\n")
+    assert told(capsys, alpha).endswith(": idle 3h, nothing will wake it")
+    repo_file(alpha, "session:\n  lines: {wake: maybe}\n")
+    assert told(capsys, alpha).endswith(": idle 3h, nothing will wake it")
+    (alpha / resolver.REPO_DIR / "config.yaml").unlink()
+    user_file("profiles:\n  orchestrator:\n    lines: {wake: on}\n")
+    monkeypatch.setenv("CLAUDE_SESSION_PROFILE", "frontier")
+    assert told(capsys, alpha).endswith(": idle 3h, wake armed")
+    monkeypatch.setenv("CLAUDE_SESSION_HELPER", "1")
+    assert told(capsys, alpha).endswith(": idle 3h, wake armed")
+
+
+def test_a3_send_says_idle_where_the_waiter_s_sitting_has_closed(two, held, capsys, monkeypatch):
+    alpha, beta = two
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    repo_file(alpha, ON)
+    made_up(alpha, "s-1", time.time() - 3 * HOUR)
+    held(alpha, "s-1")
+    assert told(capsys, alpha).endswith(": idle 3h, wake armed")
+    close_sitting("s-1")
+    assert told(capsys, alpha).endswith(": idle 3h, nothing will wake it")
+
+
 def test_a3_send_says_idle_where_the_bound_is_spent(two, held, capsys):
     alpha, beta = two
+    repo_file(alpha, ON)
     now = time.time()
     made_up(alpha, "s-1", now - 3 * HOUR)
     held(alpha, "s-1")
@@ -605,6 +801,7 @@ def test_a3_send_says_idle_where_the_bound_is_spent(two, held, capsys):
 def test_a3_the_waiter_of_another_live_session_arms_and_a_gone_one_s_or_the_sender_s_does_not(
         two, held, capsys, monkeypatch):
     alpha, beta = two
+    repo_file(alpha, ON)
     now = time.time()
     made_up(alpha, "s-1", now - 3 * HOUR)
     made_up(alpha, "s-2", now - 5 * HOUR)
@@ -713,6 +910,23 @@ def test_a2_a_crash_a_signal_and_no_launcher_are_0(tmp_path):
     for body in (None, "kill -9 $$\n", "kill -TERM $$\n"):
         r = shim(tmp_path, body)
         assert (r.returncode, r.stdout, r.stderr) == (0, "", ""), body
+
+
+@pytest.mark.parametrize("sh", ["/bin/sh", "/bin/bash", "/bin/dash", "/bin/ksh", "/bin/zsh"])
+def test_a2_no_shell_says_a_word_of_a_signal(tmp_path, sh):
+    """Review 1, F3: dash and ksh say `Killed` themselves."""
+    if not os.access(sh, os.X_OK):
+        pytest.skip(sh)
+    shim(tmp_path, "exit 0\n")
+    tool = tmp_path / "plug" / "bin" / "agentik-session"
+    for body, want in (("kill -9 $$", (0, "", "")), ("kill -SEGV $$", (0, "", "")),
+                       ("kill -TERM $$", (0, "", "")), ("kill -HUP $$", (0, "", "")),
+                       ("echo w >&2; exit 2", (0, "", "")), ("echo w >&2; exit 90", (2, "", "w\n"))):
+        tool.write_text(f"#!/bin/sh\n{body}\n")
+        r = subprocess.run([sh, str(PLUGIN / "hooks" / "run"), "line-wait"], input="{}", env={
+            "PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "CLAUDE_PLUGIN_ROOT": str(
+                tmp_path / "plug")}, capture_output=True, text=True, timeout=60)
+        assert (r.returncode, r.stdout, r.stderr) == want, (sh, body)
 
 
 def test_a2_the_shim_gives_the_tool_its_own_process(tmp_path):

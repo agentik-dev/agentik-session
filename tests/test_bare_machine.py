@@ -541,7 +541,7 @@ def _holder(m, d):
     t, _ = _waited(m, d, m["waiter"].LOCK)
     with open(m["lines"].box(d, t) / m["waiter"].LOCK) as f:
         fcntl.flock(f, fcntl.LOCK_EX)
-        return m["waiter"].holder(d, t)
+        return m["waiter"]._held(d, t)
 
 
 READERS = {
@@ -646,7 +646,7 @@ READERS = {
                           lambda m, d: m["state"].handed(d, "s")[0]),
     ("waiter", "_wakes"): ("w.json", {"session": "s", "at": [1.0], "ids": ["0123456789ab"]},
                            lambda m, d: m["waiter"]._wakes(d, *_waited(m, d, "wakes/s.json"))),
-    ("waiter", "holder"): ("w.json", {"session": "s", "pid": 1}, lambda m, d: _holder(m, d)),
+    ("waiter", "_held"): ("w.json", {"session": "s", "pid": 1}, lambda m, d: _holder(m, d)),
 }
 # What reads JSON that is not this tool's state between versions, or reads it by name in a verb
 # the test above drives: a stdin, a transcript, Claude Code's files, this package's manifest.
