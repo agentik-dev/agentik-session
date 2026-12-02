@@ -626,14 +626,18 @@ def take(root, payload: dict, env, start: bool = False) -> str | None:
             why = _take_why(p, ptr, t)
             if why == WAIT:
                 continue                    # lr1 N3: no answer, so it waits for a later hook
-            got = _move(p, dest)
-            if got is None:
-                continue
-            line = render(ptr) if why is None else None
-            if line is not None:
-                return line
             told = (b / ASIDE / p.name).exists()            # lr1 N4: no second for that line
-            if _move(got, b / ASIDE) is not None and not told:
+            if why is None:
+                got = _move(p, dest)
+                if got is None:
+                    continue
+                line = render(ptr)
+                if line is not None:
+                    return line
+                moved = _move(got, b / ASIDE)
+            else:                           # lr2 A5: straight aside, never through `taken/`
+                moved = _move(p, b / ASIDE)
+            if moved is not None and not told:
                 _report(root, ptr, p.stem, t, why or TOO_LONG)
             aside += 1
             if aside >= ASIDE_MOST:
@@ -785,8 +789,11 @@ def close(root, t: str, lid: str, how: str, note=None, now=None, by=None) -> tup
                 + (f": {note}" if note else ""), closes=lid, now=now)
             if back is not None:
                 back = _route(back | _by(by), verb)         # lr2 A2: to its answerer
-                _pack(back, verb)
-                asked = _ask(back)                          # lr1 N3: the take's question
+                try:
+                    _pack(back, verb)
+                    asked = _ask(back)                      # lr1 N3: the take's question
+                except Refused:                             # lr2 A4: over the bound, closed
+                    asked = TOO_LONG
                 if asked is not None:
                     back, why = None, f"the line back would be set aside ({asked})"
         got = _move(src, b / CLOSING)

@@ -283,13 +283,14 @@ def test_ln1_a_session_passes_over_the_lines_it_sent(two, sid, monkeypatch, caps
         assert sid != SID or [i in got for i in ids] == [who == "s2"] * 3
 
 
-def test_ln1_a_close_only_its_by_takes_over_the_bound_is_refused_whole(two):
+def test_ln1_a_close_only_its_by_takes_over_the_bound_closes_with_no_line_back(two):
+    # lr2 A4 (lr1's review 2, F1): the close is recorded, nothing is sent, and it says why
     a, b = (str(p.resolve()) for p in two)
     p = forge(*two, file=f"{b}/".ljust(3846 - len(a + b), "x"))
-    kept = tree(state())
-    with pytest.raises(lines.Refused, match="over 4096"):
-        lines.close(state(), a, p.stem, "done", by="s" * 128)
-    assert tree(state()) == kept and lines.close(state(), a, p.stem, "done")[0]
+    got, why = lines.close(state(), a, p.stem, "done", by="s" * 128)
+    assert got is None and "too long to print" in why
+    assert lines.show(state(), p.stem)["state"] == "closed as done"
+    assert not any(lines.box(state(), b).rglob("*.json"))
 
 
 def test_2_a_newline_in_a_name_is_set_aside(two, tmp_path):
