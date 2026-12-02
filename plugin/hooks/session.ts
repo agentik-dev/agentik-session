@@ -497,6 +497,16 @@ export const admissionLine = (band: string | null, nowMs: number, id = '',
   return [...parts, ...(week ? [week] : []), ...lineEnd(b, nowMs)].join(' · ')
 }
 
+// Packet cd1-respawn-countdown C5 (the owner, 2026-12-02): `7d <n>%` alone is coloured, by the
+// figure as drawn, so no form of the line can colour another than it says.
+const WEEK_PART = /(?:^| · )(7d (-?\d+)%)(?= · |$)/
+const weekPaint = (line: string): [number, number, string] | null => {
+  const m = WEEK_PART.exec(line)
+  if (!m) return null
+  const n = Number(m[2])
+  return [m.index + m[0].length - m[1].length, m[1].length, n >= 95 ? 'red' : n > 80 ? 'yellow' : 'green']
+}
+
 // ---- Admission (design/admission-r1.md §3.1, packet S25): it observes. ----
 // Six hooks hand what they see to `agentik-session admission record` through runTool
 // (5 s), which keeps one line per event on the machine's admission ledger; the policy lives
@@ -877,7 +887,7 @@ export const register: Register = on => {
       const api = lanes ? await apiRecords($, lanes) : []
       const spend = lanes ? await apiSpend($, lanes) : null                   // sb1-band-dollars
       const line = admissionLine(band, now, sid, api, subCount(band, sid), spend)   // al15c: the owner's form
-      if (line !== null) rows.push(paint(line, columns))
+      if (line !== null) rows.push(paint(line, columns, weekPaint(line)))
     }
     if (below && typeof below === 'object' && below.type !== 'engine') rows.push(below)
     return { type: 'Box', props: { flexDirection: 'column' }, children: rows }
