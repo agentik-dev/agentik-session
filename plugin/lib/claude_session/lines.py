@@ -39,6 +39,12 @@ name>: `. `for` is checked as a path's spelling, never read as a place, and wide
 itself: only where the map, read at the question, names `to` as `for`'s answerer may a
 close-back's file be under `for` or its records folder too (review 1, F1, F2). A repo in the map
 takes no line (`taker`). A map's fault routes nothing, and each writer but the take says so.
+
+Packet lr3-standing (design/42 items 6 to 9): `line show` run at the addressee writes a marker
+beside the pointer (`mark_opened`, `<box>/<id>.opened`), so `opened` is a state apart from
+`taken`; `open_here` counts a box's open requests; `standing.py` keeps the records of the
+sessions that can take (`<box>/sessions/`) and says how the addressee of a `send` stands. A
+map's fault makes a routed close-back wait (`WAIT`), and one printed is never set aside for it.
 """
 from __future__ import annotations
 
