@@ -11,7 +11,7 @@ It reads only: nothing here moves, rewrites, prunes or makes a file. A line is j
 judges it where it waits, and by its fields alone once printed, as `show` and the count do; a
 notice is asked before `opened` is, since a shown notice reads `opened` (lr3's review 2, note 3).
 Of a set-aside pointer no field is printed, only its why (design/42 item 8). Nothing on disk is
-trusted: an age is `lines._sent_at`'s, a name is cleaned, and a box's checkout is the
+trusted: an age is `lines._sent_at`'s, a path or a name is cleaned, and a box's checkout is the
 `to` of a pointer in it only where that `to` names the box's folder, which is a hash. A line has one row, whatever is renamed while the
 sweep reads. A link in `lines/` or in a box's place for a folder is passed over, as the prune
 passes it over; it, and a folder or a file that cannot be read, is named in `unread`, so that no
@@ -141,7 +141,7 @@ def _box_rows(root, b: Path, given: str | None, now: float, older: float, unread
     from . import mod
     kept = _files(b, now, unread)
     place = next((to for to in (_names(e[2], b.name) for e in kept) if to), None)
-    where = place or given or lines._clean(b.name)
+    where = place or lines._clean(given or b.name)
     found, ages = [], [max(0.0, now - e[3]) for e in kept]
     for es in _by_line(kept):
         got = []
@@ -193,10 +193,11 @@ def sweep(root, t: str | None, now: float | None = None, older: float = OLDER,
 
 
 def text(row: dict) -> str:
-    """One row as the verb prints it: the object's own words."""
+    """One row as the verb prints it: the object's own words, each clean there already."""
     said = f"{row['id'] or '-'}  {row['state']} {row['age']}  in {row['box']}"
     if row["id"] is None:
         return said
     if "why" in row:
         return f"{said}  ({row['why']})"
-    return f"{said}  from {row['sender']}: {row['head']}".rstrip(": ")
+    said = f"{said}  from {row['sender']}"
+    return f"{said}: {row['head']}" if row["head"] else said

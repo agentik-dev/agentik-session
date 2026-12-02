@@ -2306,7 +2306,7 @@ def cmd_line(args) -> int:
             raise lines.Refused("line list: --older and --all go with --stranded")
         here = lines.own_checkout(start)
         if here is None and not (sweep and args.all):
-            raise lines.Refused(f"line {verb}: {start} is in no checkout")
+            raise lines.Refused(lines._clean(f"line {verb}: {start} is in no checkout"))
         if sweep:
             return _line_stranded(root, here, args)
         if verb == "close":

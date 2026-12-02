@@ -570,6 +570,43 @@ def test_f2_a_folder_gone_or_shut_after_it_was_asked_is_not_clean(two, capsys, m
     assert swept(capsys, "--all")[:2] == ([], [str(state() / lines.DIR)])
 
 
+@pytest.mark.parametrize("head", ["see this:", "a: b: :", ":", "x ::", "::: ", "", "plain"])
+def test_f3_the_texts_head_is_the_objects(two, capsys, head):
+    alpha, beta = two
+    put(alpha, beta, ID, head=head)
+    (ln,), (r,) = said(capsys), rows(capsys)
+    frame = f"{ID}  waiting 2d  in {alpha.resolve()}  from {beta.resolve()}"
+    assert ln == (f"{frame}: {r['head']}" if r["head"] else frame)
+    assert r["head"] == head.strip()
+
+
+@pytest.mark.parametrize("name", ["e\x1b[31mvil\n0 fake", "b‮idi", "n l\x85"])
+def test_f4_the_swept_checkouts_own_path_is_cleaned(two, tmp_path, capsys, monkeypatch, name):
+    co = checkout(tmp_path, name)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(co))
+    b = abox(co)
+    b.mkdir(parents=True)
+    (b / f"{ID}.json").write_text("[")
+    rc, out, err = verb(capsys, "list", "--stranded")
+    clean = lines._clean(str(co.resolve()))
+    assert out == f"{ID}  set aside 0s  in {clean}  (no pointer)\n" and err == ""
+    assert [r["box"] for r in rows(capsys)] == [clean]
+
+
+def test_f4_no_path_is_printed_uncleaned_on_stderr(two, tmp_path, capsys, monkeypatch):
+    alpha, beta = two
+    b = put(alpha, beta, ID).parent
+    os.symlink("/nowhere", b / "n\x1b[31m\nfake.json")
+    rc, out, err = verb(capsys, "list", "--stranded")
+    assert rc == 0 and len(err.splitlines()) == 1 and "\x1b" not in err
+    nowhere = tmp_path / "no\x1b[31m\nwhere"
+    nowhere.mkdir()
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(nowhere))
+    rc, out, err = verb(capsys, "list", "--stranded")
+    assert rc == 2 and "in no checkout" in err and "\x1b" not in err \
+        and len(err.splitlines()) == 1
+
+
 @pytest.mark.parametrize("from_", ["", lines.TAKEN, lines.AGAIN])
 def test_f6_a_close_cut_between_its_renames_is_a_request_not_closed(two, capsys, monkeypatch,
                                                                     from_):
