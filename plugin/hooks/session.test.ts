@@ -1,7 +1,7 @@
 // The band's offline tests (mod-r1 §7 criterion 6, packet M1 ruling 7), run by
 // `claude plugin test plugin`, which runs no model: the host's process, files and clock faked.
 import { test, expect } from 'claude-code/testing'
-import { register, admissionLine, mixPart, subCount } from './session'
+import { register, admissionLine, mixPart, subCount, DRAFT_RESTORED } from './session'
 
 const DIR = '/state/sessions/sess-1'
 const NOW = Date.parse('2026-10-12T12:00:00+00:00')
@@ -879,4 +879,120 @@ test('al15c: the owner band at zero of its own and no lane: sub 0, no api part',
   const b = { ...JSON.parse(BAND), subs: { 'sess-9': 5 } }
   const rows = await apiBand(t, on, { [`${DIR}/meter.json`]: METER, [BAND_JSON]: JSON.stringify(b) }, [])
   expect(rows[1]).toBe('5h 72% → 91% · resets 13:12 (1h12) · sub 0 · 1 deferred · 7d 41%')
+})
+
+// ---- Packet sd1-draft-hold: the box's draft (D1) and its restore at a successor's start (D3) ----
+const DRAFT_FILE = `${DIR}/draft.json`
+const PREV_DRAFT = '/state/sessions/sess-0/draft.json'
+type Box = { writes: any[], removes: string[], fills: any[], toasts: string[] }
+const draftWorld = async (t: any, on: any, opts: { draft?: string, files?: Record<string, string>,
+                          failWrite?: boolean, failRemove?: boolean, box?: string } = {}): Promise<Box> => {
+  const w: Box = { writes: [], removes: [], fills: [], toasts: [] }
+  const files = opts.files ?? {}
+  on('session.start', ($: any, e: any) => e)
+  on('session.id', () => ({ value: 'sess-1' }))
+  on('process.run', () => ({ value: { code: 0, stdout: JSON.stringify({ dir: DIR, ...(opts.draft ? { draft: opts.draft } : {}) }), stderr: '' } }))
+  on('fs.read', ($: any, e: any) => {
+    if (!(e.path in files)) throw new Error(`ENOENT ${e.path}`)
+    return { value: files[e.path] }
+  })
+  on('fs.write', ($: any, e: any) => {
+    if (opts.failWrite) throw new Error('EACCES')
+    w.writes.push({ path: e.path, doc: JSON.parse(e.text) })
+    return { value: undefined }
+  })
+  on('fs.remove', ($: any, e: any) => {
+    if (opts.failRemove) throw new Error('EACCES')
+    w.removes.push(e.path)
+    return { value: undefined }
+  })
+  on('prompt.read', () => ({ value: { text: opts.box ?? '', cursor: 0 } }))
+  on('prompt.fill', ($: any, e: any) => { w.fills.push({ text: e.text, mode: e.mode }); return { isFilled: true } })
+  on('ui.toast', ($: any, e: any) => { w.toasts.push(e.text); return { value: undefined } })
+  on('prompt.edit', ($: any, e: any) => {
+    const text = e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end)
+    return { text, cursor: e.start + e.inputText.length }
+  })
+  on('prompt.change', ($: any, e: any) => ({ text: e.text }))
+  on('prompt.submit', ($: any, e: any) => ({ text: e.text }))
+  on('clock.now', () => ({ value: NOW }))
+  on('clock.sleep', () => new Promise(() => {}))
+  on('ui.invalidate', () => ({ value: undefined }))
+  await t.session.start({ cwd: '/repo' })
+  return w
+}
+const type = (text: string, inputText: string, start = text.length, end = text.length) =>
+  ({ origin: { kind: 'composer' }, text, cursor: start, start, end, inputText })
+
+test('sd1 D1: an edit writes draft.json from the box next gives', async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  const r: any = await t.prompt.edit(type('', 'h'))
+  expect(r.text).toBe('h')
+  expect(w.writes).toEqual([{ path: DRAFT_FILE, doc: { at: NOW / 1000, length: 1, text: 'h' } }])
+})
+
+test('sd1 D1: a second edit inside a second waits; the edit that empties the box writes at once', async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  await t.prompt.edit(type('', 'h'))
+  await t.prompt.edit(type('h', 'i'))
+  expect(w.writes.length).toBe(1)
+  await t.prompt.edit(type('hi', '', 0, 2))
+  expect(w.writes.map((x: any) => x.doc.length)).toEqual([1, 0])
+})
+
+test('sd1 D1: a change of the box writes too', async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  await t.prompt.change({ text: 'from history' })
+  expect(w.writes).toEqual([{ path: DRAFT_FILE, doc: { at: NOW / 1000, length: 12, text: 'from history' } }])
+})
+
+test('sd1 D1: a submit removes the file, and the box it empties writes nothing after', async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  await t.prompt.edit(type('', 'h'))
+  await t.prompt.submit({ text: 'h', origin: { kind: 'composer' } })
+  expect(w.removes).toEqual([DRAFT_FILE])
+  await t.prompt.change({ text: '' })
+  expect(w.writes.length).toBe(1)
+})
+
+test('sd1 D1: a fault leaves the box', async (t: any, on: any) => {
+  await draftWorld(t, on, { failWrite: true, failRemove: true })
+  const r: any = await t.prompt.edit(type('ab', 'c'))
+  expect(r).toEqual({ text: 'abc', cursor: 3 })
+  const s: any = await t.prompt.submit({ text: 'abc', origin: { kind: 'composer' } })
+  expect(s.text).toBe('abc')
+})
+
+test("sd1 D3: a successor's start fills the box from its predecessor's file", async (t: any, on: any) => {
+  const doc = JSON.stringify({ at: NOW / 1000 - 60, length: 5, text: 'hello' })
+  const w = await draftWorld(t, on, { draft: PREV_DRAFT, files: { [PREV_DRAFT]: doc } })
+  expect(w.fills).toEqual([{ text: 'hello', mode: 'replace' }])
+  expect(w.toasts).toEqual([DRAFT_RESTORED])
+  expect(w.removes).toEqual([PREV_DRAFT])
+})
+
+test('sd1 D3: a draft older than a day is not restored', async (t: any, on: any) => {
+  const doc = JSON.stringify({ at: NOW / 1000 - 2 * 86400, length: 5, text: 'hello' })
+  const w = await draftWorld(t, on, { draft: PREV_DRAFT, files: { [PREV_DRAFT]: doc } })
+  expect(w.fills).toEqual([])
+  expect(w.toasts).toEqual([])
+  expect(w.removes).toEqual([])
+})
+
+test('sd1 D3: no draft named fills nothing', async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  expect(w.fills).toEqual([])
+})
+
+test('sd1 D3: an empty draft fills nothing', async (t: any, on: any) => {
+  const empty = JSON.stringify({ at: NOW / 1000, length: 0, text: '' })
+  const w = await draftWorld(t, on, { draft: PREV_DRAFT, files: { [PREV_DRAFT]: empty } })
+  expect(w.fills).toEqual([])
+})
+
+test("sd1 D3: a box that holds the person's own text is not overwritten", async (t: any, on: any) => {
+  const doc = JSON.stringify({ at: NOW / 1000 - 60, length: 5, text: 'hello' })
+  const w = await draftWorld(t, on, { draft: PREV_DRAFT, files: { [PREV_DRAFT]: doc }, box: 'mine' })
+  expect(w.fills).toEqual([])
+  expect(w.removes).toEqual([])
 })
