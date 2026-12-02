@@ -2221,8 +2221,11 @@ def _lines_open(root, sid, env) -> str | None:
 
 def _line_told(root, ptr: dict, by) -> None:
     """Packet lr3-standing A2: one line on stderr, how the addressee stands. The line is sent
-    by now, so a fault here says nothing."""
+    by now, so a fault here says nothing; nor is anything said where stderr is closed, since a
+    print to no file goes to stdout, which holds the id alone (review 1, F4)."""
     from . import standing
+    if sys.stderr is None:
+        return
     try:
         print(standing.told(root, ptr, time.time(), by), file=sys.stderr)
     except Exception:                                   # noqa: BLE001 - the id is out

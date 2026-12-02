@@ -50,7 +50,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import os
 import re
 import secrets
@@ -278,7 +277,7 @@ def _route(ptr: dict, verb: str, say: bool = True) -> dict:
     is T and the head opens `for <T's name>: `; else `ptr` itself. A fault routes nothing and,
     with `say`, is said on stderr."""
     h, fault = _answerer(ptr["to"])
-    if fault and say:
+    if fault and say and sys.stderr is not None:    # closed: a print would go to stdout
         print(f"{verb}: {fault}; no line is routed by the map", file=sys.stderr)
     if h is None or same(h, ptr["to"]):
         return ptr
@@ -742,16 +741,16 @@ def _mark(p: Path, folder: str) -> Path:
 def mark_opened(root, lid: str, here: str | None, by=None) -> None:
     """lr3 A3: `line show` run from the addressee's checkout by any process but the sender's
     session (`by`) marks the line opened, once; the pointer is not touched. A closed pointer,
-    or one a take would set aside, gets no mark. Never raises."""
+    or one whose fields `show` withholds, gets no mark. Never raises."""
     try:
         if here is None or not ID.match(lid or ""):
             return
         b = box(root, here)
         for f in OPEN:
             p = (b / f if f else b) / f"{lid}.json"
-            ptr = valid(_load(p), lid, here, from_checkout=False, waits=True,
-                        printed=f in PRINTED)
-            if ptr is None or "closed" in ptr or (by and ptr.get("by") == by):
+            ptr = _load(p)
+            if _withheld(root, f, p, ptr) or "closed" in ptr or not same(ptr["to"], here) \
+                    or (by and ptr.get("by") == by):
                 continue
             os.close(os.open(_mark(p, f), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
             return
@@ -828,22 +827,31 @@ def _aside_why(root, f: str, p: Path, ptr) -> str:
     return why if why in WHYS else "a take would not set it aside now"
 
 
+def _withheld(root, f: str, p: Path, ptr) -> bool:
+    """lr3 A3, review 1's F3: whether `show` keeps a pointer's fields back: one in `aside/`, one
+    not yet printed that a take would set aside, and in a printed folder one whose fields are no
+    pointer's. A printed or closed one was judged at its take; what its sender's checkout is now
+    is not asked."""
+    if f in PRINTED:
+        return _why_not(ptr, p.stem, None, from_checkout=False, printed=True) == NO_POINTER
+    return f == ASIDE or _aside_why(root, f, p, ptr) in WHYS
+
+
 def show(root, lid: str) -> dict | None:
-    """R2: the pointer whole, with its state and, open, its age, or None. lr3 A3: of one set
-    aside, or that `list` reads so, its id, its state and its why, and none of its fields; it
-    hides no good pointer of the same id."""
+    """R2: the pointer whole, with its folder's state and, open, its age, or None. lr3 A3: of
+    one `_withheld`, its id, its state as `list` gives it and its why, and none of its fields;
+    it hides no good pointer of the same id."""
     if not ID.match(lid or ""):
         return None
     aside = None
     for f, p, ptr in _all(root):
         if p.stem != lid:
             continue
-        it = _item(f, p, ptr)
-        if it["state"] != "set aside":
-            return {"state": it["state"], **({"age": it["age"]} if "age" in it else {}),
-                    "pointer": ptr}
+        if not _withheld(root, f, p, ptr):
+            st = _state(f, ptr, os.path.lexists(_mark(p, f)))
+            return {"state": st, **_aged(st, p, ptr, time.time()), "pointer": ptr}
         aside = aside or (f, p, ptr)
-    return None if aside is None else {"id": lid, "state": "set aside",
+    return None if aside is None else {"id": lid, "state": _item(*aside)["state"],
                                        "why": _aside_why(root, *aside)}
 
 
@@ -878,13 +886,13 @@ def open_here(root, t: str, sid=None, now=None) -> dict:
 
 
 def count_line(got: dict) -> str | None:
-    """lr3 A4: `open_here`'s one line, None at a count of nothing."""
+    """lr3 A4: `open_here`'s one line within the hook's share, None at a count of nothing."""
     from . import mod
     if not got["open"] and not got["aside"]:
         return None
-    return (f"lines: {got['open']} requests open here"
-            + (f", the oldest {mod._ago(got['oldest'])}" if got["oldest"] is not None else "")
-            + (f", {got['aside']} set aside" if got["aside"] else "") + f": {LIST}")
+    return _cut(f"lines: {got['open']} requests open here"
+                + (f", the oldest {mod._ago(got['oldest'])}" if got["oldest"] is not None else "")
+                + (f", {got['aside']} set aside" if got["aside"] else "") + f": {LIST}", SHARE - 4)
 
 
 def close(root, t: str, lid: str, how: str, note=None, now=None, by=None) -> tuple:
@@ -959,11 +967,11 @@ def close(root, t: str, lid: str, how: str, note=None, now=None, by=None) -> tup
 
 
 def _sent_at(p: Path, ptr, now: float) -> float | None:
-    """A pointer's `sent` where it is a finite number not past `now`; else its file's time
-    (lr1 N4; review 1's F2, the coordinator's ruling: a `sent` in the future is not trusted)."""
+    """A pointer's `sent` where 0 <= sent <= now, compared before any conversion to a float (an
+    integer past one's range raises there); else its file's time (lr1 N4, its review 1's F2; lr3
+    review 1's F2): no `sent` out of that span is trusted."""
     at = ptr.get("sent") if isinstance(ptr, dict) else None
-    if isinstance(at, (int, float)) and not isinstance(at, bool) and math.isfinite(at) \
-            and at <= now:
+    if isinstance(at, (int, float)) and not isinstance(at, bool) and 0 <= at <= now:
         return at
     try:
         return p.stat().st_mtime

@@ -19,7 +19,7 @@ from claude_session import answers, cli, doctor, gate, hooks, lines, resolver
 from test_in3_line import (SID, call, ctx, forge, results, send, start_payload, state,  # noqa: F401
                            two, worktree)
 from test_lr2_answers import alarm, files, map_file, three, write_map  # noqa: F401
-
+from test_rr5c_lines import KEY, git, intake, pair  # noqa: F401
 
 
 @pytest.fixture(autouse=True)
@@ -515,12 +515,13 @@ def test_a3_show_of_a_set_aside_pointer_prints_no_field(two, capsys, how, why):
     if how == "text":
         p.write_text(secret)
     waiting = shown(capsys, "0123456789ab")                     # before a take, as `list` says it
-    assert waiting["state"] == "set aside" or how in ("elsewhere", "gone")
+    assert waiting == {"id": "0123456789ab", "why": why, "state":
+                       "waiting" if how in ("elsewhere", "gone") else "set aside"}
     call("UserPromptSubmit", alpha)
     assert files_at(alpha, "0123456789ab") == "aside"
     d = shown(capsys, "0123456789ab")
     assert d == {"id": "0123456789ab", "state": "set aside", "why": why}
-    assert marks(alpha) == [] or how == "gone"                  # `list` reads it waiting
+    assert marks(alpha) == []
 
 
 def files_at(co, lid):
@@ -721,6 +722,147 @@ def test_r1_f1_a_stamp_past_a_floats_range_is_no_stamp(two, capsys, name, sign, 
     f.parent.mkdir(parents=True)
     f.write_text('{"at": %s1%s}' % (sign, "0" * zeros))
     assert "idle 3h" in one_line(verb(capsys, "send", str(alpha), "--text", "a word")[2])
+
+
+SENTS = {"huge": HUGE, "neghuge": -HUGE, "neg": -1e308, "minus": -1, "ahead": 1e308,
+         "nan": float("nan"), "inf": float("inf"), "neginf": float("-inf"), "true": True,
+         "str": "x", "none": None}
+MADE = {"session_id": SID, "turns": 3, "context": 9000, "pct_context": 4.5, "pct_turns": 2.0,
+        "ceilings": {"context": 200000, "turns": 150}}
+
+
+@pytest.mark.parametrize("folder", ["", "taken", "again", "closed", "aside"])
+@pytest.mark.parametrize("how", sorted(SENTS))
+def test_r1_f2_no_reader_raises_on_any_sent_and_the_files_time_stands(
+        two, capsys, monkeypatch, how, folder):
+    alpha, beta = two
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", OTHER)
+    sdir = resolver.session_dir(state(), OTHER)
+    sdir.mkdir(parents=True)
+    (sdir / "meter.json").write_text(json.dumps(dict(MADE, session_id=OTHER, at=time.time())))
+    closed = {"closed": {"as": "done", "note": None, "at": 1.0}} if folder == "closed" else {}
+    p = forge(alpha, beta, sent=SENTS[how], **closed)
+    when = time.time() - 5 * HOUR
+    os.utime(p, (when, when))
+    if folder:
+        (p.parent / folder).mkdir()
+        os.rename(p, p.parent / folder / p.name)
+    number = how not in ("true", "str", "none")
+    for part in (("list",), ("list", "--json"), ("show", "0123456789ab")):
+        monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(beta if part[0] == "show" else alpha))
+        rc, out, err = verb(capsys, *part)
+        assert rc == 0 and "0123456789ab" in out
+        if number and folder in ("", "taken", "again"):
+            assert "5h" in out
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(alpha))
+    capsys.readouterr()
+    assert cli.main(["status"]) == 0
+    want = COUNT.format(1, "5h") if number and folder in ("", "taken", "again") else None
+    out = capsys.readouterr().out.splitlines()
+    assert want is None or want in out
+    said = ctx(call("PostToolUse", alpha)) + ctx(call("PostToolUse", alpha))
+    assert want is None or want in said
+    lines.prune(state(), time.time())
+
+
+def test_r1_f2_a_sent_within_0_and_now_is_used_and_no_other(tmp_path):
+    p = tmp_path / "x.json"
+    p.write_text("{}")
+    os.utime(p, (5000, 5000))
+    for sent, want in ((0, 0), (1.5, 1.5), (9000, 9000), (9000.5, 5000), (-0.5, 5000),
+                       *((v, 5000) for v in SENTS.values())):
+        assert lines._sent_at(p, {"sent": sent}, 9000) == want
+
+
+@pytest.mark.parametrize("event", ["UserPromptSubmit", "PostToolUse"])
+def test_r1_f2_the_count_line_is_within_its_share_beside_three_gate_results(two, event):
+    alpha, beta = two
+    forge(alpha, beta, sent=-1e308)
+    assert "0123456789ab" in ctx(call("UserPromptSubmit", alpha))
+    for r in results(3, repo="/r/" + "x" * 40, log="/s/" + "y" * 60):
+        gate.inbox_write(state(), SID, r)
+    out = call(event, alpha)
+    assert "lines: 1 requests open here" in ctx(out) and len(json.dumps(out)) <= hooks.MAX_OUT
+    assert len(lines.count_line({"open": HUGE, "oldest": 1e308, "aside": HUGE})) <= lines.SHARE - 4
+
+
+def _moved(beta):
+    from claude_session import records
+    shutil.move(str(beta), f"{beta}-moved")
+    records.reset()
+
+
+def _unset(beta):
+    from claude_session import records
+    git(beta, "config", "--unset", KEY)
+    records.reset()
+
+
+@pytest.mark.parametrize("become", [_moved, _unset])
+@pytest.mark.parametrize("folder", ["taken", "again", "closed"])
+def test_r1_f3_a_printed_one_is_shown_whole_whatever_its_senders_checkout_becomes(
+        pair, capsys, become, folder):
+    alpha, beta, rec = pair
+    lid = lines.send(state(), str(alpha), str(intake(rec)), str(beta), by=OTHER)
+    ptr = files(alpha)[lid][1]
+    for _ in range(2 if folder == "again" else 1):
+        assert lid in ctx(call("SessionStart", alpha))
+    if folder == "closed":
+        lines.close(state(), str(alpha), lid, "done")
+        ptr = files(alpha)[lid][1]
+    assert files(alpha)[lid][0] == folder
+    become(beta)
+    d = shown(capsys, lid)                                      # run at the addressee
+    ptr.pop("by")
+    assert d["pointer"] == ptr and "why" not in d
+    assert d["state"] == ("closed as done" if folder == "closed" else "opened")
+    assert marks(alpha) == ([] if folder == "closed" else [f"{lid}.opened"])
+
+
+def test_r1_f3_a_printed_one_reads_its_folders_state_away_from_the_addressee(
+        pair, capsys, monkeypatch, tmp_path):
+    alpha, beta, rec = pair
+    lid = lines.send(state(), str(alpha), str(intake(rec)), str(beta))
+    call("UserPromptSubmit", alpha)
+    _moved(beta)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
+    d = shown(capsys, lid)
+    assert d["state"] == "taken" and d["age"] == "0s" and d["pointer"]["id"] == lid
+
+
+@pytest.mark.parametrize("become,why", [(_moved, "its sender is gone"),
+                                        (_unset, "its file is outside")])
+def test_r1_f3_one_not_yet_printed_that_a_take_would_set_aside_prints_no_field(
+        pair, capsys, become, why):
+    alpha, beta, rec = pair
+    lid = lines.send(state(), str(alpha), str(intake(rec)), str(beta))
+    become(beta)
+    d = shown(capsys, lid)
+    assert set(d) == {"id", "state", "why"} and d["why"] == why and marks(alpha) == []
+    call("UserPromptSubmit", alpha)
+    assert files_at(alpha, lid) == "aside"
+    assert shown(capsys, lid) == {"id": lid, "state": "set aside", "why": why}
+
+
+def test_r1_f3_one_in_a_printed_folder_that_is_no_pointer_prints_no_field(two, capsys):
+    alpha, beta = two
+    p = forge(alpha, beta, id="another", head="words nobody vouched for")
+    (p.parent / "taken").mkdir()
+    os.rename(p, p.parent / "taken" / p.name)
+    assert shown(capsys, "0123456789ab") == {"id": "0123456789ab", "state": "set aside",
+                                             "why": "no pointer"}
+
+
+@pytest.mark.parametrize("how", ["state", "fault"])
+def test_r1_f4_with_stderr_closed_stdout_is_the_id_alone(three, how):
+    alpha, beta, gamma = three
+    if how == "fault":
+        _break("tab")
+    code = ("import sys; from claude_session import cli; "
+            f"sys.exit(cli.main(['line', 'send', {str(alpha)!r}, '--text', 'a word']))")
+    p = subprocess.run(["/bin/sh", "-c", 'exec "$0" -c "$1" 2>&-', sys.executable, code],
+                       stdout=subprocess.PIPE, text=True, cwd=beta)
+    assert p.returncode == 0 and lines.ID.match(p.stdout[:-1]) and len(p.stdout) == 13
 
 
 @pytest.fixture
