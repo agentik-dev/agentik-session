@@ -21,6 +21,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SID = "cli-sess-0000-1111-2222"
 OPUS = "claude-opus-5-5"
 FOUR = ("window", "ceilings", "window_source", "limits_source")
+# sw1 W1: a role on 180k and 400k whose declared model has no marker, so a session that names
+# `claude-opus-5-5` starts on the table's 200k and the engine's measure moves it.
+PLAIN = "security-review"
 
 
 @pytest.fixture
@@ -136,10 +139,10 @@ def test_a1_owners_test_orchestrator_opus(repo, tmp_path, monkeypatch):
     monkeypatch.setenv("CLAUDE_SESSION_MODEL", OPUS)
     tp = transcript(tmp_path, (OPUS, 150000))
     start(repo, tp)
-    assert_resolved(200000, 180000, f"session:{OPUS}")
+    assert_resolved(1000000, 400000, "declared:opus[1m]")     # sw1 W1: the declared mark
 
     assert measured(1000000)[0] == 0
-    assert_resolved(1000000, 400000, "engine:1000000")
+    assert_resolved(1000000, 400000)            # sw1 W1: on 1M already, rewindow moves nothing
     s = session()
     assert s["ceilings"] == {"context": 400000, "turns": 400}
     assert s["limits_source"] == "role:orchestrator-opus window:1000000"
@@ -183,11 +186,11 @@ def test_a3_no_reading_is_todays(repo, tmp_path, monkeypatch):
     tool(repo, tp)
     d = doc()
     s = d["session"]
-    assert s["window"] == 200000 and s["ceilings"] == {"context": 180000, "turns": 400}
-    assert s["window_source"] == f"session:{OPUS}"
-    assert s["limits_source"] == "role:orchestrator-opus window:200000"
+    assert s["window"] == 1000000 and s["ceilings"] == {"context": 400000, "turns": 400}
+    assert s["window_source"] == "declared:opus[1m]"           # sw1 W1: the declared mark
+    assert s["limits_source"] == "role:orchestrator-opus window:1000000"
     assert s["windows"]["1m"]["context"] == 400000 and s["windows"]["200k"]["context"] == 180000
-    assert_meter(200000, 180000, 83.3, f"session:{OPUS}")
+    assert_meter(1000000, 400000, 37.5, "declared:opus[1m]")
     text = (sdir() / "resolved.json").read_text() + (sdir() / "meter.json").read_text()
     assert "engine:" not in text
     assert "engine:context.window" not in [i["path"] for i in d["provider"]["inputs"]]
@@ -255,7 +258,7 @@ def test_a4_a_torn_file_lets_the_meter_read_the_table(repo, tmp_path, monkeypatc
     start(repo, tp)
     (sdir() / models.MEASURE).write_text(text)
     tool(repo, tp)
-    assert_meter(200000, 180000, 10.0, f"session:{OPUS}")
+    assert_meter(1000000, 400000, 4.5, "declared:opus[1m]")     # sw1 W1: the declared mark
 
 
 # ---- A5: the rest decides nothing ------------------------------------------------------
@@ -370,7 +373,8 @@ def test_a8_the_control_with_no_reading_flaps(repo, tmp_path, monkeypatch):
 # ---- A9: the race ----------------------------------------------------------------------
 
 def resolved_now(repo, **kw):
-    return resolver.resolve(repo, SID, env(), profile="orchestrator-opus", session_model=OPUS,
+    """sw1 W1: a role whose declared model has no marker, so the table's answer is 200k."""
+    return resolver.resolve(repo, SID, env(), profile="security-review", session_model=OPUS,
                             session_model_source="payload", **kw)
 
 
@@ -496,7 +500,7 @@ def test_a9_a_failed_rewind_is_silent(repo, monkeypatch, text):
 @pytest.mark.parametrize("window,ceiling", [(32000, 180000), (999999, 180000),
                                             (1000000, 400000), (2000000, 400000)])
 def test_a10_the_classes(repo, tmp_path, monkeypatch, window, ceiling):
-    monkeypatch.setenv("CLAUDE_SESSION_PROFILE", "orchestrator-opus")
+    monkeypatch.setenv("CLAUDE_SESSION_PROFILE", PLAIN)
     monkeypatch.setenv("CLAUDE_SESSION_MODEL", OPUS)
     tp = transcript(tmp_path, (OPUS, 18000))
     start(repo, tp)
@@ -511,7 +515,7 @@ def test_a10_the_classes(repo, tmp_path, monkeypatch, window, ceiling):
 # ---- A11: the twin ---------------------------------------------------------------------
 
 def test_a11_the_twin(repo, monkeypatch):
-    monkeypatch.setenv("CLAUDE_SESSION_PROFILE", "orchestrator-opus")
+    monkeypatch.setenv("CLAUDE_SESSION_PROFILE", PLAIN)
     monkeypatch.setenv("CLAUDE_SESSION_MODEL", OPUS)
     monkeypatch.chdir(repo)
     start(repo)
@@ -530,7 +534,7 @@ def test_a11_the_twin(repo, monkeypatch):
     assert rc == 0, err
     rows = next((repo / "charters").glob("*.md")).read_text().splitlines()
     # packet b1 R4: the budget row holds no figure; the window row reads the rewound file
-    assert "| budget | profile orchestrator-opus; the meter's CHECKPOINT line ends the sitting |" in rows
+    assert f"| budget | profile {PLAIN}; the meter's CHECKPOINT line ends the sitting |" in rows
     assert "| window | 1000k |" in rows
     rc, out, err = run("config", "show", "--resolved")
     assert rc == 0, err
@@ -662,7 +666,7 @@ def twins():
 
 
 def test_f1_a_failure_between_the_twins_converges_through_the_cli(repo, monkeypatch):
-    monkeypatch.setenv("CLAUDE_SESSION_PROFILE", "orchestrator-opus")
+    monkeypatch.setenv("CLAUDE_SESSION_PROFILE", PLAIN)
     monkeypatch.setenv("CLAUDE_SESSION_MODEL", OPUS)
     start(repo)
     twin = sdir() / "resolved.yaml"
@@ -831,10 +835,11 @@ def test_f3_the_bound_is_shorter_than_the_modules_own():
 
 
 def test_f4_a_wider_window_clears_the_latch_and_the_next_crossing_speaks(repo, tmp_path, monkeypatch):
-    monkeypatch.setenv("CLAUDE_SESSION_PROFILE", "orchestrator-opus")
+    monkeypatch.setenv("CLAUDE_SESSION_PROFILE", PLAIN)
     monkeypatch.setenv("CLAUDE_SESSION_MODEL", OPUS)
     tp = transcript(tmp_path, (OPUS, 150000))
     start(repo, tp)
+    assert measured(200000)[0] == 0                     # sw1 W2: a guessed window holds it
     assert "CHECKPOINT" in said(tool(repo, tp))         # 83.3% of 180000: the first crossing
     assert meter.load(sdir())["signal"]["crossed"] is True
     assert measured(1000000)[0] == 0

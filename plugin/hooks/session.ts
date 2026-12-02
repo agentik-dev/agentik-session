@@ -2,9 +2,10 @@
 // above the prompt. At session.start it runs `agentik-session mod start` (5 s), which writes
 // mod.json and prints the session's directory; the band reads meter.json and respawn.json
 // there (and measure.json's window, packet S41) and draws one line, and admission's
-// band.json a second (packet S27b). It writes no file, keeps no figure a decision reads,
-// and needs no sibling plugin. The classic hooks in hooks.json decide everything; this
-// only shows.
+// band.json a second (packet S27b). It keeps no figure a decision reads and needs no
+// sibling plugin. The classic hooks in hooks.json decide everything; this only shows. Its
+// one file is draft.json (packet sd1-draft-hold): the prompt box's unsent text, which the
+// launcher holds a respawn for and a chain's successor restores.
 //
 // It is the plugin's one module (2.1.296 loads one per plugin and one unmatched hook per
 // event), and it carries admission's code too, under its own heading below (packet S25
@@ -565,12 +566,138 @@ let dir = ''
 let lanes = ''           // the API lane's live folder for this session, as `mod start` prints it
 let tries = 0
 
+// ---- The draft (packet sd1-draft-hold) ----
+// D1: `draft.json`, `{at, length, text}`, `at` in epoch seconds as activity.json's, in the
+// session's folder (0700, the classic hooks' make): written from the box at most once a
+// second while typing, the last edit of a burst by one trailing write, always on the edit
+// that empties it; removed at a submit. D3: a chain's successor fills its box from the
+// predecessor's file, which `mod start` names, once, where it holds text and is under a day.
+// Fix of review 1: the hooks never wait on the disk (F2): each box event takes the next
+// number and puts its disk call on one serial chain, after `next` has answered, and returns;
+// a call whose number is no longer the last is a no-op, so no write lands after a submit or a
+// clear (F1), and a throttled write waiting for its second dies with the next event.
+const DRAFT = 'draft.json'
+const DRAFT_EVERY_MS = 1000
+const DRAFT_DAY_MS = 86400 * 1000
+export const DRAFT_RESTORED = 'session: your unsent prompt from the last sitting is back in the box'
+let draftAt = -Infinity  // the last write's time, ms
+let draftLen = 0         // and its length: an empty box writes only over text
+let draftSeq = 0         // the last box event's number; a disk call of an older one is a no-op
+let draftNext: { seq: number, text: string } | null = null   // a throttled edit, for the trailing write
+let draftFlushing = false
+let draftChain: Promise<void> = Promise.resolve()   // the disk calls, one at a time, in order
+let draftFrom = ''       // the predecessor's draft.json, while it waits to be restored
+let draftMade = false    // the file this session wrote is private already (since its last remove)
+let heldAt = ''          // the chain home's held.json, as `mod start` prints it in a chain
+let draftTries = 0
+
+// One disk call after the ones before it; its fault is swallowed and never stops the next.
+function draftQueue(op: () => Promise<void>): void {
+  draftChain = draftChain.then(op).catch(() => { /* the next event writes */ })
+}
+
+async function draftWrite($: EngineInterface, seq: number, text: string): Promise<void> {
+  if (!dir || seq !== draftSeq) return
+  const now = Number(await $.clock.now())
+  if (seq !== draftSeq) return              // a later event spoke while the clock answered
+  draftAt = now
+  draftLen = text.length
+  await $.fs.write(`${dir}/${DRAFT}`, JSON.stringify({ at: now / 1000, length: text.length, text }) + '\n')
+  // Fix of review 1, O: D1's 0600. The engine's write takes no mode, so the file one makes is
+  // narrowed by `mod private`, once a file, after its write and never waited on.
+  if (!draftMade && sid) {
+    draftMade = true
+    void runTool($, [TOOL, 'mod', 'private', '--session', sid], { timeoutMs: EVERY_MS })
+      .catch(() => { draftMade = false })
+  }
+}
+
+// Fix of review 1, O: the launcher's hold for a draft is said in its chain's held.json
+// (S37 ruling 2), never the terminal; the band names it where it names this session.
+export const heldWord = (held: string | null, session: string): string | null => {
+  let d: any = null
+  try { d = held === null ? null : obj(JSON.parse(held)) } catch { d = null }
+  return session && d && d.reason === 'draft' && d.session === session ? 'respawn held: draft' : null
+}
+
+// A box event: takes the next number at once, before any await, and queues its call.
+function draftSaw($: EngineInterface, text: unknown): void {
+  if (typeof text !== 'string' || !dir) return
+  const seq = ++draftSeq
+  draftNext = null
+  draftQueue(async () => {
+    if (seq !== draftSeq) return
+    if (text.length === 0 && draftLen === 0) return
+    const now = Number(await $.clock.now())
+    if (seq !== draftSeq) return
+    if (text.length === 0 || !(now - draftAt < DRAFT_EVERY_MS)) return draftWrite($, seq, text)
+    draftNext = { seq, text }
+    if (draftFlushing) return
+    draftFlushing = true
+    const wait = Math.max(0, DRAFT_EVERY_MS - (now - draftAt))
+    void (async () => {
+      try { await $.clock.sleep(wait) } catch { /* the next edit writes */ } finally { draftFlushing = false }
+      const last = draftNext
+      draftNext = null
+      if (last !== null) draftQueue(() => draftWrite($, last.seq, last.text))
+    })()
+  })
+}
+
+// A submit: the next number, so no write queued or throttled before it lands; then the remove.
+function draftGone($: EngineInterface): void {
+  draftSeq += 1
+  draftNext = null
+  draftQueue(async () => {
+    draftLen = 0
+    draftAt = -Infinity
+    draftMade = false
+    if (dir) await $.fs.remove(`${dir}/${DRAFT}`)
+  })
+}
+
+// D3: one try a tick while the box cannot take it or holds the person's own text, up to
+// MAX_TRIES; an empty, unreadable or old file is left where it is and never tried again.
+async function restore($: EngineInterface): Promise<void> {
+  const path = draftFrom
+  if (!path) return
+  draftTries += 1
+  if (draftTries > MAX_TRIES) { draftFrom = ''; return }
+  let d: any = null
+  try { d = JSON.parse(String(await $.fs.read(path))) } catch { d = null }
+  const text = typeof d?.text === 'string' ? d.text : ''
+  const at = num(d?.at)
+  const length = num(d?.length)
+  const now = Number(await $.clock.now())
+  if (!text || length === null || length <= 0 || at === null || !(now - at * 1000 <= DRAFT_DAY_MS)) {
+    draftFrom = ''
+    return
+  }
+  let box = ''
+  try { box = String((await $.prompt.read())?.text ?? '') } catch { box = '' }
+  if (box) return
+  const f: any = await $.prompt.fill({ text, mode: 'replace' })
+  if (f?.isFilled !== true) return
+  draftFrom = ''
+  try { $.ui.toast(DRAFT_RESTORED) } catch { /* the box holds it either way */ }
+  await $.fs.remove(path)
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const r = await next(e)
     dir = ''
     lanes = ''
     tries = 0
+    draftFrom = ''
+    draftSeq += 1                     // a call queued before this start is a no-op
+    draftMade = false
+    heldAt = ''
+    draftFlushing = false
+    draftNext = null
+    draftTries = 0
+    draftLen = 0
+    draftAt = -Infinity
     try {
       try { sid = String(await $.session.id()) } catch { sid = '' }
       // The classic SessionStart hook may make the session dir after this hook has run (fix
@@ -584,16 +711,22 @@ export const register: Register = on => {
           const out = JSON.parse(String(p?.stdout ?? ''))
           dir = String(out.dir ?? '')
           lanes = typeof out.api === 'string' && out.api.startsWith('/') ? out.api : ''
+          heldAt = typeof out.held === 'string' && out.held.startsWith('/') ? out.held : ''
+          if (dir && typeof out.draft === 'string' && out.draft.startsWith('/')) draftFrom = out.draft
         } catch { dir = ''; lanes = '' }
       }
+      const fill = async (): Promise<void> => {
+        try { await restore($) } catch { /* the next tick */ }
+      }
       await start()
+      await fill()
       await $.ui.invalidate('ui.render')
       void (async () => {
         for (;;) {
           // A refused sleep ends the loop: nothing is left to pace on, and a clock that refuses
           // at once would spin. A refused redraw does not: the next tick tries again (S50).
           try { await $.clock.sleep(EVERY_MS) } catch { return }
-          try { await start(); await $.ui.invalidate('ui.render') } catch { /* the next tick */ }
+          try { await start(); await fill(); await $.ui.invalidate('ui.render') } catch { /* the next tick */ }
         }
       })()
     } catch { /* the band's failure skips neither admission's part nor the answer */ }
@@ -611,6 +744,7 @@ export const register: Register = on => {
           const out = JSON.parse(String(p?.stdout ?? ''))
           dir = String(out.dir ?? '')
           lanes = typeof out.api === 'string' && out.api.startsWith('/') ? out.api : ''
+          heldAt = typeof out.held === 'string' && out.held.startsWith('/') ? out.held : ''
         } catch { dir = ''; lanes = '' }
       }
       await $.ui.invalidate('ui.render')
@@ -642,6 +776,11 @@ export const register: Register = on => {
         try { confirm = String(await $.fs.read(`${dir}/respawn-main.json`)) } catch { confirm = null }
         respawn = respawnWord(marker, confirm)
       }
+      if (heldAt) {
+        let held: string | null = null
+        try { held = String(await $.fs.read(heldAt)) } catch { held = null }
+        respawn = heldWord(held, /\/sessions\/([^/]+)\/?$/.exec(dir)?.[1] ?? '') ?? respawn
+      }
       let limited: string | null = null
       let ended: string | null = null
       try { limited = String(await $.fs.read(`${dir}/limited.json`)) } catch { limited = null }
@@ -663,6 +802,25 @@ export const register: Register = on => {
     const kids: any[] = rows.map(l => ({ type: 'Text', props: {}, children: [clip(l, columns)] }))
     if (below && typeof below === 'object' && below.type !== 'engine') kids.push(below)
     return { type: 'Box', props: { flexDirection: 'column' }, children: kids }
+  })
+
+  // ---- The draft's three hooks (sd1-draft-hold D1): `next` first, every fault swallowed ----
+  on('prompt.edit', async ($, e, next) => {
+    const r: any = await next(e)
+    try { draftSaw($, r?.text) } catch { /* the box is the engine's either way */ }
+    return r
+  })
+  on('prompt.change', async ($, e, next) => {
+    const r = await next(e)
+    try { draftSaw($, (e as any)?.text) } catch { /* as above */ }
+    return r
+  })
+  on('prompt.submit', async ($, e, next) => {
+    const r = await next(e)
+    try {
+      if ((e as any)?.origin?.kind !== 'plugin') draftGone($)   // another plugin's send leaves the box
+    } catch { /* as above */ }
+    return r
   })
 
   // ---- Admission's other four hooks (above: its part of session.start and turn.complete) ----

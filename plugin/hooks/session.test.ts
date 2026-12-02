@@ -1,7 +1,7 @@
 // The band's offline tests (mod-r1 §7 criterion 6, packet M1 ruling 7), run by
 // `claude plugin test plugin`, which runs no model: the host's process, files and clock faked.
 import { test, expect } from 'claude-code/testing'
-import { register, admissionLine, mixPart, subCount, spendPart } from './session'
+import { register, admissionLine, mixPart, subCount, spendPart, DRAFT_RESTORED, heldWord } from './session'
 
 const DIR = '/state/sessions/sess-1'
 const NOW = Date.parse('2026-10-12T12:00:00+00:00')
@@ -975,3 +975,283 @@ for (const [name, text] of SPEND_TORN) {
     expect((await spendBand(t, on, files, [entry('spend.json')], [entry('f1.json')]))[1]).toBe(SPEND_LINE3)
   })
 }
+
+// ---- Packet sd1-draft-hold: the box's draft (D1) and its restore at a successor's start (D3) ----
+const DRAFT_FILE = `${DIR}/draft.json`
+const PREV_DRAFT = '/state/sessions/sess-0/draft.json'
+type Gate = { p: Promise<void>, go: () => void }
+const gate = (): Gate => { let go: () => void = () => {}; const p = new Promise<void>(r => { go = r }); return { p, go } }
+// The box's world: `log` is the disk's calls in the order they land; `clock` is the engine's
+// time, `nowGate` holds the next clock.now, `writeGate` the next write; `sleeps` are the
+// draft's own waits (a second or less), each let go by hand; `hangWrite` and `hangRemove`
+// stall the disk for good.
+type Box = { writes: any[], removes: string[], fills: any[], toasts: string[], log: string[],
+             runs: string[][], clock: number, nowGate: Gate | null, writeGate: Gate | null,
+             sleeps: Array<{ ms: number, go: () => void }>, hangWrite: boolean, hangRemove: boolean }
+const draftWorld = async (t: any, on: any, opts: { draft?: string, files?: Record<string, string>,
+                          failWrite?: boolean, failRemove?: boolean, box?: string, held?: string } = {}): Promise<Box> => {
+  const w: Box = { writes: [], removes: [], fills: [], toasts: [], log: [], runs: [], clock: NOW,
+                   nowGate: null, writeGate: null, sleeps: [], hangWrite: false, hangRemove: false }
+  const files = opts.files ?? {}
+  on('session.start', ($: any, e: any) => e)
+  on('session.id', () => ({ value: 'sess-1' }))
+  on('process.run', ($: any, e: any) => {
+    w.runs.push(e.argv ?? e.command ?? [])
+    return { value: { code: 0, stdout: JSON.stringify({ dir: DIR, ...(opts.draft ? { draft: opts.draft } : {}),
+                                                        ...(opts.held ? { held: opts.held } : {}) }), stderr: '' } }
+  })
+  on('fs.read', ($: any, e: any) => {
+    if (!(e.path in files)) throw new Error(`ENOENT ${e.path}`)
+    return { value: files[e.path] }
+  })
+  on('fs.write', async ($: any, e: any) => {
+    if (w.hangWrite) await new Promise(() => {})
+    if (w.writeGate) { const g = w.writeGate; w.writeGate = null; await g.p }
+    if (opts.failWrite) throw new Error('EACCES')
+    const doc = JSON.parse(e.text)
+    w.writes.push({ path: e.path, doc })
+    w.log.push(`write ${doc.text}`)
+    return { value: undefined }
+  })
+  on('fs.remove', async ($: any, e: any) => {
+    if (w.hangRemove) await new Promise(() => {})
+    if (opts.failRemove) throw new Error('EACCES')
+    w.removes.push(e.path)
+    w.log.push(`remove ${e.path}`)
+    return { value: undefined }
+  })
+  on('prompt.read', () => ({ value: { text: opts.box ?? '', cursor: 0 } }))
+  on('prompt.fill', ($: any, e: any) => { w.fills.push({ text: e.text, mode: e.mode }); return { isFilled: true } })
+  on('ui.toast', ($: any, e: any) => { w.toasts.push(e.text); return { value: undefined } })
+  on('prompt.edit', ($: any, e: any) => {
+    const text = e.text.slice(0, e.start) + e.inputText + e.text.slice(e.end)
+    return { text, cursor: e.start + e.inputText.length }
+  })
+  on('prompt.change', ($: any, e: any) => ({ text: e.text }))
+  on('prompt.submit', ($: any, e: any) => ({ text: e.text }))
+  on('clock.now', async () => {
+    if (w.nowGate) { const g = w.nowGate; w.nowGate = null; await g.p }
+    return { value: w.clock }
+  })
+  on('clock.sleep', ($: any, e: any) => new Promise<any>(r => {
+    if (!(e.ms <= 1000)) return          // the band's and admission's ticks: never
+    w.sleeps.push({ ms: e.ms, go: () => r({ value: undefined }) })
+  }))
+  on('ui.invalidate', () => ({ value: undefined }))
+  await t.session.start({ cwd: '/repo' })
+  return w
+}
+const type = (text: string, inputText: string, start = text.length, end = text.length) =>
+  ({ origin: { kind: 'composer' }, text, cursor: start, start, end, inputText })
+// The disk's calls run after the hook has answered: a test lets them land before it looks.
+const settle = () => new Promise(r => setTimeout(r, 20))
+const within = (p: Promise<any>, ms: number) =>
+  Promise.race([p.then(() => 'answered'), new Promise(r => setTimeout(() => r('waiting'), ms))])
+
+test('sd1 D1: an edit writes draft.json from the box next gives', async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  const r: any = await t.prompt.edit(type('', 'h'))
+  expect(r.text).toBe('h')
+  await settle()
+  expect(w.writes).toEqual([{ path: DRAFT_FILE, doc: { at: NOW / 1000, length: 1, text: 'h' } }])
+})
+
+test('sd1 D1: a second edit inside a second waits; the edit that empties the box writes at once', async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  await t.prompt.edit(type('', 'h'))
+  await settle()
+  await t.prompt.edit(type('h', 'i'))
+  await settle()
+  expect(w.writes.length).toBe(1)
+  await t.prompt.edit(type('hi', '', 0, 2))
+  await settle()
+  expect(w.writes.map((x: any) => x.doc.length)).toEqual([1, 0])
+  w.sleeps.forEach(x => x.go())          // the trailing write the clear cancelled stays a no-op
+  await settle()
+  expect(w.log).toEqual(['write h', 'write '])
+})
+
+test('sd1 D1: the trailing write lands the last edit of a burst at the second', async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  await t.prompt.edit(type('', 'h'))
+  await settle()
+  w.clock = NOW + 300
+  await t.prompt.edit(type('h', 'i'))
+  await settle()
+  await t.prompt.edit(type('hi', '!'))
+  await settle()
+  expect(w.sleeps.filter(x => x.ms === 700).length).toBe(1)   // one trailing write, at the second
+  w.clock = NOW + 1000
+  w.sleeps.filter(x => x.ms === 700).forEach(x => x.go())
+  await settle()
+  expect(w.log).toEqual(['write h', 'write hi!'])
+})
+
+test('sd1 D1: a change of the box writes too', async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  await t.prompt.change({ text: 'from history' })
+  await settle()
+  expect(w.writes).toEqual([{ path: DRAFT_FILE, doc: { at: NOW / 1000, length: 12, text: 'from history' } }])
+})
+
+test('sd1 D1: a submit removes the file, and the box it empties writes nothing after', async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  await t.prompt.edit(type('', 'h'))
+  await t.prompt.submit({ text: 'h', origin: { kind: 'composer' } })
+  await settle()
+  expect(w.removes).toEqual([DRAFT_FILE])
+  await t.prompt.change({ text: '' })
+  await settle()
+  expect(w.log).toEqual([`remove ${DRAFT_FILE}`])
+})
+
+test('sd1 D1: a fault leaves the box', async (t: any, on: any) => {
+  await draftWorld(t, on, { failWrite: true, failRemove: true })
+  const r: any = await t.prompt.edit(type('ab', 'c'))
+  expect(r).toEqual({ text: 'abc', cursor: 3 })
+  const s: any = await t.prompt.submit({ text: 'abc', origin: { kind: 'composer' } })
+  expect(s.text).toBe('abc')
+})
+
+// Fix of review 1, F1: no write lands after a submit or a clear.
+test('sd1 F1: a submit while the trailing write waits on the clock: the remove is the last word', async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  await t.prompt.edit(type('', 'h'))
+  await settle()
+  w.clock = NOW + 300
+  await t.prompt.edit(type('h', 'i'))
+  await settle()
+  const held = gate()
+  w.nowGate = held                       // the trailing write's clock.now waits
+  w.sleeps.filter(x => x.ms === 700).forEach(x => x.go())
+  await settle()
+  await t.prompt.submit({ text: 'hi', origin: { kind: 'composer' } })
+  held.go()
+  await settle()
+  expect(w.log).toEqual(['write h', `remove ${DRAFT_FILE}`])
+})
+
+test('sd1 F1: a clear while the trailing write waits: the empty box is the last word', async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  await t.prompt.edit(type('', 's'))
+  await settle()
+  w.clock = NOW + 300
+  await t.prompt.edit(type('s', 'k'))
+  await settle()
+  const held = gate()
+  w.nowGate = held
+  w.sleeps.filter(x => x.ms === 700).forEach(x => x.go())
+  await settle()
+  await t.prompt.change({ text: '' })
+  held.go()
+  await settle()
+  expect(w.log).toEqual(['write s', 'write '])
+})
+
+test('sd1 F1: a write already on the disk when the submit comes lands before the remove', async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  const held = gate()
+  w.writeGate = held
+  await t.prompt.edit(type('', 'h'))
+  await settle()
+  await t.prompt.submit({ text: 'h', origin: { kind: 'composer' } })
+  await settle()
+  expect(w.log).toEqual([])
+  held.go()
+  await settle()
+  expect(w.log).toEqual(['write h', `remove ${DRAFT_FILE}`])
+})
+
+// Fix of review 1, F2: the prompt hooks never wait on the disk.
+test('sd1 F2: a stalled write: the edit answers within 50 ms', async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  w.hangWrite = true
+  expect(await within(t.prompt.edit(type('ab', 'c')), 50)).toBe('answered')
+  expect(await within(t.prompt.change({ text: 'abcd' }), 50)).toBe('answered')
+})
+
+test('sd1 F2: a stalled remove: the submit answers within 50 ms', async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  await t.prompt.edit(type('', 'x'))
+  await settle()
+  w.hangRemove = true
+  expect(await within(t.prompt.submit({ text: 'x', origin: { kind: 'composer' } }), 50)).toBe('answered')
+})
+
+test('sd1 F2: a stalled clock: the edit answers within 50 ms', async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  w.nowGate = gate()
+  expect(await within(t.prompt.edit(type('', 'h')), 50)).toBe('answered')
+})
+
+// Fix of review 1, O: D1's 0600, and the hold said through the state.
+test('sd1 O: the write that makes the file runs mod private, once a file', async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  const before = w.runs.length
+  const priv = () => w.runs.slice(before).filter((a: string[]) => a[1] === 'mod' && a[2] === 'private')
+  await t.prompt.change({ text: 'a' })
+  await settle()
+  w.clock = NOW + 2000
+  await t.prompt.change({ text: 'ab' })
+  await settle()
+  expect(priv().map((a: string[]) => a.slice(1))).toEqual([['mod', 'private', '--session', 'sess-1']])
+  await t.prompt.submit({ text: 'ab', origin: { kind: 'composer' } })
+  await settle()
+  w.clock = NOW + 4000
+  await t.prompt.change({ text: 'c' })
+  await settle()
+  expect(priv().length).toBe(2)
+})
+
+const HELD_JSON = '/state/respawn/c1/held.json'
+test("sd1 O: the band names the launcher's hold for this session's draft", async (t: any, on: any) => {
+  const files = { [`${DIR}/meter.json`]: METER,
+                  [HELD_JSON]: JSON.stringify({ reason: 'draft', since: NOW / 1000, session: 'sess-1' }) }
+  await draftWorld(t, on, { files, held: HELD_JSON })
+  const tree: any = await t.ui.render(PROPS(120))
+  expect(tree.children[0].children[0]).toBe('session: ctx 62% · turns 31% · notice · respawn held: draft')
+})
+
+test('sd1 O: heldWord names a draft hold of this session alone', () => {
+  const doc = (reason: string, session: string) => JSON.stringify({ reason, since: 1, session })
+  expect(heldWord(doc('draft', 'sess-1'), 'sess-1')).toBe('respawn held: draft')
+  expect(heldWord(doc('draft', 'sess-2'), 'sess-1')).toBe(null)
+  expect(heldWord(doc('not-main', 'sess-1'), 'sess-1')).toBe(null)
+  expect(heldWord(null, 'sess-1')).toBe(null)
+  expect(heldWord('{', 'sess-1')).toBe(null)
+  expect(heldWord(doc('draft', ''), '')).toBe(null)
+})
+
+test("sd1 D3: a successor's start fills the box from its predecessor's file", async (t: any, on: any) => {
+  const doc = JSON.stringify({ at: NOW / 1000 - 60, length: 5, text: 'hello' })
+  const w = await draftWorld(t, on, { draft: PREV_DRAFT, files: { [PREV_DRAFT]: doc } })
+  expect(w.fills).toEqual([{ text: 'hello', mode: 'replace' }])
+  expect(w.toasts).toEqual([DRAFT_RESTORED])
+  expect(w.removes).toEqual([PREV_DRAFT])
+})
+
+test('sd1 D3: a draft older than a day is not restored', async (t: any, on: any) => {
+  const doc = JSON.stringify({ at: NOW / 1000 - 2 * 86400, length: 5, text: 'hello' })
+  const w = await draftWorld(t, on, { draft: PREV_DRAFT, files: { [PREV_DRAFT]: doc } })
+  expect(w.fills).toEqual([])
+  expect(w.toasts).toEqual([])
+  expect(w.removes).toEqual([])
+})
+
+test('sd1 D3: no draft named fills nothing', async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  expect(w.fills).toEqual([])
+})
+
+test('sd1 D3: an empty draft fills nothing', async (t: any, on: any) => {
+  const empty = JSON.stringify({ at: NOW / 1000, length: 0, text: '' })
+  const w = await draftWorld(t, on, { draft: PREV_DRAFT, files: { [PREV_DRAFT]: empty } })
+  expect(w.fills).toEqual([])
+})
+
+test("sd1 D3: a box that holds the person's own text is not overwritten", async (t: any, on: any) => {
+  const doc = JSON.stringify({ at: NOW / 1000 - 60, length: 5, text: 'hello' })
+  const w = await draftWorld(t, on, { draft: PREV_DRAFT, files: { [PREV_DRAFT]: doc }, box: 'mine' })
+  expect(w.fills).toEqual([])
+  expect(w.removes).toEqual([])
+})

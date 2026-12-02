@@ -204,9 +204,21 @@ def _module_lines():
     return [(f.name, ln) for f in files for ln in f.read_text().splitlines()]
 
 
-def test_criterion_2_the_module_writes_nothing_but_a_pref_key():
+# sd1-draft-hold: the module's one other write is draft.json, in the session's own folder
+# (`dir`, the folder `mod start` prints); a test file's `on('fs.write', ...)` is the harness's
+# stand-in for the engine, never a write.
+DRAFT_WRITE = "$.fs.write(`${dir}/${DRAFT}`,"
+
+
+def test_criterion_2_the_module_writes_nothing_but_a_pref_key_and_its_draft():
     hits = [(f, ln) for f, ln in _module_lines() if re.search(r"fs\.write|store\.set", ln)]
-    assert all("pref." in ln for _, ln in hits), hits
+    stand_ins = [(f, ln) for f, ln in hits
+                 if f.endswith(".test.ts") and ln.strip().startswith("on('fs.write',")]
+    drafts = [(f, ln) for f, ln in hits if f == "session.ts" and DRAFT_WRITE in ln]
+    assert len(drafts) == 1, drafts
+    assert re.search(r"^const DRAFT = 'draft\.json'$", (HOOKS_DIR / "session.ts").read_text(), re.M)
+    rest = [h for h in hits if h not in stand_ins and h not in drafts]
+    assert all("pref." in ln for _, ln in rest), rest
 
 
 def test_criterion_7_the_module_names_no_sibling():
