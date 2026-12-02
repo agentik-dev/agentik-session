@@ -293,8 +293,10 @@ def _past_checkpoint(m: dict) -> bool:
     return used >= 100.0 * _checkpoint_k(m)
 
 
-def _meter_words(m: dict) -> str:
-    """R2: plain words, whole percentages rounded down, nothing else."""
+def _meter_words(m: dict, burst=None) -> str:
+    """R2: plain words, whole percentages rounded down, nothing else; sw1 W4: `burst`, the
+    burst's line as a share where its CHECKPOINT can fire (`_burst_named`), named after the
+    80% one; sw1 W2: `window: guessed` where the meter's window is."""
     def pct(v) -> int:
         try:
             return max(0, int(math.floor(float(v))))
@@ -303,8 +305,13 @@ def _meter_words(m: dict) -> str:
     k = _checkpoint_k(m)
     used = max(pct(m.get("pct_context")), pct(m.get("pct_turns")))
     tense = "came" if used >= round(100 * k) else "comes"
-    return (f"session meter: {pct(m.get('pct_context'))}% of context, "
-            f"{pct(m.get('pct_turns'))}% of turns; the checkpoint {tense} at {round(100 * k)}%")
+    words = (f"session meter: {pct(m.get('pct_context'))}% of context, "
+             f"{pct(m.get('pct_turns'))}% of turns; the checkpoint {tense} at {round(100 * k)}%")
+    if _num(burst) and 0 < float(burst) <= 1:
+        words += f", or at a burst's end past {100.0 * float(burst):g}%"
+    if m.get("window_guessed") is True:
+        words += "; window: guessed"
+    return words
 
 
 def _meter_minutes(sdir: Path | None) -> int:
@@ -1866,7 +1873,8 @@ def user_prompt_submit(payload: dict) -> dict:
         now = _now()
         if (_past_checkpoint(m)
                 or _meter_due(sdir, _meter_minutes(sdir), now, prompt=True)):
-            bits.append(_meter_words(m))
+            bits.append(_meter_words(m, _burst_named(
+                _load_json(sdir / "resolved.json") if sdir else {}, os.environ)))
             _meter_stamp(sdir, now, True)
             shown = True
     held = _held_clause(sid, os.environ)    # nw6 R2: on the meter's line, else alone
@@ -2406,7 +2414,7 @@ def _signal(m: meter.Meter) -> bool:
     if pct >= 100.0:
         sig.update(crossed=True, tools_since=0)
         return True
-    if pct < 100.0 * float(m.checkpoint_at):
+    if pct < 100.0 * float(m.checkpoint_at) or m.window_guessed is True:    # sw1 W2: held
         sig.update(crossed=False, tools_since=0)
         return False
     if not sig.get("crossed"):
@@ -2911,14 +2919,15 @@ def _post_meter(payload: dict, env, sdir: Path | None, room: str | None = None,
     speak = False if off else _signal(m)
     if not speak:
         meter.save(sdir, m, st)
-        if off or m.used_pct >= 100.0 * float(m.checkpoint_at):    # r1 F1: D13's, as _signal
+        if off or (m.used_pct >= 100.0 * float(m.checkpoint_at)    # r1 F1: D13's, as _signal
+                   and m.window_guessed is not True):              # sw1 W2: held, it speaks
             return {}
         now = _now()
         if not _meter_due(sdir, _meter_minutes(sdir), now, prompt=False):
             return {}
         _meter_stamp(sdir, now, True)
-        return {"hookSpecificOutput": {"hookEventName": "PostToolUse",
-                                       "additionalContext": _meter_words(m.as_dict())}}
+        return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext":
+                                       _meter_words(m.as_dict(), _burst_named(resolved, env))}}
     out = _speaking(payload, env, sdir, m, resolved, room, then)
     n = _gate_open_count(env) if out and CHAIN_RE.match(str(env.get(CHAIN_VAR) or "")) else 0
     if n and len(json.dumps(_after(out, gate.gate_words(n)))) <= MAX_OUT:
@@ -3124,9 +3133,10 @@ BURST_HEAD = "CHECKPOINT at a burst's end (ALL IN past burst.line {pct:g}% conte
 
 def _burst_checkpoint(payload: dict, env, sdir: Path) -> str:
     """bs4b C2: after ALL IN, under a launcher (CHAIN_VAR, by CHAIN_RE), in a session with the
-    discipline kept and posture not `off`, with `meter.json`'s `pct_context` at or past 100
-    times `burst.line` (BURST_LINE where resolved.json has none), and (bs4c) no `jobs/` record,
-    a watcher's aside, whose finite `at` is under BURST_JOB_S old: two newlines, then the line
+    discipline kept and posture not `off`, (bs4c) no `jobs/` record, a watcher's aside, whose
+    finite `at` is under BURST_JOB_S old, and the meter `_burst_meter` saves (sw1 W3: against
+    the ceiling resolved.json holds) on a window not guessed (W2) with its `pct_context` at or
+    past 100 times `burst.line` (BURST_LINE where resolved.json has none): two newlines, then the line
     `_speaking` gives at that meter, its `CHECKPOINT: ` head as BURST_HEAD (bs5 W1) where the
     whole still fits MAX_OUT, the head's extra bytes asked as `_speaking`'s room (build 2 F1:
     the first charter spelling that leaves it; N1: the warning goes first), else as given (W2). Else, and on any fault, "". Off a
@@ -3138,15 +3148,14 @@ def _burst_checkpoint(payload: dict, env, sdir: Path) -> str:
         s = resolved.get("session") or {}
         if not discipline(s) or s.get("posture") == "off":
             return ""
-        b = s.get("burst")
-        line = b.get("line") if isinstance(b, dict) and "line" in b else BURST_LINE
-        d = meter.load(sdir) or {}
-        names = {f.name for f in dataclasses.fields(meter.Meter)}
-        m = meter.Meter(**{k: v for k, v in d.items() if k in names})
-        if not (_num(m.pct_context) and _num(line) and m.pct_context >= 100.0 * float(line)):
-            return ""
         ats = [_stamp_at(r.get("at")) for _, r in _jobs_open(sdir) if r.get("watcher") is not True]
         if any(at is not None and time.time() - at < BURST_JOB_S for at in ats):
+            return ""                                   # sw1: before the meter, which it saves
+        line = _burst_frac(s)
+        m = _burst_meter(payload, env, sdir)
+        if m.window_guessed is True:                            # sw1 W2: held
+            return ""
+        if not (_num(m.pct_context) and _num(line) and m.pct_context >= 100.0 * float(line)):
             return ""
         head = BURST_HEAD.format(pct=100.0 * float(line))
         pad = "x" * (len(head) - len("CHECKPOINT: ") - 4)   # F1, N1: the head's bytes as room,
@@ -3161,6 +3170,45 @@ def _burst_checkpoint(payload: dict, env, sdir: Path) -> str:
         return f"\n\n{said}"
     except Exception:                                   # noqa: BLE001
         return ""
+
+
+def _burst_frac(s: dict):
+    """`session.burst.line` as resolved.json holds it, BURST_LINE where it has none."""
+    b = s.get("burst")
+    return b.get("line") if isinstance(b, dict) and "line" in b else BURST_LINE
+
+
+def _burst_named(resolved: dict, env):
+    """sw1 W4: the burst's line `_meter_words` names, where its CHECKPOINT can fire: under a
+    launcher, the discipline kept and posture not `off`; else None. Never raises."""
+    try:
+        s = (resolved or {}).get("session") or {}
+        if (not CHAIN_RE.match(str(env.get(CHAIN_VAR) or "")) or not discipline(s)
+                or s.get("posture") == "off"):
+            return None
+        line = _burst_frac(s)
+        return float(line) if _num(line) and 0 < float(line) <= 1 else None
+    except Exception:                                   # noqa: BLE001
+        return None
+
+
+def _burst_meter(payload: dict, env, sdir: Path) -> meter.Meter:
+    """sw1 W3: the meter at a burst's end against the ceiling `limits_for` gives now, saved, so
+    meter.json and resolved.json name one ceiling: the transcript (the payload's, else the one
+    meter.json read) parsed again from where it stopped; with none to read, the stored meter
+    rebased (`meter.rebase`)."""
+    d = meter.load(sdir) or {}
+    lim = meter.limits_for(sdir, env)
+    cfg, _ = sessionconfig.effective()
+    st = meter.load_state(sdir)
+    tp = payload.get("transcript_path") or (d.get("transcript") or {}).get("path")
+    m = meter.parse(tp, st, lim, _policy(cfg), sdir.name) if isinstance(tp, str) and tp else None
+    if m is None:
+        names = {f.name for f in dataclasses.fields(meter.Meter)}
+        m = meter.rebase(meter.Meter(**{k: v for k, v in d.items() if k in names}), lim,
+                         _policy(cfg))
+    meter.save(sdir, m, st)
+    return m
 
 
 def _burst_line(payload: dict, env) -> str | None:

@@ -27,6 +27,7 @@ both (`window_source`, `limits_source`, e.g. `role:orchestrator window:1000000`)
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import json
 import os
 import stat
@@ -70,6 +71,7 @@ class Meter:
     builders_source: str = "none"
     window_source: str = "default"
     limits_source: str = "default"
+    window_guessed: bool = False
 
     @property
     def used_pct(self) -> float:
@@ -239,7 +241,7 @@ def parse(path, state=None, limits=None, policy=None, session_id=None) -> Meter 
     if own is None:
         return None
     state["own"] = own
-    ceil, window, window_source, limits_source = _limits(lim, own["model"])
+    ceil, window, window_source, limits_source, guessed = _limits(lim, own["model"])
     sid = session_id or path.stem
 
     builders, bstate = [], state.get("builders") or {}
@@ -279,14 +281,15 @@ def parse(path, state=None, limits=None, policy=None, session_id=None) -> Meter 
         signal=dict(state.get("signal") or {"crossed": False, "tools_since": 0}),
         builders=builders, total=total,
         builders_source="subagents" if files else "none",
-        window_source=window_source, limits_source=limits_source)
+        window_source=window_source, limits_source=limits_source, window_guessed=guessed)
 
 
-def _limits(lim: dict, observed) -> tuple[dict, int | None, str, str]:
-    """(ceilings, window, window_source, limits_source). With the resolved file's
+def _limits(lim: dict, observed) -> tuple[dict, int | None, str, str, bool]:
+    """(ceilings, window, window_source, limits_source, guessed). With the resolved file's
     `windows` and `models`, the window is re-picked: the engine's reading, then the
     model read, then the session's, the declared and the configured models; else the
-    limits as given."""
+    limits as given. `guessed` (sw1 W2): the window is `models.guessed` and the role's two
+    classes' ceilings differ, so the window decides the ceiling; False off the table."""
     window = lim.get("window")
     wsrc = lim.get("window_source") or "default"
     lsrc = lim.get("limits_source") or f"default window:{window}"
@@ -296,9 +299,28 @@ def _limits(lim: dict, observed) -> tuple[dict, int | None, str, str]:
                              lim.get("configured_models") or (), lim.get("engine_window"))
         c = windows.get(models.window_class(w))
         if isinstance(c, dict):
+            two = [windows.get(k) for k in models.CLASSES]
+            differ = all(isinstance(x, dict) for x in two) and any(
+                two[0].get(k) != two[1].get(k) for k in ("context", "turns"))
             return ({"context": c.get("context"), "turns": c.get("turns")}, w, src,
-                    f"{c.get('source')} window:{w}")
-    return lim["ceilings"], window, wsrc, lsrc
+                    f"{c.get('source')} window:{w}", differ and models.guessed(src, table))
+    return lim["ceilings"], window, wsrc, lsrc, False
+
+
+def rebase(m: Meter, limits: dict, policy=None) -> Meter:
+    """sw1 W3: the meter `m` read against the ceiling `limits` gives now, as `parse` would
+    pick it for `m.model`: its window, ceilings, sources, guess, percents and zone move, its
+    counts never. Limits with no `windows` and `models` give `m` as it is."""
+    lim = {**DEFAULT_LIMITS, **(limits or {})}
+    if not (isinstance(lim.get("windows"), dict) and isinstance(lim.get("models"), dict)):
+        return m
+    ceil, window, wsrc, lsrc, guessed = _limits(lim, m.model)
+    pc, pt = _pct(m.context, ceil.get("context")), _pct(m.turns, ceil.get("turns"))
+    return dataclasses.replace(
+        m, ceilings={"context": ceil.get("context"), "turns": ceil.get("turns")},
+        window=window, window_source=wsrc, limits_source=lsrc, window_guessed=guessed,
+        pct_context=pc, pct_turns=pt,
+        zone=budget.zone_for(max(pc, pt), policy or budget.Policy()))
 
 
 # --- the session directory ------------------------------------------------------

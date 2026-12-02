@@ -21,7 +21,9 @@ transcripts' `message.model` only; 2.1.314 for the engine's), in the order `pick
                    the window only for a family with one window (fable: 1M).
   the session      the SessionStart payload's `model`: the session's main-loop
                    model as Claude Code resolved `--model`, `/model`, the env and
-                   the settings, marker intact (`claude-opus-5-5[1m]`); under
+                   the settings, marker intact (`claude-opus-5-5[1m]`) in 2.1.284;
+                   current Claude Code drops it, so a declared model with the
+                   marker goes before an unmarked one of its family (sw1 W1); under
                    `claude -p` the payload has none, and the launcher's env names
                    it: `CLAUDE_SESSION_MODEL`, the spawn line's `--model` (agentik-relay
                    AR74), never read by a helper (`CLAUDE_SESSION_HELPER=1`); a later
@@ -108,11 +110,15 @@ def pick(table: dict, observed=None, session=None, declared=None,
     window; for a family with two windows, the first of the session's, the declared
     and the configured models that names the same family; with no model read yet,
     or one the table does not know, the first of those the table knows; else the
-    200k default."""
+    200k default. A declared model with the marker goes before an unmarked session model
+    of its family (sw1 W1): current Claude Code drops the marker from SessionStart's model."""
     if readable_window(engine):
         return engine, f"engine:{engine}"
-    candidates = [("session", session), ("declared", declared)] + [
-        ("configured", c) for c in configured or ()]
+    first = [("session", session), ("declared", declared)]
+    if (marked(declared) and not marked(session) and family(declared, table) is not None
+            and family(session, table) == family(declared, table)):
+        first.reverse()
+    candidates = first + [("configured", c) for c in configured or ()]
     fam = family(observed, table)
     if fam is not None:
         if marked(observed) or _one_window(fam, table):
@@ -126,6 +132,20 @@ def pick(table: dict, observed=None, session=None, declared=None,
         if w is not None:
             return w, f"{src}:{m}"
     return DEFAULT_WINDOW, "default"
+
+
+def guessed(source, table: dict) -> bool:
+    """sw1 W2: True when `pick`'s source names a window it guessed: not the engine's reading,
+    not a model with the marker, and not a family whose name alone decides its window."""
+    if not isinstance(source, str):
+        return True
+    if source.startswith("engine:"):
+        return False
+    model = source.partition(":")[2] or None
+    if marked(model):
+        return False
+    fam = family(model, table)
+    return fam is None or not _one_window(fam, table)
 
 
 def window_class(window) -> str:

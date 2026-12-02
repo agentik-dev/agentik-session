@@ -260,6 +260,12 @@ def test_h3_at_zero_every_output_is_alpha_174s_byte_for_byte(cli_env, monkeypatc
     # one text of the capture is replaced, and every other byte is alpha.174's
     assert want["status"].count("\u00b7 200k;") == 1
     want["status"] = want["status"].replace("\u00b7 200k;", "\u00b7 200K;")
+    # sw1-window-at-start added meter.json's `window_guessed` (W2) and, under a launcher, the
+    # burst's line to the percent line (W4); those texts are added, every other byte is alpha.174's
+    for k, v in want.items():
+        v = re.sub(r'(\n  "limits_source": "[^"]*",\n)', r'\1  "window_guessed": false,\n', v)
+        want[k] = v.replace("the checkpoint comes at 80%",
+                            "the checkpoint comes at 80%, or at a burst's end past 25%")
     assert got == want
 
 

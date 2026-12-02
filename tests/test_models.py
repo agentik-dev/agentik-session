@@ -45,8 +45,9 @@ def test_family_and_window(model, fam, window):
     # opus has two windows: the transcript names the family, the session its window
     ({"observed": "claude-opus-5-5", "session": "claude-opus-5-5[1m]", "declared": "opus"},
      (1000000, "session:claude-opus-5-5[1m]")),
+    # sw1 W1: a declared marker before an unmarked session model of its family
     ({"observed": "claude-opus-5-5", "session": "claude-opus-5-5", "declared": "opus[1m]"},
-     (200000, "session:claude-opus-5-5")),
+     (1000000, "declared:opus[1m]")),
     # no session model: the declared, then the configured, the first of the same family
     ({"observed": "claude-opus-5-5", "declared": "opus[1m]"}, (1000000, "declared:opus[1m]")),
     ({"observed": "claude-opus-5-5", "declared": "fable", "configured": ["opus[1m]"]},
@@ -122,8 +123,9 @@ def test_orchestrator_opus_on_opus_1m_is_400k(world):
 
 def test_orchestrator_opus_on_opus_200k_is_180k(world):
     s = session(world, profile="orchestrator-opus", session_model="claude-opus-5-5")
-    assert (s["window"], s["ceilings"]) == (200000, K180)
-    assert s["limits_source"] == "role:orchestrator-opus window:200000"
+    # sw1 W1: the declared `opus[1m]` goes before SessionStart's unmarked model
+    assert (s["window"], s["ceilings"]) == (1000000, K400)
+    assert s["limits_source"] == "role:orchestrator-opus window:1000000"
     world[2]("repo", "session: {profile: orchestrator-opus, model: opus}\n")
     s = session(world)
     assert (s["window"], s["ceilings"], s["window_source"]) == (200000, K180, "declared:opus")
@@ -291,10 +293,11 @@ def test_meter_opus_1m_under_orchestrator_opus_is_400k(tmp_path, monkeypatch):
 
 
 def test_meter_opus_200k_under_orchestrator_opus_is_180k(tmp_path, monkeypatch):
-    m = sitting(tmp_path, monkeypatch, "orchestrator-opus", "claude-opus-5-5",
+    # sw1 W1: a role whose declared model has no marker (orchestrator-opus's has one)
+    m = sitting(tmp_path, monkeypatch, "security-review", "claude-opus-5-5",
                 "claude-opus-5-5", context=144000)
     assert (m["window"], m["ceilings"], m["pct_context"]) == (200000, K180, 80.0)
-    assert m["limits_source"] == "role:orchestrator-opus window:200000"
+    assert m["limits_source"] == "role:security-review window:200000"
 
 
 def test_meter_builder_on_a_1m_model_keeps_180k(tmp_path, monkeypatch):
@@ -414,8 +417,9 @@ def test_meter_the_next_session_start_model_is_newer_than_a_set(tmp_path, monkey
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", MSID)
     monkeypatch.setenv("CLAUDE_SESSION_PROFILE", "orchestrator-opus")
     sitting(tmp_path, monkeypatch, "orchestrator-opus", "claude-opus-5-5", "claude-opus-5-5")
-    _set("set", "model", "opus[1m]")
-    # a compact after a plain `/model opus`: the payload names the model in force
+    _set("set", "model", "fable")
+    # a compact after a plain `/model opus`: the payload names the model in force (sw1 W1:
+    # a set `opus[1m]`, of the payload's family and marked, would go before it)
     m = sitting(tmp_path, monkeypatch, "orchestrator-opus", "claude-opus-5-5",
                 "claude-opus-5-5", context=144000)
     assert (m["window"], m["ceilings"], m["window_source"]) == (
