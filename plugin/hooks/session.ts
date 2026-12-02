@@ -272,7 +272,9 @@ const apiBeatMs = (v: unknown): number | null => {
   t.setUTCHours(h, mi, s, Number((m[7] ?? '0').slice(0, 3).padEnd(3, '0')))
   return t.getTime()
 }
-export const apiPart = (texts: string[], nowMs: number): string | null => {
+// Packet sb1-band-dollars: `spend`, spend.json's text, adds spendPart after the count
+// (`api 3 · $3.40 today`), and stands alone as `api · $3.40 today` with none counting.
+export const apiPart = (texts: string[], nowMs: number, spend: string | null = null): string | null => {
   const by = new Map<string, number>()
   for (const text of texts) {
     let r: any = null
@@ -286,7 +288,43 @@ export const apiPart = (texts: string[], nowMs: number): string | null => {
     }
   }
   // packet al15c-band-words B2: the count alone; `agents status` lists the kinds
-  return by.size === 0 ? null : `api ${[...by.values()].reduce((n, k) => n + k, 0)}`
+  const n = [...by.values()].reduce((m, k) => m + k, 0), dollars = spendPart(spend, nowMs)
+  if (dollars) return by.size === 0 ? `api · ${dollars}` : `api ${n} · ${dollars}`
+  return by.size === 0 ? null : `api ${n}`
+}
+
+// ---- The API lane's dollars today (packet sb1-band-dollars) ----
+// `<state>/spend.json`, the lane's day and month sums, written at each reserve and settle; its
+// report.band is the reference text. The twins of Python's spend_part and api_spend.
+const SPEND_SCHEMA = 'agentik.api.spend/1'
+const SPEND_MAX = 4096                  // bytes the file may hold; the writer's is under 300
+const USD_SHOWN = 1e21                  // past it toFixed prints no digits
+// Python's '%.2f' and round(x, 6): the exact value rounded half to even. toFixed takes the
+// larger of a tie, and a tie at d places is exact only where x times 2^(d+1) is an odd integer,
+// so there an odd last digit steps down by one, which never borrows.
+const fixedEven = (x: number, d: number): string => {
+  const s = x.toFixed(d), q = x * 2 ** (d + 1), last = s.charCodeAt(s.length - 1) - 48
+  return Number.isInteger(q) && Math.abs(q) % 2 === 1 && last % 2 === 1 ? s.slice(0, -1) + String(last - 1) : s
+}
+const spendNum = (v: unknown): number | null => (typeof v === 'number' ? v : null)
+const two = (n: number): string => String(n).padStart(2, '0')
+export const spendPart = (text: string | null, nowMs: number): string | null => {
+  if (text === null) return null
+  let r: any = null
+  try { r = JSON.parse(text) } catch { return null }
+  if (!isMap(r) || own(r, 'schema') !== SPEND_SCHEMA) return null
+  const t = new Date(nowMs), y = t.getUTCFullYear(), mo = t.getUTCMonth() + 1
+  const month = `${String(y).padStart(4, '0')}-${two(mo)}`
+  const usd = spendNum(own(r, 'day_usd'))
+  if (own(r, 'day') !== `${month}-${two(t.getUTCDate())}` || usd === null || !(usd > 0 && usd < USD_SHOWN)) return null
+  let out = `$${fixedEven(usd, 2)} today`
+  const key = spendNum(own(r, 'max_month_usd'))
+  if (key !== null && key > 0 && own(r, 'month') === month) {
+    const gone = (t.getUTCDate() - 1) * 86400 + t.getUTCHours() * 3600 + t.getUTCMinutes() * 60 + t.getUTCSeconds()
+    const pace = Number(fixedEven(key * (gone / (MONTH_LEN(y, mo) * 86400)), 6))
+    if ((spendNum(own(r, 'month_usd')) ?? 0) > pace + 1e-9) out += ' · month over pace'
+  }
+  return out
 }
 
 // This session's helpers in flight, band.json's `subs[id]` (packet al15c-band-words), the twin
@@ -320,15 +358,32 @@ async function apiRecords($: EngineInterface, folder: string): Promise<string[]>
   return out
 }
 
+// spend.json beside the lane's live folder (`<state>/live/<session>`): read only where the
+// state folder's listing names it a file of at most SPEND_MAX bytes, never a link, pipe or folder.
+async function apiSpend($: EngineInterface, live: string): Promise<string | null> {
+  const state = /^(\/.*)\/live\/[^/]+\/?$/.exec(live)?.[1]
+  if (!state) return null
+  let entries: any[] = []
+  try { entries = list(await $.fs.list(state)) } catch { return null }
+  if (!entries.some((e: any) => isMap(e) && e.name === 'spend.json' && e.kind === 'file' && e.isLink !== true
+    && typeof e.size === 'number' && e.size <= SPEND_MAX)) return null
+  try {
+    const text = String(await $.fs.read(`${state}/spend.json`, { length: SPEND_MAX + 1 }))
+    return text.length <= SPEND_MAX ? text : null
+  } catch { return null }
+}
+
 // Packet al15c-band-words: `sub`, given on the owner's band (subCount), draws `sub N` in the
 // helpers part's place; with none, the login's `helpers n/m`, the form Python's prompt line keeps.
+// Packet sb1-band-dollars: `spend`, spend.json's text, adds the lane's dollars to the api part.
 export const admissionLine = (band: string | null, nowMs: number, id = '',
-                              api: string[] = [], sub: number | null = null): string | null => {
+                              api: string[] = [], sub: number | null = null,
+                              spend: string | null = null): string | null => {
   let b: any = null
   try { b = band === null ? null : JSON.parse(band) } catch { b = null }
   if (!b || typeof b !== 'object' || Array.isArray(b)) return null
   b = sessionBand(b, id)
-  const lane = api.length ? apiPart(api, nowMs) : null      // packet al5-band
+  const lane = api.length || spend !== null ? apiPart(api, nowMs, spend) : null   // al5-band, sb1
   if (b.window === 'none') return lineNone(b, nowMs, 'no 5h window', lane, sub).join(' · ')
   const P = fig(b.P), peak = fig(b.peak), c = fig(b.ceiling)
   if (b.window === 'five_hour' && P === null && c === null) return lineNone(b, nowMs, '5h no reading', lane, sub).join(' · ')
@@ -600,8 +655,9 @@ export const register: Register = on => {
       const now = Number(await $.clock.now())
       rows.push(bandLine(meter, respawn, now, limited, ended, measure))
       const api = lanes ? await apiRecords($, lanes) : []
+      const spend = lanes ? await apiSpend($, lanes) : null                   // sb1-band-dollars
       const sid = /\/sessions\/([^/]+)\/?$/.exec(dir)?.[1] ?? ''
-      const line = admissionLine(band, now, sid, api, subCount(band, sid))   // al15c: the owner's form
+      const line = admissionLine(band, now, sid, api, subCount(band, sid), spend)   // al15c: the owner's form
       if (line !== null) rows.push(line)
     }
     const kids: any[] = rows.map(l => ({ type: 'Text', props: {}, children: [clip(l, columns)] }))
