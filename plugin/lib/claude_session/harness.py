@@ -15,6 +15,7 @@ here ever reaches a hook.
 """
 from __future__ import annotations
 
+import functools
 import json
 import math
 import os
@@ -340,7 +341,32 @@ def claude_process(ps=None, pid=None) -> int | None:
     return None if got is None else got[0]
 
 
+_WALK = None                # one hook run's memo: the walk under "claude", a start time by its pid
+
+
+def one_walk(fn):
+    """rj1's review 1, F2: the process tree is read once while `fn`, a hook's handler, runs:
+    the nearest `claude` and each process's start time are kept for that run alone."""
+    @functools.wraps(fn)
+    def run(*a, **kw):
+        global _WALK
+        was, _WALK = _WALK, {} if _WALK is None else _WALK
+        try:
+            return fn(*a, **kw)
+        finally:
+            _WALK = was
+    return run
+
+
 def _claude(ps, pid) -> tuple[int, list[str]] | None:
+    if ps is None and pid is None and _WALK is not None:
+        if "claude" not in _WALK:
+            _WALK["claude"] = _climb(ps, pid)
+        return _WALK["claude"]
+    return _climb(ps, pid)
+
+
+def _climb(ps, pid) -> tuple[int, list[str]] | None:
     ps = ps or _ps
     pid = os.getppid() if pid is None else pid
     seen, began = set(), time.monotonic()

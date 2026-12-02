@@ -2201,11 +2201,99 @@ def _with_watcher(out: dict, share: str) -> dict:
     return out
 
 
+# Packet rj1-start-saved (design/43 items 3 and 10): the sitting's process in its own folder, and
+# the line a sitting resumed outside its chain is told.
+PROCESS = "process.json"                # `{pid, started}`: the session's live claude process
+LEFT = ("this sitting belongs to the chain {}, and its launcher is gone: nothing restarts it and "
+        "its gate results wait. ")
+LEFT_REJOIN = LEFT + "To rejoin: exit, then agentik session run --rejoin {}"
+LEFT_OWN = LEFT + "The chain is started again by its own start line"
+
+
+def main_thread(payload: dict, env) -> bool:
+    """A main thread's hook: no helper (`agent_id`, `CLAUDE_SESSION_HELPER=1`) and no
+    print-mode or SDK child, told as the lines' taker tells one."""
+    from . import lines
+    return not (payload.get("agent_id") or env.get("CLAUDE_SESSION_HELPER") == "1"
+                or env.get("CLAUDE_CODE_ENTRYPOINT") in lines.CHILD_ENTRYPOINTS)
+
+
+def _process(payload: dict, env, end: bool = False) -> None:
+    """rj1 A3: a main thread's process.json, written at SessionStart and removed at SessionEnd,
+    or where no process is found. A record another live process wrote, with the same session
+    open, stays. Never raises."""
+    try:
+        sdir = _session_dir(payload.get("session_id"), env, fallback=False)
+        if sdir is None or not main_thread(payload, env):
+            return
+        from . import chain
+        path, pid = sdir / PROCESS, harness.claude_process()
+        started = None if end or pid is None else chain.proc_started(pid)
+        if started is not None:
+            store._write_private(path, json.dumps({"pid": pid, "started": started}))
+            return
+        d = _small_json(path) or {}
+        was, at = d.get("pid"), d.get("started")
+        if gate._alive(was) and not (end and was == pid):
+            now = chain.proc_started(was)
+            if now is None or (chain._num(at) and abs(now - at) <= 1):
+                return
+        path.unlink(missing_ok=True)
+        sdir.rmdir()                    # review 1, O3: refused unless the folder is now empty
+    except Exception:                                   # noqa: BLE001 - never a failed hook
+        pass
+
+
+def _left_line(payload: dict, env) -> str | None:
+    """rj1 A4: at a start or a resume, a main-thread session with no chain in its environment
+    that a chain's sitting.json names, its launcher gone, is told; None otherwise. The command
+    is given where the rejoin's file tests pass, read after the start wrote request.json."""
+    try:
+        sid = payload.get("session_id")
+        if payload.get("source") not in ("startup", "resume") or env.get(CHAIN_VAR) \
+                or not isinstance(sid, str) or not _SID.match(sid) \
+                or not main_thread(payload, env):
+            return None
+        from . import chain
+        root = resolver.state_dir(env)
+        name = chain.left(root, sid)
+        if name is None:
+            return None
+        return (LEFT_REJOIN.format(name, sid) if chain.rejoinable(root, name, sid)
+                else LEFT_OWN.format(name))
+    except Exception:                                   # noqa: BLE001 - never a failed hook
+        return None
+
+
+@harness.one_walk
 def session_start(payload: dict, env=None) -> dict:
-    """SessionStart: the watcher's line (packet su3; R5: first of the additions, since no
+    """SessionStart: what it says, `_start_said`, the session's process on record (rj1 A3),
+    then, after all of it, the line of a sitting whose chain's launcher is gone (rj1 A4)."""
+    env = os.environ if env is None else env
+    try:
+        out, raised = _start_said(payload, env), None
+    except Exception as e:                              # noqa: BLE001 - raised again below
+        out, raised = {}, e
+    _process(payload, env)
+    line = _left_line(payload, env)
+    if line is None:
+        if raised is not None:
+            raise raised
+        return out
+    out = dict(out)
+    said, hso = out.get("systemMessage"), dict(out.get("hookSpecificOutput") or {})
+    ctx = hso.get("additionalContext") or ""
+    out["systemMessage"] = (f"{said}\n" if said else "") + line
+    hso.update(hookEventName="SessionStart",
+               additionalContext=(f"{ctx}\n\n" if ctx else "") + line)
+    out["hookSpecificOutput"] = hso
+    return out
+
+
+def _start_said(payload: dict, env) -> dict:
+    """The watcher's line (packet su3; R5: first of the additions, since no
     guards' write is built), then the start itself, `_start`. With no line the output is the
     pin's, an exception included; with one, a start that raises reads as `{}`."""
-    env = os.environ if env is None else env
     share = watcher_share(payload, env)
     _standing(payload, env, "record")                   # packet lr3-standing A1
     line = _line_take(payload, env, start=True)         # packet in3 R4: after the watcher's
@@ -3036,11 +3124,13 @@ def post_tool_batch(payload: dict, env=None) -> dict:
     return {}
 
 
+@harness.one_walk
 def session_end(payload: dict, env=None) -> dict:
     """Drop the overlay (adjustments are session-scoped unless promoted), then
     append the session's line to the ledger."""
     env = os.environ if env is None else env
     _standing(payload, env, "forget")                   # packet lr3-standing A1
+    _process(payload, env, end=True)                    # packet rj1-start-saved A3
     try:
         sessionconfig.clear_overlay()
         sessionconfig.prune_overlays()

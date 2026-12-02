@@ -35,7 +35,8 @@ RESTART_KEYS = ("kind", "chain", "seq", "at", "from_session", "to_session", "pro
                 "cap", "model", "start_model",       # S34: the carried model and the start line's
                 "stale_calls")                       # u1 R1: the stale helper calls passed, or null
 STOP_KEYS = ("kind", "chain", "at", "session", "profile", "repo", "reason", "exit_status",
-             "sitting_seconds", "restarts")
+             "sitting_seconds", "restarts",
+             "launched")                          # rj1: the launch time, as start.json has it
 CHAIN_KEYS = {"restart": RESTART_KEYS, "stop": STOP_KEYS}
 
 

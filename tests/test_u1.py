@@ -248,7 +248,7 @@ def test_u1_t9_a_call_closed_under_the_bound_names_no_stale_call(monkeypatch, tm
 
 def test_u1_t10_the_restart_line_gains_stale_calls_alone():
     assert ledger.RESTART_KEYS[-1] == "stale_calls" and len(ledger.RESTART_KEYS) == 17
-    assert "stale_calls" not in ledger.STOP_KEYS and len(ledger.STOP_KEYS) == 10
+    assert "stale_calls" not in ledger.STOP_KEYS and len(ledger.STOP_KEYS) == 11    # rj1 A2: launched
 
 
 def test_u1_t11_the_runbook_says_the_bound():

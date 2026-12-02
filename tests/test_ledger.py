@@ -88,7 +88,7 @@ S19_KEYS = {
                 "cap", "model", "start_model",       # S34 ruling 4
                 "stale_calls"),                      # u1 R1
     "stop": ("kind", "chain", "at", "session", "profile", "repo", "reason", "exit_status",
-             "sitting_seconds", "restarts"),
+             "sitting_seconds", "restarts", "launched"),    # rj1 A2
 }
 
 

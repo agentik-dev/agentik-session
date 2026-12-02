@@ -905,6 +905,19 @@ hang-up the launcher writes nothing more to the terminal).
   `settle` seconds, and a foreground close that confirms it clears it. A hold
   that never lifts ends with the sitting: exit it, and the chain stops with
   that reason.
+- The launcher saves how it was started. Once it holds the chain's lock it
+  writes two files in `respawn/<chain>/`, mode 0600: `launcher.json`, its
+  process's id and start time, and `start.json`, which holds its folder, its
+  words, claude's arguments and the names it adds to the environment. No verb
+  prints a value of `start.json` but the launcher's own words. `sitting.json`
+  and the ledger's stop line carry the same launch time, `launched`, so a
+  `start.json` of another launch is told apart. A `start.json` that cannot be
+  written is removed, said in one line, and the launch goes on.
+- A sitting resumed by hand outside its chain, its launcher gone, is told so at
+  its start or resume: the line names the chain and, where the saved files
+  hold, the command to rejoin. A launcher is gone where `launcher.json` names
+  a process that is gone; the lock is never read. Where no file says so (a
+  chain of an older install, a write that failed), nothing is said.
 - Give a `/loop` an interval under 60m, or none. A `/loop` of 60 minutes or
   more asks its question before it arms, so every restarted sitting would
   wait there; `run` warns once before the first start.
@@ -1077,7 +1090,9 @@ under `<state>` (`${XDG_STATE_HOME:-~/.local/state}/agentik-session`, or
 | `gate/<id>/log`, `gate/<id>/result.json` | the command's output; its result, written last, pruned after 14 days; it keeps `head` (the repo's commit, read before the spawn; null when unknown or never started) and `key` |
 | `sessions/<sid>/inbox/<id>.json` | the caller's message; a hook moves it to `inbox/read/` |
 | `respawn/<chain>/inbox/<id>.json` | a chain's job's message; its live sitting's hook moves it to `inbox/read/` |
-| `respawn/<chain>/sitting.json` | `{session, at}`: the sitting the launcher started last, the one that takes the chain's inbox |
+| `respawn/<chain>/sitting.json` | `{session, at, launched}`: the sitting the launcher started last, the one that takes the chain's inbox, and the launch it belongs to; `from` at a restart, the sitting it follows |
+| `respawn/<chain>/launcher.json`, `respawn/<chain>/start.json` | the launcher's process; how the chain was started (section 4) |
+| `sessions/<sid>/process.json` | `{pid, started}`: a main thread's live claude process, written at SessionStart, removed at SessionEnd |
 
 ## 6. Commit by path
 

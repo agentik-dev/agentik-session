@@ -2103,7 +2103,8 @@ def cmd_run(args, extra_env=None) -> int:
         os.environ[k] = str(v)
     return chain.Chain(name, claude_args, resolver.state_dir(env),
                        chain.Effects(), lambda: chain.run_guards(cwd, env, flags),
-                       argv=["agentik", "session", *args.raw_argv], warnings=warnings).run()
+                       argv=["agentik", "session", *args.raw_argv], warnings=warnings,
+                       flags=flags, added=extra_env).run()
 
 
 def _security_models(args) -> int:

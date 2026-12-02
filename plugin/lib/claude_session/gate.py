@@ -671,11 +671,13 @@ def sitting_of(root, name: str) -> tuple[bool, str | None]:
     return True, sid if isinstance(sid, str) and _SID.match(sid) else None
 
 
-def write_sitting(root, name: str, sid: str, now, prev: str | None = None) -> None:
-    """The launcher's word on the sitting it starts (nw2 R2), and the one it follows,
-    `from`, at a restart (sd1 D3)."""
+def write_sitting(root, name: str, sid: str, now, prev: str | None = None,
+                  launched=None) -> None:
+    """The launcher's word on the sitting it starts (nw2 R2), the one it follows, `from`, at
+    a restart (sd1 D3), and its own launch time, `launched` (rj1 A2)."""
     _mkdir(chain_home(root, name))
-    doc = {"session": sid, "at": now, **({"from": prev} if prev else {})}
+    doc = {"session": sid, "at": now, **({"from": prev} if prev else {}),
+           **({"launched": launched} if launched is not None else {})}
     _write_private(chain_home(root, name) / SITTING, json.dumps(doc) + "\n")
 
 
