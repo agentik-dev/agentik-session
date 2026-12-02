@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
+import stat
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -61,6 +63,38 @@ def draft_from(sid, env) -> str | None:
         return None
     path = resolver.session_dir(root, prev).resolve() / DRAFT
     return str(path) if path.is_file() else None
+
+
+def private(sid, env) -> bool:
+    """sd1, the fix of review 1 (O): the session's `draft.json` made 0600, as D1 asks, since
+    the engine's `fs.write` takes no mode; the module runs it after a write that may have made
+    the file. True where a regular file was narrowed; a link, a folder or no file is left as
+    it is (opened without following a link). A bad id is a ModError (2)."""
+    if not isinstance(sid, str) or not _SID.match(sid):
+        raise ModError(f"not a session id: {sid!r}", 2)
+    path = resolver.session_dir(resolver.state_dir(env), sid) / DRAFT
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return False
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return False
+        os.fchmod(fd, 0o600)
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def held_at(env) -> str | None:
+    """sd1, the fix of review 1 (O): the chain home's `held.json`, where the launcher says a
+    hold (S37 ruling 2), for the band to name a draft's hold; None outside a chain."""
+    from . import chain, gate
+    name = gate._env_chain(env)
+    where = chain.home(resolver.state_dir(env), name) if name else None
+    return None if where is None else str(where.resolve() / chain.HELD)
 
 
 def age(sdir, now: datetime | None = None) -> tuple[bool, float | None]:

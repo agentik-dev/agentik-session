@@ -14,7 +14,20 @@ import pytest
 from claude_session import chain, gate, hooks, mod, resolver
 from test_chain import G, T0, TERM, _frun, _fx, _state, end, fake, respawn_seq  # noqa: F401
 
-HELD = "respawn held: a draft in the box"
+HELD = "respawn held: draft since "
+
+
+def look(seen):
+    """At its time: what `status` says of the chain c1's hold of this sitting (held_line)."""
+    def act(fx, p):
+        seen.append(chain.held_line(_state(), "c1", p.sid))
+    return act
+
+
+def _quiet(fx):
+    """Fix of review 1 (S37 ruling 2): the launcher says no draft's hold in the terminal."""
+    assert not any("held" in line or "in the box" in line for line in fx.said), fx.said
+    assert not (_state() / "respawn" / "c1" / chain.HELD).exists()   # the child ended: it goes
 
 
 def draft(length, text=None, at=None):
@@ -43,19 +56,34 @@ def _run(fake, monkeypatch, seq, **guards):
 # ---- D2: the hold ------------------------------------------------------------------------
 
 def test_d2_no_draft_signals_after_settle(fake, monkeypatch):
-    fx = _run(fake, monkeypatch, [])
-    assert 74 <= _signal(fx) <= 76 and HELD not in fx.said
+    seen = []
+    fx = _run(fake, monkeypatch, [(73, look(seen))])
+    assert 74 <= _signal(fx) <= 76 and seen == [None]
+    _quiet(fx)
 
 
 def test_d2_a_fresh_draft_holds_for_the_quiet_window(fake, monkeypatch):
-    fx = _run(fake, monkeypatch, [(40, draft(5))])
+    seen = []
+    fx = _run(fake, monkeypatch, [(40, draft(5)), (100, look(seen)), (150, look(seen))])
     assert 160 <= _signal(fx) <= 163
-    assert fx.said.count(HELD) == 1
+    assert len(seen) == 2 and all(s and s.startswith(HELD) for s in seen), seen
+    _quiet(fx)
+
+
+def test_d2_the_hold_names_the_draft_in_held_json(fake, monkeypatch):
+    docs = []
+
+    def read(fx, p):
+        docs.append(json.loads((_state() / "respawn" / "c1" / chain.HELD).read_text()))
+    _run(fake, monkeypatch, [(40, draft(5)), (100, read)])
+    assert [(d["reason"], d["session"]) for d in docs] == [("draft", d["session"]) for d in docs]
+    assert docs[0]["reason"] == chain.DRAFT_HOLD == "draft"
 
 
 def test_d2_an_empty_box_holds_nothing(fake, monkeypatch):
-    fx = _run(fake, monkeypatch, [(40, draft(0))])
-    assert 74 <= _signal(fx) <= 76 and HELD not in fx.said
+    seen = []
+    fx = _run(fake, monkeypatch, [(40, draft(0)), (73, look(seen))])
+    assert 74 <= _signal(fx) <= 76 and seen == [None]
 
 
 def test_d2_typing_holds_until_it_goes_quiet(fake, monkeypatch):
@@ -64,9 +92,12 @@ def test_d2_typing_holds_until_it_goes_quiet(fake, monkeypatch):
 
 
 def test_d2_hold_max_ends_the_hold(fake, monkeypatch):
-    fx = _run(fake, monkeypatch, [(t, draft(t)) for t in range(20, 3000, 30)], hold_max=300)
+    seen = []
+    fx = _run(fake, monkeypatch, [(t, draft(t)) for t in range(20, 3000, 30)] + [(200, look(seen))],
+              hold_max=300)
     assert 300 <= _signal(fx) <= 320
-    assert fx.said.count(HELD) == 1
+    assert seen[0].startswith(HELD)
+    _quiet(fx)
 
 
 def test_d2_the_quiet_window_is_a_guard(fake, monkeypatch):
@@ -167,3 +198,50 @@ def test_d3_cmd_mod_prints_the_draft(capsys, monkeypatch):
     monkeypatch.delenv(hooks.CHAIN_VAR)
     assert cli.main(["mod", "start", "--session", b]) == 0
     assert "draft" not in json.loads(capsys.readouterr().out)
+
+
+# ---- The fix of review 1, O: draft.json 0600; the band finds the chain's held.json ---------
+
+def test_o_mod_private_makes_the_draft_0600(capsys):
+    from claude_session import cli
+    env = _chain_env()
+    sid = str(uuid.uuid4())
+    sdir = resolver.session_dir(resolver.state_dir(env), sid)
+    sdir.mkdir(parents=True, exist_ok=True)
+    assert cli.main(["mod", "private", "--session", sid]) == 0          # no file: nothing
+    path = sdir / chain.DRAFT
+    path.write_text(json.dumps({"at": T0, "length": 2, "text": "hi"}))
+    path.chmod(0o644)
+    assert cli.main(["mod", "private", "--session", sid]) == 0
+    assert (path.stat().st_mode & 0o777) == 0o600
+    assert cli.main(["mod", "private", "--session", "../x"]) == 2
+    assert capsys.readouterr().out == ""
+
+
+def test_o_mod_private_leaves_a_link(tmp_path):
+    env = _chain_env()
+    sid = str(uuid.uuid4())
+    sdir = resolver.session_dir(resolver.state_dir(env), sid)
+    sdir.mkdir(parents=True, exist_ok=True)
+    other = tmp_path / "other"
+    other.write_text("x")
+    other.chmod(0o644)
+    (sdir / chain.DRAFT).symlink_to(other)
+    assert mod.private(sid, env) is False
+    assert (other.stat().st_mode & 0o777) == 0o644
+
+
+def test_o_mod_start_names_held_json_in_the_chain_alone(capsys, monkeypatch):
+    env = _chain_env()
+    root, a, b = _two(env)
+    resolver.session_dir(root, b).mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv(hooks.CHAIN_VAR, "c1")
+    for k in ("CLAUDE_SESSION_DEPTH", "RELAY_ROW", "CLAUDE_SESSION_HELPER"):
+        monkeypatch.delenv(k, raising=False)
+    from claude_session import cli
+    assert cli.main(["mod", "start", "--session", b]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["held"] == str(chain.home(root, "c1").resolve() / chain.HELD)
+    monkeypatch.delenv(hooks.CHAIN_VAR)
+    assert cli.main(["mod", "start", "--session", b]) == 0
+    assert "held" not in json.loads(capsys.readouterr().out)

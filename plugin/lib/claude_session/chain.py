@@ -67,7 +67,7 @@ HELD = "held.json"                   # the chain home's word on a hold (S37 ruli
 DRAFT = "draft.json"
 DRAFT_QUIET = "draft_quiet"
 DRAFT_QUIET_S = 120
-DRAFT_HELD = "respawn held: a draft in the box"
+DRAFT_HOLD = "draft"                 # held.json's reason while a draft holds (S37 ruling 2)
 HELPERS = "helpers"                  # nw6 R3: held.json's reason while the helpers hold it
 # u1 R1: a helper call open this long, and no helper stamp as recent, is stale: a rejected
 # call fires no Post, so its file would hold the launcher forever. Bash's ceiling is 600 s.
@@ -987,7 +987,7 @@ class Chain:
         self.went_past = []                  # u1 R1: the stale calls this child's end passed
         self._first = {}                     # and the first sights of its odd call files
         self._said = ""                      # a file a past watch left goes at the first say
-        self._draft_said = False             # sd1 D2: the draft's hold, said once a child
+        self._draft_hold = False             # sd1 D2: a draft held this poll's `_ready`
         try:
             while True:
                 rc = self.fx.wait(proc, self.poll)
@@ -1013,8 +1013,9 @@ class Chain:
                 held, seen, end = self._step(sdir, sid, start, now, conf, seen, held)
                 if held is None and not end:     # nw6 Z1: who holds, read at every poll
                     by = self._holders(sdir, now)
-                    if by is not None:
-                        self._say_held(HELPERS if by else None, sid, now, by)
+                    if by is not None:           # sd1 fix 1: the draft's hold is said there too
+                        self._say_held(HELPERS if by else DRAFT_HOLD if self._draft_hold
+                                       else None, sid, now, by)
                 else:
                     self._say_held(held, sid, now)
                 if end:
@@ -1180,6 +1181,7 @@ class Chain:
         its name on `mono`, `fx.monotonic()` by default, and its age is None (u1's fold)."""
         mono = self.fx.monotonic() if mono is None else mono
         settle = self.g["settle"]
+        self._draft_hold = False
         marker, te = _json(sdir / hooks.MARKER) or {}, _json(sdir / hooks.TURN_ENDED) or {}
         written, ended = marker.get("written"), te.get("at")
         # Compared, never subtracted, as `_opened` (NICE n56): a JSON integer past a float's
@@ -1200,9 +1202,7 @@ class Chain:
             stale = stale + [{**c, "ceiling": True} for c in cut]   # nw6b Y3: what it cut
         quiet = self.g.get(DRAFT_QUIET, DRAFT_QUIET_S)
         if draft_holds(sdir, now, quiet) and not self._past_ceiling(sdir, now):
-            if not getattr(self, "_draft_said", False):      # sd1 D2: once, in the terminal
-                self.fx.say(DRAFT_HELD)
-                self._draft_said = True
+            self._draft_hold = True          # sd1 fix 1: said in held.json, never the terminal
             return False
         self._stale = stale
         return True
