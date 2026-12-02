@@ -799,11 +799,16 @@ def _iso(ts: float | None) -> str | None:
     return datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec="seconds")
 
 
+def chained(env) -> bool:
+    """Whether `env` carries a launched chain's mark."""
+    return bool(CHAIN_RE.match(str(env.get(CHAIN_VAR) or "")))
+
+
 def fallback_profile(env, chain: bool | None = None) -> str:
     """The name a session runs when no layer names one: FULL_PROFILE under a launched chain
     (`chain` True, or None and `env` carrying the chain's mark), else DEFAULT_PROFILE."""
     if chain is None:
-        chain = bool(CHAIN_RE.match(str(env.get(CHAIN_VAR) or "")))
+        chain = chained(env)
     return FULL_PROFILE if chain else DEFAULT_PROFILE
 
 

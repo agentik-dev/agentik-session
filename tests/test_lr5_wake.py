@@ -231,7 +231,8 @@ def stamp(sid, **at):
     """The session's `activity.json` and `turn-ended.json`, as its hooks stamp them."""
     sdir = resolver.session_dir(state(), sid)
     sdir.mkdir(parents=True, exist_ok=True)
-    for k, name in (("activity", hooks.ACTIVITY), ("ended", hooks.TURN_ENDED)):
+    for k, name in (("activity", hooks.ACTIVITY), ("ended", hooks.TURN_ENDED),
+                    ("limited", hooks.LIMITED)):
         if k in at:
             (sdir / name).write_text(json.dumps({"at": at[k]}))
 
@@ -264,6 +265,11 @@ def test_a1_a_line_a_hook_takes_in_the_turn_wakes_nobody_and_costs_no_wake(on, c
 
 
 @pytest.mark.parametrize("at,code", [
+    ({"activity": NOW - 5, "limited": NOW - 4}, 90),    # review 2, F3: an API error's end
+    ({"activity": NOW - 5, "ended": NOW - 900, "limited": NOW - 4}, 90),
+    ({"activity": NOW - 5, "limited": NOW - 900}, None),        # prompted again since
+    ({"activity": NOW - 5, "limited": NOW + 120}, None),
+    ({"activity": NOW - 5, "limited": "x"}, None),
     ({"activity": NOW - 5, "ended": NOW - 4}, 90),
     ({"activity": NOW - 5, "ended": NOW - 5}, 90),      # at once: the end
     ({"ended": NOW - 4}, 90),
@@ -283,6 +289,14 @@ def test_a1_the_stamps_that_say_a_turn_runs(on, at, code):
     assert wait(alpha, looks=1) == code
 
 
+def test_a1_an_api_error_s_stamp_is_no_hook_that_takes(on):
+    """`send`'s `live` and its age stay the three stamps' (lr3): StopFailure takes no line."""
+    stamp(SID, activity=NOW - 900, limited=NOW - 5)
+    made_up(on[0], SID, NOW - 5 * HOUR)
+    [rec] = standing.live(state(), str(on[0].resolve()), NOW)
+    assert rec["last"] == NOW - 900
+
+
 def test_a1_a_session_started_again_after_its_last_call_runs_no_turn(on):
     """A turn cut with its process: SessionStart's record is newer than the call's stamp."""
     alpha, beta = on
@@ -292,13 +306,14 @@ def test_a1_a_session_started_again_after_its_last_call_runs_no_turn(on):
     assert wait(alpha, looks=1) == 90
 
 
-def close_sitting(sid=SID):
+def close_sitting(sid=SID, written=NOW + 1):
     import hashlib
     d = state() / "sessions" / sid
     d.mkdir(parents=True, exist_ok=True)
-    (d / gate.MARKER).write_text("{}")
+    raw = json.dumps({"written": written}).encode()
+    (d / gate.MARKER).write_bytes(raw)
     (d / gate.CONFIRMED).write_text(json.dumps(
-        {"marker_sha256": hashlib.sha256(b"{}").hexdigest()}))
+        {"marker_sha256": hashlib.sha256(raw).hexdigest()}))
     assert gate.sitting_closed(state(), sid)
 
 
@@ -313,11 +328,38 @@ def test_a1_a_closed_sitting_takes_no_line(on, capsys):
     assert words(capsys) == "" and not (lock_file(alpha).parent / "wakes").exists()
 
 
+@pytest.mark.parametrize("written,code", [(NOW - 3601, 90), (NOW - 3600, 90), (NOW - 3599, 0),
+                                          ("x", 90), (None, 90), (True, 90),
+                                          pytest.param(10 ** 400, 90, id="huge")])
+def test_a1_a_sitting_opened_again_after_its_mark_is_woken(on, written, code):
+    """Review 2, F2: closed only by a mark newer than the session's record."""
+    alpha, beta = on
+    made_up(alpha, SID, NOW - 3600)
+    close_sitting(written=written)
+    text(alpha)
+    c = Clock()
+    assert wait(alpha, clock=c) == code and c.at == (NOW + 30 if code else NOW)
+
+
+@pytest.mark.parametrize("left", [True, False])
+def test_a1_a_closed_sitting_started_again_arms_before_its_record_is_written(on, left):
+    """Its SessionStart's two commands run together: a record its last process left, or none, is
+    no word of this one."""
+    alpha, beta = on
+    if left:
+        made_up(alpha, SID, NOW - 9000, pid=dead_pid())
+    else:
+        rec_file(alpha).unlink()
+    close_sitting(written=NOW - 8000)
+    text(alpha)
+    assert wait(alpha, then={1: lambda: made_up(alpha, SID, NOW)}) == 90
+
+
 def test_a1_a_shorter_id_after_a_longer_one_is_read_as_the_holder(on):
     """`_hold` empties the file first: the id of the waiter before may be longer."""
     alpha, beta = on
     for sid in ("s-" + "x" * 90, "s-1"):
-        fd = waiter._hold(state(), str(alpha.resolve()), sid, time.sleep)
+        fd = waiter._hold(state(), str(alpha.resolve()), sid, time.sleep, {})
         assert waiter.holder(state(), str(alpha.resolve())) == sid
         os.close(fd)
 
@@ -398,7 +440,7 @@ def test_a1_a_second_waiter_on_one_box_exits_0_at_once(on, monkeypatch):
     def second():
         assert waiter.holder(state(), str(alpha.resolve())) == SID
         assert json.loads(lock_file(alpha).read_text()) == {
-            "session": SID, "pid": os.getpid(), "profile": "orchestrator"}
+            "session": SID, "pid": os.getpid(), "profile": "orchestrator", "chain": False}
         made_up(alpha, "s-2", NOW)
         c = Clock()
         seen.append((wait(alpha, clock=c, session_id="s-2"), c.at - NOW < 1))
@@ -721,8 +763,7 @@ def held(two):
     fds = []
 
     def hold(co, sid):
-        fd = waiter._hold(state(), str(co.resolve()), sid, time.sleep,
-                          hooks.launch_profile(os.environ))
+        fd = waiter._hold(state(), str(co.resolve()), sid, time.sleep, dict(os.environ))
         assert fd is not None
         fds.append(fd)
         return fd
@@ -780,8 +821,35 @@ def test_a3_send_says_idle_where_the_waiter_s_sitting_has_closed(two, held, caps
     made_up(alpha, "s-1", time.time() - 3 * HOUR)
     held(alpha, "s-1")
     assert told(capsys, alpha).endswith(": idle 3h, wake armed")
-    close_sitting("s-1")
+    close_sitting("s-1", time.time() - 4 * HOUR)
+    assert told(capsys, alpha).endswith(": idle 3h, wake armed")      # opened again since
+    close_sitting("s-1", time.time() - 2 * HOUR)
     assert told(capsys, alpha).endswith(": idle 3h, nothing will wake it")
+
+
+@pytest.mark.parametrize("sender", [None, "beta-1", ".."])
+@pytest.mark.parametrize("theirs", [None, "alpha-1", "not a chain"])
+@pytest.mark.parametrize("profile", ["frontier", "starter"])
+def test_a3_send_resolves_the_key_under_the_waiter_s_chain_mark(two, held, capsys, monkeypatch,
+                                                                profile, theirs, sender):
+    """Review 2, F1: with no profile named, a chain runs frontier and a plain session starter."""
+    alpha, beta = two
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+
+    def mark(name):
+        monkeypatch.delenv(resolver.CHAIN_VAR, raising=False)
+        if name:
+            monkeypatch.setenv(resolver.CHAIN_VAR, name)
+    user_file(f"profiles:\n  {profile}:\n    lines: {{wake: on}}\n")
+    made_up(alpha, "s-1", time.time() - 3 * HOUR)
+    mark(theirs)
+    asked = key_of(alpha)["wake"] == "on"
+    held(alpha, "s-1")
+    mark(sender)
+    ran = "frontier" if theirs == "alpha-1" else "starter"
+    assert asked is (profile == ran)
+    assert told(capsys, alpha).endswith(
+        f": idle 3h, {'wake armed' if profile == ran else 'nothing will wake it'}")
 
 
 def test_a3_send_says_idle_where_the_bound_is_spent(two, held, capsys):
@@ -836,7 +904,7 @@ def test_a3_many_sends_that_ask_leave_the_lock_takable(on):
     def sleep(s):
         slept.append(s)
         os.close(fd) if len(slept) == 1 else None
-    got = waiter._hold(state(), str(alpha.resolve()), SID, sleep)
+    got = waiter._hold(state(), str(alpha.resolve()), SID, sleep, {})
     assert got is not None and slept == [0.05]
     os.close(got)
 

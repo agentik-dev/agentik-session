@@ -127,27 +127,28 @@ def _drop(p: Path, was) -> None:
 
 def _stamps(root, rec: dict, now: float) -> list[float]:
     """The record's own time and the stamps the session's hooks keep in its own folder,
-    `activity.json` and `turn-ended.json`, in that order; one that is no stamp is 0."""
+    `activity.json`, `turn-ended.json` and `limited.json`, in that order; one that is no stamp
+    is 0."""
     from . import hooks, resolver
     sdir = resolver.session_dir(Path(root), rec["session"])
     at = [rec["at"]]
-    for name in (hooks.ACTIVITY, hooks.TURN_ENDED):
+    for name in (hooks.ACTIVITY, hooks.TURN_ENDED, hooks.LIMITED):
         d = hooks._small_json(sdir / name)
         at.append(d.get("at") if d else None)
     return [v if _num(v) and v <= now + AHEAD else 0.0 for v in at]
 
 
 def _last(root, rec: dict, now: float) -> float:
-    """The session's last hook: the newest of its stamps and the record's own time."""
-    return max(_stamps(root, rec, now))
+    """The session's last hook: the newest of its first three stamps."""
+    return max(_stamps(root, rec, now)[:3])
 
 
 def running(root, rec: dict, now: float) -> bool:
     """lr5: whether the session's turn runs: a prompt or a tool call newer than its last turn's
-    end and its start. A turn that Escape or an API error ended runs no Stop, so a call RUNS old
-    with nothing after it is no running turn."""
-    began, act, ended = _stamps(root, rec, now)
-    return act > max(began, ended) and now - act < RUNS
+    end, by a Stop or an API error (`limited.json`), and its start. A turn that Escape ended
+    stamps nothing, so a call RUNS old with nothing after it is no running turn."""
+    began, act, ended, limited = _stamps(root, rec, now)
+    return act > max(began, ended, limited) and now - act < RUNS
 
 
 def live(root, t: str, now: float, but: str | None = None) -> list[dict]:
@@ -195,7 +196,7 @@ def told(root, ptr: dict, now: float, by: str | None = None) -> str:
     The sender's own session (`by`) is left out: the take passes over what it sent itself."""
     from . import waiter
     recs = live(root, ptr["to"], now, but=by)
-    wakes = waiter.armed(root, ptr["to"], now, {r["session"] for r in recs}, os.environ)
+    wakes = waiter.armed(root, ptr["to"], now, recs, os.environ)
     routed = f", which answers for {ptr['for']} by the map" if "for" in ptr else ""
     many = f" (the newest of {len(recs)} sessions)" if len(recs) > 1 else ""
     waits = "" if recs else "; it waits for the next one started there"

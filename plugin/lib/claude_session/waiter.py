@@ -8,8 +8,8 @@ end is exit 0 and no wake: no taker, the key off, a live waiter at the box, the 
 or process gone, its sitting closed, the shim gone. While the session's turn runs it waits on:
 that turn's hooks take the line, or the look after its end wakes. It renames nothing and prints no head: the take prints a line.
 
-One waiter a box: an flock on `<box>/waiter.lock`, which names the waiter's session and the
-profile its launch named; the lock leaves with its process, however it ends, and the file stays. A shim the engine cuts leaves its
+One waiter a box: an flock on `<box>/waiter.lock`, which names the waiter's session, the
+profile its launch named and whether a chain launched it; the lock leaves with its process, however it ends, and the file stays. A shim the engine cuts leaves its
 child, so the waiter asks for the shim's process each STEP and ends with it. The wakes of a
 session are in `<box>/wakes/<session>.json`, `{"session", "at": [...], "ids": [...]}`: a line wakes
 a session once, and at most MOST wakes are in any HOUR, by stamps on either side of now, since a
@@ -61,22 +61,23 @@ def wait(root, payload: dict, env, every=EVERY, clock=time.time, sleep=time.slee
         return 0
     there = alive(env) if there is None else there
     t = lines.taker(payload, env)
-    profile = hooks.launch_profile(env)
-    if t is None or gate.sitting_closed(root, sid) or not on(t, sid, env, profile):
+    if t is None or not on(t, sid, env, *_launch(env)):
         return 0
     pid = harness.claude_process()
     if pid is None:                         # no record is written for it either
         return 0
-    fd = _hold(root, t, sid, sleep, profile)
+    rec = _stands(root, t, sid, pid)        # none yet, where SessionStart is still to write it
+    if rec is not None and _closed(root, rec):
+        return 0                            # a closed one's successor takes the line
+    fd = _hold(root, t, sid, sleep, env)
     if fd is None:
         return 0
     try:
         while _nap(every, sleep, there):
-            if lines.taker(payload, env) != t or gate.sitting_closed(root, sid) \
-                    or not on(t, sid, env, profile):
-                return 0                    # a closed one's successor takes the line
+            if lines.taker(payload, env) != t or not on(t, sid, env, *_launch(env)):
+                return 0
             rec = _stands(root, t, sid, pid)
-            if rec is None:
+            if rec is None or _closed(root, rec):
                 return 0
             now = clock()
             if standing.running(root, rec, now):
@@ -91,11 +92,17 @@ def wait(root, payload: dict, env, every=EVERY, clock=time.time, sleep=time.slee
         os.close(fd)
 
 
-def on(t: str, sid: str, env, profile: str | None) -> bool:
-    """A4: `lines.wake` as it resolves now under the launch's `profile`; what cannot be resolved
-    is off."""
+def _launch(env) -> tuple[str | None, bool]:
+    """What the launch settles of a session's settings: the profile it named, and whether a
+    chain's launcher started it, which picks the profile where none is named."""
+    return hooks.launch_profile(env), resolver.chained(env)
+
+
+def on(t: str, sid: str, env, profile: str | None, chain: bool) -> bool:
+    """A4: `lines.wake` as it resolves now for a session launched so (`_launch`); what cannot be
+    resolved is off."""
     try:
-        s = resolver.resolve(t, sid, env, profile=profile).sections["session"]
+        s = resolver.resolve(t, sid, env, profile=profile, chain=chain).sections["session"]
         return s["lines"]["wake"] == "on"
     except (resolver.ResolveError, OSError, RecursionError):
         return False
@@ -119,6 +126,15 @@ def _stands(root, t: str, sid: str, pid: int) -> dict | None:
     return rec if rec is not None and rec["pid"] == pid and not standing._gone(rec) else None
 
 
+def _closed(root, rec: dict) -> bool:
+    """The session's sitting has closed since it stands here: its confirmed mark is newer than
+    its record. One opened again after its mark is an open one; a mark with no time is no close."""
+    sid = rec["session"]
+    mark = hooks._small_json(resolver.session_dir(Path(root), sid) / gate.MARKER)
+    at = mark.get("written") if mark else None
+    return standing._num(at) and at > rec["at"] and gate.sitting_closed(root, sid)
+
+
 # ---- the box's lock ----
 
 def _open(p: Path, flags: int) -> int | None:
@@ -133,7 +149,7 @@ def _open(p: Path, flags: int) -> int | None:
     return None
 
 
-def _hold(root, t: str, sid: str, sleep, profile: str | None = None) -> int | None:
+def _hold(root, t: str, sid: str, sleep, env) -> int | None:
     """The box's lock, taken, its holder written in it; None where another holds it. It is tried
     three times, since `armed` holds it for a moment while it asks."""
     b = lines.box(root, t)
@@ -150,8 +166,9 @@ def _hold(root, t: str, sid: str, sleep, profile: str | None = None) -> int | No
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             os.ftruncate(fd, 0)
-            os.pwrite(fd, json.dumps({"session": sid, "pid": os.getpid(),
-                                      "profile": profile}).encode(), 0)
+            profile, chain = _launch(env)
+            os.pwrite(fd, json.dumps({"session": sid, "pid": os.getpid(), "profile": profile,
+                                      "chain": chain}).encode(), 0)
             return fd
         except OSError:
             if left:
@@ -188,15 +205,16 @@ def _held(root, t: str) -> dict | None:
 
 def armed(root, t: str, now: float, live, env) -> bool:
     """A3: whether a wake is armed at `t`'s box: a live waiter holds it, its session is one of
-    `live`, the sessions that stand there but the sender's, its bound is not spent, its sitting
-    is open and the key is on by the files now, under the waiter's own profile: else it ends at
-    its next look."""
+    `live`, the records that stand there but the sender's, its bound is not spent, its sitting
+    is open and the key is on by the files now, under the waiter's own launch and not the
+    sender's: else it ends at its next look."""
     d = _held(root, t)
-    if d is None or d["session"] not in live:
+    rec = None if d is None else next((r for r in live if r["session"] == d["session"]), None)
+    if rec is None:
         return False
-    sid, profile = d["session"], d.get("profile")
-    return not _spent(_wakes(root, t, sid)["at"], now) and not gate.sitting_closed(root, sid) \
-        and on(t, sid, env, profile if isinstance(profile, str) else None)
+    sid, profile = rec["session"], d.get("profile")
+    return not _spent(_wakes(root, t, sid)["at"], now) and not _closed(root, rec) \
+        and on(t, sid, env, profile if isinstance(profile, str) else None, d.get("chain") is True)
 
 
 # ---- the wakes ----
