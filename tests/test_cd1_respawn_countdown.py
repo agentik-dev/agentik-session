@@ -1,6 +1,6 @@
 """Packet cd1-respawn-countdown C3: the moment the module's countdown ends at is the one the
 launcher signals at, read from the files the launcher and the hooks wrote. The words, the
-colours and the bad files are session.test.ts's.
+colours and the bad files are in the module's own tests.
 
 Every case runs on stand-ins: the fake effects of test_chain, a temp state folder, made-up
 sessions; no launcher of this machine is read or signalled."""
