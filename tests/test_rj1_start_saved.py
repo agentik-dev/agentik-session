@@ -18,6 +18,7 @@ from claude_session import chain, gate, harness, hooks, ledger, resolver, store
 
 from test_chain import (FAST, RESPAWN_TEXT, _chain, _cli, _frun, _fx, _lines, _state, end,
                         fake, respawn_seq)  # noqa: F401
+from test_in3_line import two  # noqa: F401
 from test_rs2_start_launcher import CHAIN, PROFILE, PROMPT, _start, desk  # noqa: F401
 
 FIELDS = {"format", "launched", "cwd", "argv", "argv_again", "args", "args_again", "names",
@@ -33,7 +34,9 @@ SID = "11111111-2222-3333-4444-555555555555"
 def plain(monkeypatch):
     for k in ("CLAUDE_CODE_ENTRYPOINT", "CLAUDE_PROJECT_DIR", "CLAUDE_SESSION_HELPER", "RELAY_ROW"):
         monkeypatch.delenv(k, raising=False)
+    real = harness.claude_process
     monkeypatch.setattr(harness, "claude_process", lambda *a, **kw: os.getpid())
+    monkeypatch.undo_process = lambda: monkeypatch.setattr(harness, "claude_process", real)
 
 
 def home(name="c1") -> Path:
@@ -292,6 +295,50 @@ def test_a3_no_process_found_leaves_no_old_record_and_breaks_nothing(fake, monke
     for sid in (None, "../up", 7):
         hooks.session_start(payload(sid=sid), env())
         hooks.session_end({"session_id": sid, "cwd": os.getcwd()}, env())
+
+
+def test_a3_f2_the_process_tree_is_read_once_in_a_hook_s_run(two, monkeypatch):   # noqa: F811
+    """In a checkout that takes lines the standing record has read it, so this row adds no ps;
+    SessionEnd's ledger line reads the same walk."""
+    alpha = str(two[0])
+    walks, starts, real = [], [], chain._lstart
+    monkeypatch.undo_process()
+    monkeypatch.setattr(harness, "_ps", lambda pid: walks.append(pid) or (1, "claude"))
+    monkeypatch.setattr(chain, "_lstart", lambda pid: starts.append(pid) or real(pid))
+    p = payload(cwd=alpha, transcript_path=str(two[0] / "t.jsonl"))
+    (two[0] / "t.jsonl").write_text("")
+    hooks.session_start(p, env(CLAUDE_PROJECT_DIR=alpha))
+    assert (walks, starts) == ([os.getppid()], [os.getppid()])
+    assert json.loads(record().read_text())["pid"] == os.getppid()
+    assert len(list(_state().glob("lines/*/sessions/*.json"))) == 1           # lr3's record too
+    del walks[:], starts[:]
+    hooks.session_end({**p, "reason": "other"}, env(CLAUDE_PROJECT_DIR=alpha))
+    assert len(walks) == 1 and not record().exists()
+    assert harness._WALK is None                                              # this run's alone
+    harness.claude_process()
+    harness.claude_process()
+    assert len(walks) == 3
+
+
+def test_a3_f2_a_walk_that_found_nothing_is_not_made_again(two, monkeypatch):  # noqa: F811
+    alpha, walks = str(two[0]), []
+    monkeypatch.undo_process()
+    monkeypatch.setattr(harness, "_ps", lambda pid: walks.append(pid))
+    p = payload(cwd=alpha)
+    hooks.session_start(p, env(CLAUDE_PROJECT_DIR=alpha))
+    assert len(walks) == 1
+    hooks.session_end(p, env(CLAUDE_PROJECT_DIR=alpha))
+    assert len(walks) == 2
+
+
+def test_a3_f2_the_record_is_written_after_the_start_and_where_it_raised(fake, monkeypatch):   # noqa: F811
+    seen = []
+    monkeypatch.setattr(hooks, "_start", lambda *a: seen.append(record().exists()) or 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        hooks.session_start(payload(), env())
+    assert seen == [False] and record().exists()
+    hooks.session_end({"session_id": SID, "cwd": os.getcwd()}, env())
+    assert not record().parent.exists()                                       # O3: nothing else there
 
 
 # ---- A4: the line ----------------------------------------------------------------------------

@@ -2239,6 +2239,7 @@ def _process(payload: dict, env, end: bool = False) -> None:
             if now is None or (chain._num(at) and abs(now - at) <= 1):
                 return
         path.unlink(missing_ok=True)
+        sdir.rmdir()                    # review 1, O3: refused unless the folder is now empty
     except Exception:                                   # noqa: BLE001 - never a failed hook
         pass
 
@@ -2264,15 +2265,16 @@ def _left_line(payload: dict, env) -> str | None:
         return None
 
 
+@harness.one_walk
 def session_start(payload: dict, env=None) -> dict:
-    """SessionStart: the session's process on record (rj1 A3), what it says, `_start_said`,
+    """SessionStart: what it says, `_start_said`, the session's process on record (rj1 A3),
     then, after all of it, the line of a sitting whose chain's launcher is gone (rj1 A4)."""
     env = os.environ if env is None else env
-    _process(payload, env)
     try:
         out, raised = _start_said(payload, env), None
     except Exception as e:                              # noqa: BLE001 - raised again below
         out, raised = {}, e
+    _process(payload, env)
     line = _left_line(payload, env)
     if line is None:
         if raised is not None:
@@ -3122,6 +3124,7 @@ def post_tool_batch(payload: dict, env=None) -> dict:
     return {}
 
 
+@harness.one_walk
 def session_end(payload: dict, env=None) -> dict:
     """Drop the overlay (adjustments are session-scoped unless promoted), then
     append the session's line to the ledger."""

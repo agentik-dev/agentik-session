@@ -44,7 +44,7 @@ try:
 except ImportError:                                     # pragma: no cover  (not POSIX)
     termios = None
 
-from . import charter, gate, hooks, launch, ledger, meter, models, resolver, store
+from . import charter, gate, harness, hooks, launch, ledger, meter, models, resolver, store
 from . import state as statefile
 
 # §3.1's allowlist; a refused flag is named, and adding one is a one-line change.
@@ -344,6 +344,15 @@ def proc_started(pid) -> float | None:
     lstart=` says it; None for no process, or when ps cannot say. Never raises."""
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
         return None
+    memo = harness._WALK                # one read in a hook's run (harness.one_walk)
+    if memo is None:
+        return _lstart(pid)
+    if pid not in memo:
+        memo[pid] = _lstart(pid)
+    return memo[pid]
+
+
+def _lstart(pid: int) -> float | None:
     try:
         r = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True,
                            text=True, timeout=5, env={**os.environ, "LC_ALL": "C"})
