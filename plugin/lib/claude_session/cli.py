@@ -2239,10 +2239,11 @@ def cmd_line(args) -> int:
                 lines.send_text(root, args.checkout, text, by=by, wrote=wrote)
             return 0
         if verb == "show":
+            lines.mark_opened(root, args.id, lines.own_checkout(start), by)    # lr3 A3
             got = lines.show(root, args.id)
             if got is None:
                 raise lines.Refused(f"line show: no line {args.id[:40]!r}")
-            got["pointer"].pop("by", None)
+            got.get("pointer", {}).pop("by", None)
             print(json.dumps(got, indent=2))
             return 0
         here = lines.own_checkout(start)
@@ -2263,7 +2264,8 @@ def cmd_line(args) -> int:
             for it in got[part]:
                 who = (lines.NO_SENDER if word == "from" and word in it and it[word] is None
                        else os.path.basename(it.get(word) or "") or "?")
-                print(f"  {it['id']}  {it['state']}  {word} {who}: {it.get('head') or ''}"
+                st = it["state"] + (f" {it['age']}" if "age" in it else "")    # lr3 A3
+                print(f"  {it['id']}  {st}  {word} {who}: {it.get('head') or ''}"
                       .rstrip(": "))
         return 0
     except lines.Refused as e:

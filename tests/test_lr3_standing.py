@@ -400,3 +400,148 @@ def test_a2_a_fault_of_the_state_loses_no_id(two, capsys, monkeypatch):
 def test_a2_a_refused_send_says_no_state(two, capsys):
     rc, out, err = verb(capsys, "send", str(two[0]), "--text", "")
     assert rc == 2 and out == "" and "box of" not in err
+
+
+# Acceptance 3, A3: `opened`, the ages, and a set-aside pointer's show.
+
+OTHER = "another-session"
+
+
+def marks(co):
+    b = lines.box(state(), str(co.resolve()))
+    return sorted(p.name for p in b.iterdir() if p.name.endswith(".opened"))
+
+
+def shown(capsys, lid):
+    rc, out, _ = verb(capsys, "show", lid)
+    assert rc == 0
+    return json.loads(out)
+
+
+def listed(co, lid, part="to"):
+    return next(i for i in lines.listing(state(), str(co.resolve()))[part] if i["id"] == lid)
+
+
+def test_a3_show_from_the_addressee_marks_opened_once(two, capsys, monkeypatch):
+    alpha, beta = two
+    lid = lines.send(state(), str(alpha), str(_note(beta)), str(beta), by=OTHER)
+    p = lines.box(state(), str(alpha.resolve())) / f"{lid}.json"
+    was = (p.read_bytes(), p.stat().st_ino, p.stat().st_mtime_ns)
+    assert listed(alpha, lid)["state"] == "waiting" and marks(alpha) == []
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SID)
+    d = shown(capsys, lid)
+    assert d["state"] == "opened" and d["age"] == "0s" and d["pointer"]["file"] == str(
+        _note(beta).resolve()) and "by" not in d["pointer"]
+    assert marks(alpha) == [f"{lid}.opened"]
+    mark = lines.box(state(), str(alpha.resolve())) / f"{lid}.opened"
+    old = mark.stat().st_mtime_ns
+    assert shown(capsys, lid)["state"] == "opened" and mark.stat().st_mtime_ns == old
+    assert (p.read_bytes(), p.stat().st_ino, p.stat().st_mtime_ns) == was
+    assert listed(alpha, lid)["state"] == listed(beta, lid, "sent")["state"] == "opened"
+    assert lid in ctx(call("UserPromptSubmit", alpha))          # printed as before, and
+    assert files(alpha)[lid][0] == "taken"
+    assert listed(alpha, lid)["state"] == "opened"              # opened still, where it moved
+    lines.close(state(), str(alpha.resolve()), lid, "done")
+    assert listed(alpha, lid)["state"] == "closed as done" and "age" not in listed(alpha, lid)
+    assert shown(capsys, lid)["state"] == "closed as done"
+
+
+def _note(co):
+    f = co / "note.md"
+    f.write_text("a word\n")
+    return f
+
+
+def test_a3_the_senders_session_and_another_checkout_mark_nothing(two, capsys, monkeypatch,
+                                                                  tmp_path):
+    alpha, beta = two
+    lid = lines.send(state(), str(alpha), str(_note(beta)), str(beta), by=SID)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SID)
+    assert shown(capsys, lid)["state"] == "waiting" and marks(alpha) == []
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", OTHER)
+    for co in (beta, worktree(tmp_path, alpha, "row"), tmp_path):
+        monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(co))
+        assert shown(capsys, lid)["state"] == "waiting" and marks(alpha) == []
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(alpha))
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")                # a shell there is a process
+    assert shown(capsys, lid)["state"] == "opened" and marks(alpha) == [f"{lid}.opened"]
+
+
+def test_a3_a_closed_line_is_not_marked(two, capsys):
+    alpha, beta = two
+    lid = send(beta, alpha)
+    lines.close(state(), str(alpha.resolve()), lid, "waits")
+    assert shown(capsys, lid)["state"] == "closed as waits" and marks(alpha) == []
+
+
+def test_a3_list_gives_each_open_one_its_age(two, capsys, monkeypatch):
+    alpha, beta = two
+    now = time.time()
+    (alpha / "x.md").write_text("x\n")
+    lids = [lines.send(state(), str(alpha), str(_note(beta)), str(beta), now=now - h * HOUR)
+            for h in (5, 4, 3)]
+    b = lines.box(state(), str(alpha.resolve()))
+    for i, lid in enumerate(lids):                  # the take goes by the file's time
+        os.utime(b / f"{lid}.json", (1000 + i, 1000 + i))
+    assert lids[0] in ctx(call("UserPromptSubmit", alpha))
+    shown(capsys, lids[1])
+    rc, out, _ = verb(capsys, "list")
+    for lid, want in zip(lids, ("taken 5h", "opened 4h", "waiting 3h")):
+        assert f"  {lid}  {want}  from beta: a word\n" in out
+    rc, out, _ = verb(capsys, "list", "--json")
+    assert {i["id"]: (i["state"], i["age"]) for i in json.loads(out)["to"]} == dict(zip(
+        lids, (("taken", "5h"), ("opened", "4h"), ("waiting", "3h"))))
+
+
+@pytest.mark.parametrize("how,why", [
+    ("outside", "its file is outside"), ("elsewhere", "another checkout's"),
+    ("gone", "its sender is gone"), ("fields", "no pointer"), ("text", "no pointer"),
+    ("big", "too long to print")])
+def test_a3_show_of_a_set_aside_pointer_prints_no_field(two, capsys, how, why):
+    alpha, beta = two
+    secret = "words nobody vouched for"
+    p = forge(alpha, beta, head=secret, **{
+        "outside": {"file": "/nowhere/secret.md"}, "elsewhere": {"to": str(beta.resolve())},
+        "gone": {"from": "/nowhere/beta", "file": "/nowhere/beta/x"}, "fields": {"sent": "x"},
+        "text": {}, "big": {"note": "y" * 5000}}[how])
+    if how == "text":
+        p.write_text(secret)
+    waiting = shown(capsys, "0123456789ab")                     # before a take, as `list` says it
+    assert waiting["state"] == "set aside" or how in ("elsewhere", "gone")
+    call("UserPromptSubmit", alpha)
+    assert files_at(alpha, "0123456789ab") == "aside"
+    d = shown(capsys, "0123456789ab")
+    assert d == {"id": "0123456789ab", "state": "set aside", "why": why}
+    assert marks(alpha) == [] or how == "gone"                  # `list` reads it waiting
+
+
+def files_at(co, lid):
+    b = lines.box(state(), str(co.resolve()))
+    return next(p.parent.name for p in b.rglob(f"{lid}.json"))
+
+
+def test_a3_a_set_aside_file_hides_no_good_line_of_its_id(two, capsys):
+    alpha, beta = two
+    lid = send(beta, alpha)
+    for co in (alpha, beta):
+        d = lines.box(state(), str(co.resolve())) / "aside"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"{lid}.json").write_text("{")
+    assert shown(capsys, lid)["pointer"]["id"] == lid
+
+
+def test_a3_the_prune_takes_a_marker_with_its_pointer(two, capsys):
+    alpha, beta = two
+    now = time.time()
+    done, kept = (lines.send(state(), str(alpha), str(_note(beta)), str(beta)) for _ in "ab")
+    word = lines.send_text(state(), str(alpha), "a plain word")
+    for lid in (done, kept, word):
+        shown(capsys, lid)
+    for _ in range(3):
+        call("UserPromptSubmit", alpha)
+    lines.close(state(), str(alpha.resolve()), done, "done")
+    assert len(marks(alpha)) == 3
+    lines.prune(state(), now + DAY)
+    assert len(marks(alpha)) == 3
+    lines.prune(state(), now + 15 * DAY)
+    assert files(alpha).keys() == {kept} and marks(alpha) == [f"{kept}.opened"]

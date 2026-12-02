@@ -7,6 +7,7 @@ Every case runs in the per-test temp HOME and state root (conftest) with temp ch
 
 import json
 import os
+import re
 import time
 from pathlib import Path
 
@@ -250,17 +251,19 @@ def test_6_show_and_list(two, monkeypatch, capsys):
     lid = text_send(capsys, alpha)
     assert cli.main(["line", "show", lid]) == 0
     got = json.loads(capsys.readouterr().out)
-    assert got == {"state": "waiting", "pointer": stored(alpha, lid)}
+    assert got.pop("age")[1:] == "s"                           # lr3 A3
+    assert got == {"state": "opened", "pointer": stored(alpha, lid)}
     assert got["pointer"]["form"] == "text"
     assert cli.main(["line", "list", "--json"]) == 0
     doc = json.loads(capsys.readouterr().out)
     (item,) = doc["to"]
     assert set(item) == {"id", "state", "from", "to", "file", "head", "sent", "closes",
-                         "closed"}
+                         "closed", "age"}
     assert item["from"] is None and item["file"] is None and item["head"] == TEXT
-    assert item["state"] == "waiting" and doc["sent"] == []
+    assert item["state"] == "opened" and doc["sent"] == []
     assert cli.main(["line", "list"]) == 0
-    assert f"  {lid}  waiting  from no checkout: {TEXT}\n" in capsys.readouterr().out
+    assert re.search(rf"  {lid}  opened \ds  from no checkout: {re.escape(TEXT)}\n",
+                     capsys.readouterr().out)
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(beta))
     assert cli.main(["line", "list", "--json"]) == 0
     doc = json.loads(capsys.readouterr().out)
