@@ -37,8 +37,8 @@ that answers for the addressee T, every writer (`send`, `send_text`, `close`'s l
 `_report`) writes into H's box: `to` is H, `for` is T, and the stored head opens `for <T's
 name>: `. `for` is checked as a path's spelling, never read as a place, and widens no check by
 itself: only where the map, read at the question, names `to` as `for`'s answerer may a
-close-back's file be `for`'s too (review 1, F1). A repo in the map takes no line (`taker`). A
-map's fault routes nothing, and each writer but the take says so.
+close-back's file be under `for` or its records folder too (review 1, F1, F2). A repo in the map
+takes no line (`taker`). A map's fault routes nothing, and each writer but the take says so.
 """
 from __future__ import annotations
 
@@ -476,7 +476,8 @@ def _why_not(ptr, name: str, to: str | None, from_checkout: bool = True) -> str 
     its type (an unknown one is ignored, as every reader here ignores one, and never printed),
     `id` the file's name, no path holding a character `_breaks` names, `to` the taker's
     checkout by the box's key, `from` a checkout's top and no worktree (unless `from_checkout`
-    is False: a close), `file` under `from`, or under `to` or `from` for a close-back (lr1 N2),
+    is False: a close), `file` under `from`, or under `to` or `from` for a close-back (lr1 N2; or
+    under `for`, where the map names `to` as its answerer, lr2),
     or, rr5c R2, under that checkout's records folder where the resolver answers `out` for it;
     WAIT where only the resolver's answer could hold it and it gave none (lr1 N3)."""
     if isinstance(ptr, dict) and "form" in ptr:          # in5t R4: a text line, or none
@@ -501,9 +502,10 @@ def _why_not(ptr, name: str, to: str | None, from_checkout: bool = True) -> str 
         return ELSEWHERE
     if from_checkout and (top(ptr["from"]) is None or not same(top(ptr["from"]), ptr["from"])):
         return GONE
-    if "closes" in ptr and "for" in ptr and _answers(ptr) and _under(ptr["file"], ptr["for"]):
-        return None                             # lr2: a line back to a routed sender
-    held = _held(ptr["file"], (ptr["to"], ptr["from"]) if "closes" in ptr else (ptr["from"],))
+    bases = (ptr["to"], ptr["from"]) if "closes" in ptr else (ptr["from"],)
+    if "closes" in ptr and "for" in ptr and _answers(ptr):
+        bases = (ptr["for"], *bases)            # lr2: a line back to a routed sender
+    held = _held(ptr["file"], bases)
     return WAIT if held is None else None if held else OUTSIDE
 
 

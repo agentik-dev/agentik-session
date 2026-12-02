@@ -360,3 +360,50 @@ def test_f1_a_mapped_checkout_that_is_gone_still_prints(three, capsys):
     assert why is None
     shutil.rmtree(gamma)
     assert back in ctx(call("UserPromptSubmit", alpha))
+
+
+# Review 1, F2: a mapped repo whose records live outside its clone sends from them, and the line
+# back of the close reaches its answerer.
+
+@pytest.fixture
+def outs(tmp_path, monkeypatch):
+    """alpha answers for gamma, whose records live in a holder; beta is an addressee."""
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    root = Path(os.path.realpath(tmp_path))
+    alpha, beta, gamma = (root / "code" / n for n in ("alpha", "beta", "gamma"))
+    for r in (alpha, beta, gamma, root / "hold"):
+        r.mkdir(parents=True)
+        git(r, "init", "-q", "-b", "main")
+    rec = root / "hold" / "repos" / "gamma"
+    rec.mkdir(parents=True)
+    git(gamma, "config", KEY, str(rec))
+    records.reset()
+    write_map({"answer": (alpha, [gamma])})
+    yield alpha, beta, gamma, rec
+    records.reset()
+
+
+def test_f2_a_mapped_sender_s_records_file_is_closed_back_to_its_answerer(outs, monkeypatch):
+    alpha, beta, gamma, rec = outs
+    f = intake(rec)
+    lid = lines.send(state(), str(beta), str(f), str(gamma))
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(beta))
+    assert lid in ctx(call("UserPromptSubmit", beta))
+    back, why = lines.close(state(), str(beta), lid, "done")
+    assert why is None and files(gamma) == {}
+    _, ptr = files(alpha)[back]
+    routed(ptr, alpha, gamma)
+    assert ptr["file"] == str(f)
+    records.reset()                                        # the take asks for itself
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(alpha))
+    assert ctx(call("UserPromptSubmit", alpha)) == said(back, "beta", ptr["head"])
+    assert files(alpha)[back][0] == "taken"
+
+
+def test_f2_only_the_mapped_sender_s_records_folder_is_held(outs):
+    alpha, beta, gamma, rec = outs
+    f, elsewhere = intake(rec), rec.parent / "other" / "x.md"
+    assert why_of(alpha, beta, f, str(gamma)) is None
+    assert why_of(alpha, beta, elsewhere, str(gamma)) == lines.OUTSIDE
+    write_map({})
+    assert why_of(alpha, beta, f, str(gamma)) == lines.OUTSIDE
