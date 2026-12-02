@@ -5,7 +5,7 @@
 # on a 1M window. A user or project layer that sets `ceilings` sets them on both
 # windows and wins over the role (models.py, resolver.py).
 # `defaults` carries every field; a profile names only what it changes, except
-# frontier, which states every field so the whole shape is readable in one place.
+# frontier, which states its role's fields in one place; `lines` is stated by `defaults` alone.
 # `starter` runs when nothing names a profile (resolver.DEFAULT_PROFILE); frontier is
 # resolver.FULL_PROFILE, the base `agentik session settings` reads a default from.
 # `tiers` (packet mt1, hq design/13 §3) maps the five roles to {model, effort}: the
@@ -101,6 +101,8 @@ defaults:
   relay: {enabled: auto, queue: relay/queue.yaml, merge: merge-on-green}
   helpers: {wait: allow}
   # `lines.wake` (packet lr5-wake): `on`, a line wakes an idle session, at most four times an hour.
+  # Lowest first: this, the user's `defaults`, the user's profile, the repo's file, the local one.
+  # No shipped profile states it, so the user's `defaults` turn it on and off under each.
   lines: {wake: "off"}
   # `launch` (packet nw4-launch-room) is what the PreToolUse hook counts at a main thread's
   # Agent or Task call in a session that keeps the discipline: `back`, the points of the context
@@ -143,7 +145,6 @@ profiles:
     respeak: {narrative: tech}
     relay: {enabled: auto}
     helpers: {wait: refuse}
-    lines: {wake: "off"}
     launch:
       back: 2.5
       narrow: {points: 10, alone: 15}

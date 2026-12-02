@@ -14,7 +14,7 @@ The invocation flag sits above all of them and belongs to whoever reads the
 file. The profile *name* is taken from the highest layer that names one
 (launch, then local, then repo, then the user file's `defaults.profile`: packet mt1 R3),
 else `starter` (DEFAULT_PROFILE, entry 10); its values form the base, and a named launch profile re-applies its own
-fields above the repo files.
+fields above the repo files, but `lines` (packet lr5-wake), where the repo's word stands.
 
 `tiers` (packet mt1) is layered apart, role by role, lowest first (mt1 round 1, F1 F2):
 the shipped `defaults`, the user's `defaults`, the shipped profile, the user's body of it,
@@ -127,7 +127,7 @@ REPO_DIR = Path(".claude") / "agentik"
 # agentik-r1 §6.3 c4, c5: the repo's and the user's folders before the rename.
 OLD_REPO_DIR = Path(".claude") / "claude-code-session"
 # Packet st1-starter R3: the name used when nothing names one (entry 10), and the profile
-# that states every field (profiles.yaml's header), which `describe config` reads a
+# that states its role's fields (profiles.yaml's header), which `describe config` reads a
 # setting's default from (packet ak5 R5).
 DEFAULT_PROFILE = "starter"
 FULL_PROFILE = "frontier"
