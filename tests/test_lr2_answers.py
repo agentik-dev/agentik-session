@@ -1,0 +1,275 @@
+"""Packet lr2-answers: a repo with no sitting has its lines answered by the checkout the map
+names (design/42 §3 A, items 1, 3 and 4), and lr1-notice's review 2, F1 and F2.
+
+Every case runs in the per-test temp HOME and state root (conftest) with temp checkouts under
+`tmp_path`; the map is written under the temp HOME, never the live one. The names are made up:
+`alpha` answers for `gamma`, a repo no sitting opens; `beta` is a sender."""
+
+import json
+import os
+import time
+from pathlib import Path
+
+import pytest
+
+from claude_session import cli, doctor, lines, resolver
+
+from test_in3_line import call, checkout, ctx, forge, plain, said, send, state  # noqa: F401
+
+DAY = 86400
+UUID = "0f0e0d0c-0b0a-4908-8706-050403020100"
+
+
+def map_file() -> Path:
+    return Path(os.environ["HOME"]) / ".claude" / "agentik" / "answers.yaml"
+
+
+def write_map(rows: dict) -> Path:
+    """`rows`: a row's name to (its checkout, the checkouts it answers for)."""
+    out = ["# who answers for a repo no sitting opens"]
+    for name, (co, fors) in rows.items():
+        out += [f"{name}:", f'  checkout: "{co}"', "  for:"]
+        out += [f'    - "{f}"' for f in fors]
+    f = map_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("\n".join(out) + "\n")
+    return f
+
+
+def files(co: Path) -> dict:
+    """Each pointer under a checkout's box, by its id: (folder, pointer)."""
+    b = lines.box(state(), str(co.resolve()))
+    got = {}
+    for p in (b.rglob("*.json") if b.is_dir() else ()):
+        got[p.stem] = (p.parent.name if p.parent != b else "", json.loads(p.read_text()))
+    return got
+
+
+@pytest.fixture
+def three(tmp_path, monkeypatch):
+    """alpha, the answerer this session sits in; beta, a sender; gamma, answered for."""
+    alpha, beta, gamma = (checkout(tmp_path, n) for n in ("alpha", "beta", "gamma"))
+    write_map({"answer": (alpha, [gamma])})
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(alpha))
+    return alpha, beta, gamma
+
+
+def routed(ptr: dict, alpha: Path, gamma: Path, name="gamma") -> None:
+    assert ptr["to"] == str(alpha.resolve()) and ptr["for"] == str(gamma.resolve())
+    assert ptr["head"].startswith(f"for {name}: ")
+    assert lines.question(ptr, ptr["id"], ptr["to"]) is None
+
+
+# Acceptance 1, A2: each of the four writers to a mapped repo writes into the answerer's box.
+
+def test_a2_send_to_a_mapped_repo_goes_to_its_answerer(three):
+    alpha, beta, gamma = three
+    lid = send(beta, gamma)
+    assert files(gamma) == {}
+    folder, ptr = files(alpha)[lid]
+    routed(ptr, alpha, gamma)
+    assert ptr["head"] == "for gamma: fix the gate's wall"
+    assert ctx(call("UserPromptSubmit", alpha)) == said(lid, "beta", ptr["head"])
+
+
+def test_a2_send_text_to_a_mapped_repo_goes_to_its_answerer(three):
+    alpha, beta, gamma = three
+    lid = lines.send_text(state(), str(gamma), "a plain word")
+    assert files(gamma) == {}
+    _, ptr = files(alpha)[lid]
+    routed(ptr, alpha, gamma)
+    assert ptr["head"] == "for gamma: a plain word"
+    assert ctx(call("UserPromptSubmit", alpha)) == said(lid, lines.NO_SENDER, ptr["head"])
+    with pytest.raises(lines.Refused, match="for gamma: "):       # the opening counts
+        lines.send_text(state(), str(gamma), "x" * (lines.HEAD - 5))
+
+
+def test_a2_close_line_back_to_a_mapped_sender_goes_to_its_answerer(three, monkeypatch, capsys):
+    alpha, beta, gamma = three
+    lid = send(gamma, beta)                                # a mapped repo may send
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(beta))
+    assert lid in ctx(call("UserPromptSubmit", beta))
+    capsys.readouterr()
+    assert cli.main(["line", "close", lid, "--as", "done"]) == 0
+    back = capsys.readouterr().out.strip()
+    assert lines.ID.match(back) and files(gamma) == {}
+    _, ptr = files(alpha)[back]
+    routed(ptr, alpha, gamma)
+    assert ptr["head"] == f"for gamma: line {lid} closed as done" and ptr["closes"] == lid
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(alpha))
+    assert ctx(call("UserPromptSubmit", alpha)) == said(back, "beta", ptr["head"])
+
+
+def test_a2_report_of_a_set_aside_line_goes_to_the_senders_answerer(three):
+    alpha, beta, gamma = three
+    g, b = str(gamma.resolve()), str(beta.resolve())
+    p = lines.box(state(), b) / "0123456789ab.json"
+    p.parent.mkdir(parents=True)
+    p.write_text(json.dumps({"id": "0123456789ab", "from": g, "to": b, "file": "/nowhere/x.md",
+                             "head": "a plain head", "sent": time.time()}))
+    lines.take(state(), {"session_id": "s", "cwd": b}, {"CLAUDE_PROJECT_DIR": b})
+    assert (p.parent / "aside" / p.name).exists() and files(gamma) == {}
+    ((rid, (_, ptr)),) = files(alpha).items()
+    routed(ptr, alpha, gamma)
+    assert ptr["head"] == "for gamma: line 0123456789ab to beta was set aside (its file is outside)"
+    assert ptr["tool"] is True
+
+
+# Acceptance 2, A2: the printed line is one line within 256 bytes at 40-byte names.
+
+def test_a2_print_at_40_byte_names_is_one_line_within_its_share(tmp_path, monkeypatch):
+    names = [c * 40 for c in "abc"]
+    alpha, beta, gamma = (checkout(tmp_path, n) for n in names)
+    write_map({"answer": (alpha, [gamma])})
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(alpha))
+    lid = send(beta, gamma, "w" * 300)
+    line = ctx(call("UserPromptSubmit", alpha))
+    assert line.startswith(f"line {lid} from {names[1]} ") and f": for {names[2]}: w" in line
+    assert len(line.splitlines()) == 1 and lines._enc(line) + 4 <= lines.SHARE
+    tid = lines.send_text(state(), str(gamma), "t" * (lines.HEAD - 46))
+    line = ctx(call("UserPromptSubmit", alpha))
+    assert tid in line and len(line.splitlines()) == 1 and lines._enc(line) + 4 <= lines.SHARE
+
+
+def test_a2_for_is_a_spelling_never_a_place(three):
+    alpha, beta, gamma = three
+    p = forge(alpha, beta, name="0123456789ab", **{"for": "/gone/repo"})
+    assert "0123456789ab" in ctx(call("UserPromptSubmit", alpha))     # T may be gone
+    p = forge(alpha, beta, name="0123456789ac", **{"for": "gone/repo"})
+    assert ctx(call("UserPromptSubmit", alpha)) == ""
+    assert (p.parent / "aside" / p.name).exists()
+
+
+# Acceptance 3, A3: a mapped repo's take takes nothing; its answers go to its answerer.
+
+def test_a3_a_mapped_repos_session_takes_nothing(three, monkeypatch):
+    alpha, beta, gamma = three
+    forge(gamma, beta, name="0123456789ab")                # a line from before the map
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(gamma))
+    for event in ("SessionStart", "UserPromptSubmit", "PostToolUse"):
+        assert "0123456789ab" not in ctx(call(event, gamma))
+    assert files(gamma)["0123456789ab"][0] == ""           # still waiting, never set aside
+
+
+def test_a3_a_mapped_repos_send_is_closed_and_the_line_back_is_its_answerers(three, monkeypatch,
+                                                                             capsys):
+    alpha, beta, gamma = three
+    lid = send(gamma, beta)
+    capsys.readouterr()
+    back, why = lines.close(state(), str(beta.resolve()), lid, "done")
+    assert why is None and back in files(alpha) and files(gamma) == {}
+    assert lines.show(state(), lid)["state"] == "closed as done"
+
+
+# Acceptance 4, A1: faults route nothing, and doctor names them.
+
+def _fault(capsys, gamma, beta, *words):
+    lid = send(beta, gamma)
+    err = capsys.readouterr().err
+    assert "answers.yaml" in err and "no line is routed" in err
+    for w in words:
+        assert w in err
+    assert lid in files(gamma) and "for" not in files(gamma)[lid][1]
+    row = doctor._check_answers(os.environ)
+    assert row is not None and not row.ok and "answers.yaml" in row.detail
+    for w in words:
+        assert w in row.detail
+    return lid
+
+
+def test_a1_two_answerers_for_one_repo_is_a_fault(three, capsys):
+    alpha, beta, gamma = three
+    write_map({"one": (alpha, [gamma]), "two": (beta, [gamma])})
+    _fault(capsys, gamma, beta, "two answerers")
+
+
+def test_a1_an_answerer_answered_for_is_a_fault(three, tmp_path, capsys):
+    alpha, beta, gamma = three
+    delta = checkout(tmp_path, "delta")
+    write_map({"one": (alpha, [gamma]), "two": (delta, [alpha])})
+    _fault(capsys, gamma, beta, "answered for")
+
+
+def test_a1_an_unreadable_file_is_a_fault(three, capsys):
+    alpha, beta, gamma = three
+    f = map_file()
+    f.unlink()
+    f.mkdir()                                              # a folder where the file goes
+    _fault(capsys, gamma, beta, "unreadable")
+
+
+def test_a1_a_broken_file_is_a_fault_and_the_take_is_todays(three, monkeypatch, capsys):
+    alpha, beta, gamma = three
+    map_file().write_text("answer:\n\tcheckout: x\n")
+    lid = _fault(capsys, gamma, beta, "line 2")
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(gamma))
+    assert lid in ctx(call("UserPromptSubmit", gamma))
+
+
+def test_a1_doctor_names_a_good_map_and_no_file_is_no_row(three):
+    alpha, beta, gamma = three
+    row = doctor._check_answers(os.environ)
+    assert row.ok and row.name == "answers" and "1 checkout" in row.detail
+    map_file().unlink()
+    assert doctor._check_answers(os.environ) is None
+    from claude_session import answers
+    assert answers.read(os.environ) == ({}, None)
+
+
+def test_a1_resolver_resolves_and_the_take_takes_with_the_file_present(three):
+    alpha, beta, gamma = three
+    assert map_file().is_file()
+    _, profiles = resolver.load_profiles(os.environ)
+    for name in profiles:
+        resolver.resolve(alpha, "doctor", os.environ, profile=name, overlay={})
+    assert doctor._check_profiles(os.environ, alpha).ok
+    lid = send(beta, alpha)
+    assert lid in ctx(call("UserPromptSubmit", alpha))
+
+
+# Acceptance 6, A4 (review 2, F1): a close whose line back would pass 4096 bytes is recorded.
+
+def test_a4_a_close_whose_line_back_is_over_the_bound_closes_and_sends_nothing(three, capsys):
+    alpha, beta, gamma = three
+    a, b = str(alpha.resolve()), str(beta.resolve())
+    for n in range(4000, 3000, -1):
+        file = f"{b}/" + "x" * (n - len(b))
+        ptr = {"id": "0123456789ab", "from": b, "to": a, "file": file, "head": "x", "sent": 1.0}
+        closed = len(json.dumps(dict(ptr, closed={"as": "done", "note": None,
+                                                  "at": time.time()}), indent=2)) + 1
+        back = len(json.dumps(dict(lines._pointer(b, a, file, "line 0123456789ab closed as done",
+                                                  closes="0123456789ab", now=time.time()),
+                                   by=UUID), indent=2)) + 1
+        if closed <= lines._SIDE - 8 and back > lines._SIDE:
+            break
+    else:
+        pytest.fail("no size fits")
+    p = forge(alpha, beta, name="0123456789ab", file=file, head="x", sent=1.0)
+    got, why = lines.close(state(), a, p.stem, "done", by=UUID)
+    assert got is None and "too long to print" in why
+    assert lines.show(state(), p.stem)["state"] == "closed as done"
+    assert files(beta) == {}
+
+
+# Acceptance 7, A5 (review 2, F2): the take moves a pointer with a why straight into `aside/`.
+
+def test_a5_a_set_aside_pointer_never_passes_through_taken(three, monkeypatch):
+    alpha, beta, gamma = three
+    write_map({})
+    p = forge(alpha, beta, name="cccccccccccc", file="/nowhere/x.md",
+              head="line abcdefabcdef closed as done", closes="abcdefabcdef",
+              sent=time.time() - 20 * DAY)
+    real, seen = lines._move, []
+
+    def move(src, folder):
+        got = real(src, folder)
+        seen.append(folder.name)
+        if folder.name == lines.TAKEN:
+            lines.prune(state(), time.time())               # the gate's prune in the gap
+        return got
+    monkeypatch.setattr(lines, "_move", move)
+    assert ctx(call("UserPromptSubmit", alpha)) == ""
+    assert lines.TAKEN not in seen
+    (rid,) = files(beta)
+    assert files(beta)[rid][1]["head"] == \
+        "line cccccccccccc to alpha was set aside (its file is outside)"
