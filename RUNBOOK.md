@@ -915,8 +915,9 @@ hang-up the launcher writes nothing more to the terminal).
   written is removed, said in one line, and the launch goes on.
 - A sitting resumed by hand outside its chain, its launcher gone, is told so at
   its start or resume: the line names the chain and, where the saved files
-  hold, the command to rejoin. A launcher is alive by `launcher.json`'s
-  process, never by the lock.
+  hold, the command to rejoin. A launcher is gone where `launcher.json` names
+  a process that is gone; the lock is never read. Where no file says so (a
+  chain of an older install, a write that failed), nothing is said.
 - Give a `/loop` an interval under 60m, or none. A `/loop` of 60 minutes or
   more asks its question before it arms, so every restarted sitting would
   wait there; `run` warns once before the first start.

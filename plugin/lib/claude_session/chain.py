@@ -363,11 +363,15 @@ def launcher_alive(pid, started) -> bool:
 
 
 def launcher_gone(state, name: str) -> bool:
-    """rj1 A4: no launcher lives for the chain `name`: its launcher.json names no process, one
-    that is not alive, or one whose start time is another's. A start time that cannot be said
-    is no gone launcher. The lock is never read: testing it takes it."""
+    """rj1 A4: the chain `name`'s launcher.json names a process that is gone: not alive, or its
+    start time another's. A file that is absent, cannot be read or names no process says
+    nothing (review 1, F1: an older install's launcher writes none, and a write can fail), and
+    a start time that cannot be said is no gone launcher. The lock is never read: testing it
+    takes it."""
     d = hooks._small_json(Path(state) / "respawn" / name / LAUNCHER) or {}
     pid, started = d.get("pid"), d.get("started")
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        return False
     if not gate._alive(pid):
         return True
     now = proc_started(pid) if _num(started) else None
@@ -394,8 +398,8 @@ def saved_start(state, name: str) -> dict | None:
 
 
 def left(state, sid: str) -> str | None:
-    """rj1 A4: the chain whose sitting.json names the session `sid` and whose launcher is
-    gone, or None. A read of each chain's home; a home that cannot be read names none."""
+    """rj1 A4: the chain whose sitting.json names the session `sid` and the launch it belongs to
+    (an older install's names none: review 1, F1), and whose launcher is gone, or None. A read of each chain's home; a home that cannot be read names none."""
     root = Path(state) / "respawn"
     try:
         names = sorted(n for n in os.listdir(root) if hooks.CHAIN_RE.match(n))
@@ -403,7 +407,8 @@ def left(state, sid: str) -> str | None:
         return None
     for name in names:
         d = hooks._small_json(root / name / gate.SITTING)
-        if d is not None and d.get("session") == sid and launcher_gone(state, name):
+        if (d is not None and d.get("session") == sid and _num(d.get("launched"))
+                and launcher_gone(state, name)):
             return name
     return None
 

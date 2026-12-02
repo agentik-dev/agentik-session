@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from claude_session import chain, harness, hooks, ledger, resolver, store
+from claude_session import chain, gate, harness, hooks, ledger, resolver, store
 
 from test_chain import (FAST, RESPAWN_TEXT, _chain, _cli, _frun, _fx, _lines, _state, end,
                         fake, respawn_seq)  # noqa: F401
@@ -428,10 +428,7 @@ SPOILS = {
     "no-names": lambda sid: _edit("start.json", names=["x"]),
     "no-cwd": lambda sid: _edit("start.json", cwd=None),
     "another-launch": lambda sid: _edit("start.json", launched=doc("start.json")["launched"] - 1),
-    "a-sitting-of-no-launch": lambda sid: (home() / "sitting.json").write_text(
-        json.dumps({"session": sid, "at": doc("sitting.json")["at"]})),
-    "no-launch-in-either": lambda sid: (_edit("start.json", launched=None),
-                                        _edit("sitting.json", launched=None)),
+    "no-launch": lambda sid: _edit("start.json", launched=None),
     "no-transcript": lambda sid: Path("t.jsonl").unlink(),
 }
 
@@ -444,11 +441,57 @@ def test_a4_the_other_words_where_a_file_test_fails(left, how):
     assert says(out, OWN.format("c1")), out
 
 
-def test_a4_a_launcher_before_this_one_left_no_files(left):
-    sid = left()
+def _of_no_launch(sid):
+    (home() / "sitting.json").write_text(json.dumps({"session": sid,
+                                                     "at": doc("sitting.json")["at"]}))
+
+
+def _older(sid):
+    _of_no_launch(sid)
     for n in ("launcher.json", "start.json"):
         (home() / n).unlink()
-    assert says(hooks.session_start(payload(sid, "resume"), env()), OWN.format("c1"))
+
+
+UNSAID = {                              # review 1, F1: nothing says that the launcher is gone
+    "an-older-install": _older,
+    "no-launcher-file": lambda sid: (home() / "launcher.json").unlink(),
+    "an-older-install-over-a-dead-launcher": _of_no_launch,
+    "no-launch-in-either": lambda sid: (_edit("start.json", launched=None),
+                                        _edit("sitting.json", launched=None)),
+    "a-launch-that-is-no-number": lambda sid: _edit("sitting.json", launched="5"),
+    "launcher-broken": lambda sid: (home() / "launcher.json").write_text("{"),
+    "launcher-a-list": lambda sid: (home() / "launcher.json").write_text("[]"),
+    "launcher-empty": lambda sid: (home() / "launcher.json").write_text("{}"),
+    "launcher-pid-true": lambda sid: _edit("launcher.json", pid=True),
+    "launcher-pid-words": lambda sid: _edit("launcher.json", pid="7"),
+    "launcher-a-fifo": lambda sid: ((home() / "launcher.json").unlink(),
+                                    os.mkfifo(home() / "launcher.json")),
+    "launcher-past-the-read": lambda sid: _edit("launcher.json", x="x" * 70000),
+}
+
+
+@pytest.mark.parametrize("how", sorted(UNSAID))
+def test_a4_f1_nothing_is_said_where_no_file_says_the_launcher_is_gone(left, how):
+    sid = left()
+    UNSAID[how](sid)
+    assert silent(hooks.session_start(payload(sid, "resume"), env()))
+
+
+def test_a4_f1_a_live_launcher_whose_file_was_not_written(left, monkeypatch):
+    sid = left()
+    real = store._write_private
+
+    def full(path, text):
+        if Path(path).name == "launcher.json":
+            raise OSError(28, "No space left on device")
+        return real(path, text)
+    monkeypatch.setattr(store, "_write_private", full)
+    c = _chain(_fx(monkeypatch, [[end(9)]]), dict(FAST))
+    c.started = 5.5
+    c._save_start({})
+    gate.write_sitting(_state(), "c1", sid, 6.0, launched=5.5)
+    assert chain.saved_start(_state(), "c1")["launched"] == 5.5
+    assert silent(hooks.session_start(payload(sid, "resume"), env()))
 
 
 def closed(sid, fake, at):                                                     # noqa: F811
