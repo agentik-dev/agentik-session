@@ -113,7 +113,7 @@ HELPER_WAITS = ("allow", "say", "refuse")
 # Packet sr1a-review-profile A2: `model`, the full model id every helper is pinned to (the
 # `security-review` verb exports it as the engine's own variables); none where unset.
 HELPERS_KEYS += ("model",)
-# Packet lr5-wake A4 (entry 24): `lines` is a mapping whose one key is `wake`, one of these; the
+# Packet lr5-wake A4: `lines` is a mapping whose one key is `wake`, one of these; the
 # waiter reads it at each look (waiter.py), and a file keeps it by hand (entry 9).
 LINES_KEYS = ("wake",)
 LINES_WAKES = ("on", "off")
