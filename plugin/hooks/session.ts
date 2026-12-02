@@ -117,7 +117,8 @@ const CD_OVERDUE_S = 30             // chain.py's kill_grace: past it no launche
 const CD_AT_FLOOR = 1e9             // chain.py AT_FLOOR: below it no time
 const CD_AHEAD_S = 10_000_000       // resolver.RESPAWN_MAX: a moment past it is none of ours
 export type RespawnFiles = { marker: string | null, confirm: string | null, held: string | null,
-  guards: string | null, ended: string | null, activity: string | null, first: string | null }
+  guards: string | null, ended: string | null, activity: string | null, first: string | null,
+  helper?: string | null, open?: boolean | null }   // `open`: a helper's call or park stands; null, not known
 export type RespawnPart = { word: string, color: 'yellow' | 'red', counted: boolean }
 const doc = (text: string | null): any => {
   try { return text === null ? null : obj(JSON.parse(text)) } catch { return null }
@@ -155,26 +156,32 @@ export const respawnPart = (f: RespawnFiles, sid: string, nowMs: number): Respaw
   // The launcher's end, where the turn's end stands: after the mark, and nothing ran since.
   const te = doc(f.ended)?.at, act = doc(f.activity)?.at
   const stood = g !== null && near(g.floor_until) && past(te) && te > mk.written && past(act) && act <= te
-  const settled = stood ? te + g.settle : 0
-  const end = stood ? Math.max(settled, g.floor_until) : null
-  if (!holds) {
-    if (end === null || end - now < -CD_OVERDUE_S) return today
-    const n = cdSeconds(end - now)
-    return { word: `respawn ${g.floor_until > settled ? 'at the floor in' : 'in'} ${cdClock(n)}`,
-             color: n <= CD_RED_S ? 'red' : 'yellow', counted: true }
-  }
-  // Held: to the ceiling, held.json's own `until`, else the first mark plus `hold_max` as
-  // chain.py's first_mark reads it. Past it the end the turn has earned still stands ahead.
+  // The ceiling: held.json's own `until`, else the first mark plus `hold_max` as chain.py's
+  // first_mark reads it. Past it the launcher waits on no helper and no draft.
   const fm = doc(f.first)
   const first = fm !== null && fm.session === sid && typeof fm.at === 'number' && fm.at >= CD_AT_FLOOR
     && fm.at <= 1e11 ? fm.at : mk.written
-  const ceiling = near(h.until) && h.until >= CD_AT_FLOOR ? h.until
+  const ceiling = near(h?.until) && h.until >= CD_AT_FLOOR ? h.until
     : g !== null && g.hold_max > 0 && past(first) ? first + g.hold_max : null
-  if (ceiling !== null && end !== null && Math.max(ceiling, end) - now < -CD_OVERDUE_S) return today
-  const n = ceiling === null ? null : cdSeconds(Math.max(ceiling, end ?? ceiling) - now)
-  return { word: `respawn held: ${reason}${n ? ` at most ${cdClock(n)}` : ''}`,
-           color: ceiling !== null && n !== null && (now >= ceiling || n <= CD_RED_S) ? 'red' : 'yellow',
-           counted: true }
+  // With no helper's call open the helpers hold by their stamp alone, `settle` long (chain.py's
+  // helper_hold), so a helper that has handed back leaves a known moment (review 1, H1).
+  const ha = doc(f.helper ?? null)?.at
+  const quiet = g !== null && f.open === false && past(ha) ? Math.min(ha + g.settle, ceiling ?? Infinity) : null
+  const settled = stood ? Math.max(te + g.settle, quiet ?? 0) : 0
+  const end = stood ? Math.max(settled, g.floor_until) : null
+  // held.json says the floor alone while a helper is out behind it (review 1, note 2).
+  const behind = reason === 'floor' && f.open === true && end !== null && (ceiling === null || ceiling > end)
+  if (behind || reason === 'draft' || (reason === 'helpers' && (quiet === null || end === null))) {
+    if (ceiling !== null && end !== null && Math.max(ceiling, end) - now < -CD_OVERDUE_S) return today
+    const n = ceiling === null ? null : cdSeconds(Math.max(ceiling, end ?? ceiling) - now)
+    return { word: `respawn held: ${behind ? 'helpers' : reason}${n ? ` at most ${cdClock(n)}` : ''}`,
+             color: ceiling !== null && n !== null && (now >= ceiling || n <= CD_RED_S) ? 'red' : 'yellow',
+             counted: true }
+  }
+  if (end === null || end - now < -CD_OVERDUE_S) return today
+  const n = cdSeconds(end - now)
+  return { word: `respawn ${g.floor_until > settled ? 'at the floor in' : 'in'} ${cdClock(n)}`,
+           color: n <= CD_RED_S ? 'red' : 'yellow', counted: true }
 }
 
 // One line as the engine's Text, clipped to the columns; the part `[start, length, color]` is a
@@ -869,14 +876,35 @@ export const register: Register = on => {
       const read = async (path: string): Promise<string | null> => {
         try { return String(await $.fs.read(path)) } catch { return null }
       }
+      // A folder's names; null where it cannot be listed.
+      const names = async (path: string): Promise<string[] | null> => {
+        try { return list(await $.fs.list(path)).map((e: any) => String(e?.name)) } catch { return null }
+      }
       const marker = await read(`${dir}/respawn.json`)
-      const held = heldAt ? await read(heldAt) : null
+      let held = heldAt ? await read(heldAt) : null
+      // A refused read is one error, absent or unreadable: the home's names tell them apart, and
+      // '' is a held.json that is there and says nothing (review 1, note 7).
+      const [, home, base] = /^(.*)\/([^/]+)$/.exec(heldAt) ?? ['', '', '']
+      if (marker !== null && heldAt && held === null && (await names(home))?.includes(base)) held = ''
       const limited = await read(`${dir}/limited.json`)
       const ended = marker !== null || limited !== null ? await read(`${dir}/turn-ended.json`) : null
+      // A helper's calls and parks, listed before the stamp is read, as the launcher reads them.
+      let open: boolean | null = null
+      const inside = marker !== null && heldAt ? await names(dir) : null
+      if (inside !== null) {
+        open = false
+        for (const name of ['calls', 'parked']) {
+          if (!inside.includes(name)) continue
+          const got = await names(`${dir}/${name}`)
+          if (got === null) { open = null; break }
+          if (got.some(n => !n.startsWith('.'))) { open = true; break }
+        }
+      }
       const of = (name: string): Promise<string | null> | null => (marker === null ? null : read(`${dir}/${name}`))
       const files: RespawnFiles = { marker, held, ended, confirm: await of('respawn-main.json'),
         activity: await of('activity.json'), first: await of('respawn-first.json'),
-        guards: marker !== null && heldAt ? await read(heldAt.replace(/[^/]*$/, 'guards.json')) : null }
+        helper: await of('helper-activity.json'), open,
+        guards: marker !== null && heldAt ? await read(`${home}/guards.json`) : null }
       let measure: string | null = null    // S41: the engine's window, display only
       try { measure = String(await $.fs.read(`${dir}/measure.json`)) } catch { measure = null }
       const at = bandPath(dir)

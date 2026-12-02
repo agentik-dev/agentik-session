@@ -909,8 +909,9 @@ hang-up the launcher writes nothing more to the terminal).
   the turn has ended, the session's line says `respawn in 1:12`, or `respawn
   at the floor in 4:10` where the floor is the later, and leaves the age out.
   Held by helpers or a draft it says `respawn held: helpers at most 22:10`,
-  the time left to the ceiling. The part is yellow, and red in the last 10
-  seconds and past the ceiling. It reads the launcher's `guards.json` and
+  the time left to the ceiling; once the last helper call has closed it counts
+  down again. The part is yellow, and red in the last 10 seconds and past the
+  ceiling. It reads the launcher's `guards.json` and
   decides nothing: without it, or with any other hold, it says `respawn
   marked`. On the second line `7d <n>%` is green to 80, yellow to 94 and red
   from 95.

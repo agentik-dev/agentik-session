@@ -991,7 +991,7 @@ type Box = { writes: any[], removes: string[], fills: any[], toasts: string[], l
              runs: string[][], clock: number, nowGate: Gate | null, writeGate: Gate | null,
              sleeps: Array<{ ms: number, go: () => void }>, hangWrite: boolean, hangRemove: boolean }
 const draftWorld = async (t: any, on: any, opts: { draft?: string, files?: Record<string, string>,
-                          failWrite?: boolean, failRemove?: boolean, box?: string, held?: string } = {}): Promise<Box> => {
+                          failWrite?: boolean, failRemove?: boolean, box?: string, held?: string, there?: string[] } = {}): Promise<Box> => {
   const w: Box = { writes: [], removes: [], fills: [], toasts: [], log: [], runs: [], clock: NOW,
                    nowGate: null, writeGate: null, sleeps: [], hangWrite: false, hangRemove: false }
   const files = opts.files ?? {}
@@ -1005,6 +1005,11 @@ const draftWorld = async (t: any, on: any, opts: { draft?: string, files?: Recor
   on('fs.read', ($: any, e: any) => {
     if (!(e.path in files)) throw new Error(`ENOENT ${e.path}`)
     return { value: files[e.path] }
+  })
+  on('fs.list', ($: any, e: any) => {         // the folder's own names, from the files' paths
+    const under = [...Object.keys(files), ...(opts.there ?? [])].filter(k => k.startsWith(`${e.path}/`)).map(k => k.slice(e.path.length + 1))
+    if (under.length === 0) throw new Error(`ENOENT ${e.path}`)
+    return { value: [...new Set(under.map(k => k.split('/')[0]))].map(name => ({ name, kind: under.includes(name) ? 'file' : 'dir', size: 1 })) }
   })
   on('fs.write', async ($: any, e: any) => {
     if (w.hangWrite) await new Promise(() => {})
@@ -1273,7 +1278,7 @@ const cdFiles = (o: Record<string, any> = {}): Record<string, string> => {
     [`${DIR}/turn-ended.json`]: { at: T - 40 },
     [`${CD_HOME}/guards.json`]: { session: 'sess-1', settle: 60, hold_max: 1800, floor_until: T - 5000 },
   }
-  const short: Record<string, string> = { marker: `${DIR}/respawn.json`, confirm: `${DIR}/respawn-main.json`, first: `${DIR}/respawn-first.json`, activity: `${DIR}/activity.json`, ended: `${DIR}/turn-ended.json`, guards: `${CD_HOME}/guards.json`, held: `${CD_HOME}/held.json`, meter: `${DIR}/meter.json`, band: BAND_JSON }
+  const short: Record<string, string> = { marker: `${DIR}/respawn.json`, confirm: `${DIR}/respawn-main.json`, first: `${DIR}/respawn-first.json`, activity: `${DIR}/activity.json`, ended: `${DIR}/turn-ended.json`, guards: `${CD_HOME}/guards.json`, held: `${CD_HOME}/held.json`, meter: `${DIR}/meter.json`, band: BAND_JSON, helper: `${DIR}/helper-activity.json`, call: `${DIR}/calls/toolu_1.json`, dot: `${DIR}/calls/.tmp`, parked: `${DIR}/parked/a1.json` }
   for (const [k, v] of Object.entries(o)) {
     const at = short[k]
     if (v === undefined) delete docs[at]
@@ -1282,8 +1287,8 @@ const cdFiles = (o: Record<string, any> = {}): Record<string, string> => {
   return Object.fromEntries(Object.entries(docs).map(([k, v]) => [k, typeof v === 'string' ? v : JSON.stringify(v)]))
 }
 // The session's line as the engine took it: its text, and each coloured run.
-const cd = async (t: any, on: any, o: Record<string, any> = {}, columns = 200, row = 0) => {
-  await draftWorld(t, on, { files: cdFiles(o), held: `${CD_HOME}/held.json` })
+const cd = async (t: any, on: any, o: Record<string, any> = {}, columns = 200, row = 0, there: string[] = []) => {
+  await draftWorld(t, on, { files: cdFiles(o), there, held: `${CD_HOME}/held.json` })
   const node: any = ((await t.ui.render(PROPS(columns))) as any).children[row]
   const runs = (node.children as any[]).filter(c => typeof c !== 'string').map(c => [textOf(c), c.props.color])
   return { text: textOf(node), runs }
@@ -1321,6 +1326,25 @@ const CD_WORDS: Array<[string, Record<string, any>, string, string]> = [
 const cdOver = (s: number) => ({ ended: { at: T - 60 - s }, activity: { at: T - 61 - s }, first: { at: T - 1800 - s } })
 for (const [reason, extra] of [['helpers', { by: ['a'] }], ['draft', {}]] as Array<[string, any]>)
   CD_WORDS.push([`F1: a ${reason} hold 30 s past its ceiling and its end`, { ...cdOver(30), held: held(reason, extra) }, `respawn held: ${reason}`, 'red'])
+// Review 1, the question on red (H1): no helper call open, so the stamp alone holds, to a known moment.
+const CD_BACK = { held: CD_HELPERS, helper: { at: T - 15 }, ended: { at: T - 70 }, activity: { at: T - 71 } }
+CD_WORDS.push(
+  ['H1: the last helper call closed: the stamp plus settle', CD_BACK, 'respawn in 0:45', 'yellow'],
+  ['H1: its last 10 seconds', { ...CD_BACK, helper: { at: T - 50 } }, 'respawn in 0:10', 'red'],
+  ["H1: the turn's end the later", { ...CD_BACK, helper: { at: T - 55 }, ended: { at: T - 40 } }, 'respawn in 0:20', 'yellow'],
+  ['H1: the floor the later', { ...CD_BACK, guards: { floor_until: T + 250 } }, 'respawn at the floor in 4:10', 'yellow'],
+  ['H1: the ceiling before the stamp', { ...CD_BACK, held: { ...CD_HELPERS, until: T + 12 } }, 'respawn in 0:12', 'yellow'],
+  ['H1: an unfinished write is no call', { ...CD_BACK, dot: '{}' }, 'respawn in 0:45', 'yellow'],
+  ['H1: a helper call open', { ...CD_BACK, call: '{}' }, 'respawn held: helpers at most 22:10', 'yellow'],
+  ['H1: a helper parked', { ...CD_BACK, parked: '{}' }, 'respawn held: helpers at most 22:10', 'yellow'],
+  ['H1: no stamp', { ...CD_BACK, helper: undefined }, 'respawn held: helpers at most 22:10', 'yellow'],
+  ['H1: a stamp that does not parse', { ...CD_BACK, helper: '{' }, 'respawn held: helpers at most 22:10', 'yellow'],
+  ['H1: a stamp that is no time', { ...CD_BACK, helper: { at: 'x' } }, 'respawn held: helpers at most 22:10', 'yellow'],
+  ['H1: a stamp ahead of now', { ...CD_BACK, helper: { at: T + 5 } }, 'respawn held: helpers at most 22:10', 'yellow'],
+  ['H1: the turn still running', { ...CD_BACK, activity: { at: T - 1 } }, 'respawn held: helpers at most 22:10', 'yellow'],
+  ['H1: a stamp before the hold is said', { ...CD_BACK, held: undefined }, 'respawn in 0:45', 'yellow'],
+  ['note 2: a helper out behind the floor', { held: held('floor'), call: '{}', guards: { floor_until: T + 84 } }, 'respawn held: helpers at most 28:20', 'yellow'],
+  ['note 2: the floor past the ceiling', { held: held('floor'), call: '{}', guards: { floor_until: T + 84, hold_max: 120 } }, 'respawn at the floor in 1:24', 'yellow'])
 for (const [what, o, word, color] of CD_WORDS) test(`cd1 ${what}: ${word}, no age, ${color}`, async (t: any, on: any) => {
   const got = await cd(t, on, o)
   expect(got.text).toBe(HEAD + word)
@@ -1360,6 +1384,7 @@ const CD_TODAY: Array<[string, Record<string, any>, string]> = [
 CD_TODAY.push(
   ["a helpers' hold 31 s past its ceiling and its end", { ...cdOver(31), held: held('helpers', { by: ['a'] }) }, 'respawn marked'],
   ["a draft's hold 31 s past its ceiling and its end", { ...cdOver(31), held: held('draft') }, 'respawn held: draft'],
+  ["a helper's stamp 31 s past its moment", { ...CD_BACK, helper: { at: T - 91 }, ended: { at: T - 200 }, activity: { at: T - 201 }, marker: { written: T - 300 }, confirm: { at: T - 299 } }, 'respawn marked'],
   ['a settle past its bound', { guards: { settle: 1e300 } }, 'respawn marked'],
   ['a settle just past its bound', { guards: { settle: 10000001 } }, 'respawn marked'],
   ['a hold_max past its bound', { guards: { hold_max: 10000001 } }, 'respawn marked'])
@@ -1367,6 +1392,18 @@ for (const [what, o, word] of CD_TODAY) test(`cd1 C4: ${what}: ${word}, as befor
   const got = await cd(t, on, o)
   expect(got.text).toBe(`${HEAD}${word} · 180s old`)
   expect(got.runs).toEqual([[word, 'yellow']])
+})
+
+test('cd1 note 7: a held.json that is there and cannot be read: as before', async (t: any, on: any) => {
+  const got = await cd(t, on, {}, 200, 0, [`${CD_HOME}/held.json`])
+  expect(got).toEqual({ text: `${HEAD}respawn marked · 180s old`, runs: [['respawn marked', 'yellow']] })
+})
+
+test('cd1 H1: a calls folder that cannot be listed leaves the hold as it was', async (t: any, on: any) => {
+  const files = cdFiles(CD_BACK)
+  expect(respawnPart({ marker: files[`${DIR}/respawn.json`], confirm: files[`${DIR}/respawn-main.json`], held: files[`${CD_HOME}/held.json`], guards: files[`${CD_HOME}/guards.json`],
+    ended: files[`${DIR}/turn-ended.json`], activity: files[`${DIR}/activity.json`], first: files[`${DIR}/respawn-first.json`], helper: files[`${DIR}/helper-activity.json`], open: null }, 'sess-1', NOW)?.word)
+    .toBe('respawn held: helpers at most 22:10')
 })
 
 test('cd1 C4: no marker and no hold: no part, no colour', async (t: any, on: any) => {

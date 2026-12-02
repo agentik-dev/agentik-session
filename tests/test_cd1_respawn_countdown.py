@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from claude_session import chain, hooks, resolver
-from test_chain import G, T0, TERM, _frun, _fx, _state, end, fake, respawn_seq  # noqa: F401
+from test_chain import G, T0, TERM, _frun, _fx, _state, end, fake, hook, respawn_seq  # noqa: F401
 from test_sd1_draft_hold import draft
 
 SESSION_TS = Path(__file__).resolve().parent.parent / "plugin" / "hooks" / ("session." + "ts")
@@ -27,10 +27,12 @@ def look(seen):
         of = {"marker": sdir / hooks.MARKER, "confirm": sdir / hooks.CONFIRMED,
               "held": home / chain.HELD, "guards": home / chain.LAUNCHER_GUARDS,
               "ended": sdir / hooks.TURN_ENDED, "activity": sdir / hooks.ACTIVITY,
-              "first": sdir / hooks.FIRST_MARK}
+              "first": sdir / hooks.FIRST_MARK, "helper": sdir / hooks.HELPER_ACTIVITY}
         files = {k: p_.read_text() if p_.exists() else None for k, p_ in of.items()}
         if files["marker"]:              # the fixture's verb runs with no chain's environment
             files["marker"] = json.dumps({**json.loads(files["marker"]), "chain": "c1"})
+        files["open"] = any(not n.name.startswith(".") for d in (hooks.CALLS, hooks.PARKED)
+                            if (sdir / d).is_dir() for n in (sdir / d).iterdir())
         seen.append((files, p.sid, fx.t))
     return act
 
@@ -97,3 +99,34 @@ def test_a_turn_still_running_is_not_counted(fake, monkeypatch):
     ((files, sid, at),) = seen
     got = part(files, sid, at)
     assert got is None or not got["counted"]
+
+
+def _call(event):
+    return hook(event, tool_use_id="toolu_01", agent_id="a1", tool_name="Bash")
+
+
+def test_a_helper_s_hold_becomes_the_countdown_once_its_call_closes(fake, monkeypatch):
+    """Review 1, the question on red: a call open until 100, so the signal is at 160."""
+    seen, signal = _run(fake, monkeypatch,
+                        [(12, _call("PreToolUse")), (80, None), (100, _call("PostToolUse")),
+                         (110, None), (152, None)], hold_max=1800)
+    assert 160 <= signal - T0 <= 162
+    out, back, last = (part(f, sid, at) for f, sid, at in seen)
+    assert re.fullmatch(r"respawn held: helpers at most \d+:\d\d", out["word"]), out
+    for got, (_, _, at) in ((back, seen[1]), (last, seen[2])):
+        ends = at + _left(got["word"])
+        assert ends - 1 <= signal <= ends + POLL, (got, signal - T0)
+    assert (out["color"], back["color"], last["color"]) == ("yellow", "yellow", "red")
+
+
+def test_a_helper_out_behind_the_floor_holds(fake, monkeypatch):
+    """Review 1, note 2: held.json says `floor` alone until it lifts; the open call says the rest."""
+    seen, signal = _run(fake, monkeypatch,
+                        [(12, _call("PreToolUse")), (40, None), (95, None),
+                         (200, _call("PostToolUse"))], floor=100, hold_max=1800)
+    assert 260 <= signal - T0 <= 262
+    for files, sid, at in seen:
+        assert json.loads(files["held"])["reason"] == "floor"
+        got = part(files, sid, at)
+        assert re.fullmatch(r"respawn held: helpers at most \d+:\d\d", got["word"]), got
+        assert got["color"] == "yellow"
