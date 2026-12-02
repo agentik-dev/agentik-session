@@ -12,7 +12,8 @@ judges it where it waits, and by its fields alone once printed, as `show` and th
 notice is asked before `opened` is, since a shown notice reads `opened` (lr3's review 2, note 3).
 Of a set-aside pointer no field is printed, only its why (design/42 item 8). Nothing on disk is
 trusted: an age is `lines._sent_at`'s, a path or a name is cleaned, and a box's checkout is the
-`to` of a pointer in it only where that `to` names the box's folder, which is a hash. A line has one row, whatever is renamed while the
+`to` of a pointer in it only where that `to` names the box's folder, which is a hash, or the
+checkout swept from or mapped that names it. A line has one row, whatever is renamed while the
 sweep reads. A link in `lines/` or in a box's place for a folder is passed over, as the prune
 passes it over; it, and a folder or a file that cannot be read, is named in `unread`, so that no
 sweep that missed something reads as clean.
@@ -158,7 +159,8 @@ def _box_rows(root, b: Path, given: str | None, now: float, older: float, unread
                 row.update(sender=ptr.get("from") or lines.NO_SENDER, head=lines.head_of(ptr))
             got.append(row)
         found += sorted(got, key=lambda r: r["state"] == "set aside")[:1]
-    if place is not None and not _is_top(place):
+    names = [c for c in (place, given) if c]
+    if names and not any(_is_top(c) for c in names):
         found.insert(0, {"id": None, "state": GONE, "age": mod._ago(max(ages, default=0.0)),
                          "box": where, "sender": None, "head": None})
     return found
@@ -173,7 +175,7 @@ def sweep(root, t: str | None, now: float | None = None, older: float = OLDER,
     fault, only, unread, found = None, None, [], []
     if not every:
         mine, fault = answers.answered_by(t)
-        only = {a: None for c in mine for a in lines.addresses(c)}
+        only = {a: c for c in mine for a in lines.addresses(c)}
         only.update({a: t for a in lines.addresses(t)})
     d, names = Path(root) / lines.DIR, []
     if _dir(d.parent, unread, os.X_OK, link=True) and _dir(d, unread, link=True):

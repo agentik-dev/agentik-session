@@ -53,18 +53,23 @@ def path(env=None) -> Path:
     return Path(env.get("HOME") or Path.home()) / ".claude" / "agentik" / NAME
 
 
-def _place(v, env, where: str) -> str:
+def _typed(v, env, where: str) -> str:
     if not isinstance(v, str) or not v or lines._bad(v):
         raise ValueError(f"{where} is no path")
     if v == "~" or v.startswith("~/"):
         v = str(Path(env.get("HOME") or Path.home())) + v[1:]
     if not os.path.isabs(v):
         raise ValueError(f"{where} is no absolute path: {v}")
-    return os.path.realpath(v)
+    return v
 
 
-def _rows(doc, env) -> dict:
-    """The folded checkout answered for, to its answerer's real path; ValueError on a fault."""
+def _place(v, env, where: str) -> str:
+    return os.path.realpath(_typed(v, env, where))
+
+
+def _rows(doc, env, spelt=None) -> dict:
+    """The folded checkout answered for, to its answerer's real path; ValueError on a fault.
+    `spelt`, where given, is filled: each key to the paths the map names it by, unfolded."""
     if doc is None:
         return {}
     if not isinstance(doc, dict):
@@ -84,6 +89,9 @@ def _rows(doc, env) -> dict:
             if key in whom and not lines.same(whom[key], h):
                 raise ValueError(f"{t} has two answerers, {whom[key]} and {h}")
             whom[key] = h
+            if spelt is not None:
+                v = _typed(f, env, "").rstrip("/")
+                spelt.setdefault(key, set()).update({t, v} if os.path.normpath(v) == v else {t})
     for key, h in answerers.items():
         if key in whom:
             raise ValueError(f"{h} answers and is answered for")
@@ -106,8 +114,9 @@ def _bytes(p: Path) -> bytes | None:
         os.close(fd)
 
 
-def read(env=None) -> tuple[dict, str | None]:
-    """(the map, None), ({}, None) with no file, or ({}, the fault). Never raises."""
+def read(env=None, spelt=None) -> tuple[dict, str | None]:
+    """(the map, None), ({}, None) with no file, or ({}, the fault). Never raises. `spelt` as
+    `_rows` fills it."""
     env = os.environ if env is None else env
     p = path(env)
     try:
@@ -118,7 +127,7 @@ def read(env=None) -> tuple[dict, str | None]:
             return {}, f"{p}: unreadable: no regular file"
         if len(data) > _MOST:
             return {}, f"{p}: over {_MOST} bytes"
-        return _rows(load(data.decode("utf-8")), env), None
+        return _rows(load(data.decode("utf-8")), env, spelt), None
     except YAMLSubsetError as e:
         return {}, f"{p}: {e}"
     except UnicodeDecodeError:
@@ -141,6 +150,8 @@ def answered(t: str, env=None) -> bool:
 
 
 def answered_by(h: str, env=None) -> tuple[list, str | None]:
-    """lr4 A2: (the folded paths of the checkouts `h` answers for, the map's fault or None)."""
-    whom, fault = read(env)
-    return [t for t, by in whom.items() if lines.same(by, h)], fault
+    """lr4 A2: (the paths of the checkouts `h` answers for, the map's fault or None): each real
+    one, and the one the map names where a link stands there now, unfolded (review 1, F5)."""
+    spelt: dict = {}
+    whom, fault = read(env, spelt)
+    return [t for key, by in whom.items() if lines.same(by, h) for t in sorted(spelt[key])], fault

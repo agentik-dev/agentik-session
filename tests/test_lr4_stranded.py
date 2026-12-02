@@ -607,6 +607,59 @@ def test_f4_no_path_is_printed_uncleaned_on_stderr(two, tmp_path, capsys, monkey
         and len(err.splitlines()) == 1
 
 
+@pytest.mark.parametrize("left", ["bad pointer", "sessions", "empty", "closed"])
+def test_f5_a_mapped_checkout_that_is_gone_has_its_row(three, capsys, left):
+    alpha, beta, gamma = three
+    p = put(gamma, beta, ID)
+    was, b = str(gamma.resolve()), abox(gamma)
+    if left == "bad pointer":
+        p.write_text("[")
+    elif left == "closed":
+        (b / lines.CLOSED).mkdir()
+        p.rename(b / lines.CLOSED / p.name).write_text("[")
+    else:
+        p.unlink()
+        if left == "sessions":
+            (b / "sessions").mkdir()
+    assert "checkout gone" not in [r["state"] for r in rows(capsys)]
+    shutil.rmtree(gamma)
+    got = rows(capsys)
+    assert [(r["id"], r["state"]) for r in got] \
+        == [(None, "checkout gone")] + [(ID, "set aside")] * (left == "bad pointer")
+    assert {r["box"] for r in got} == {was}
+    assert "-  checkout gone" in said(capsys)[0]
+
+
+@pytest.mark.parametrize("how", ["no git", "worktree", "file", "link"])
+def test_f5_a_mapped_checkout_that_is_no_longer_one(three, tmp_path, capsys, how):
+    alpha, beta, gamma = three
+    was = str(gamma.resolve())
+    (abox(gamma) / "sessions").mkdir(parents=True)
+    if how in ("no git", "worktree"):
+        shutil.rmtree(gamma / ".git")
+        if how == "worktree":
+            (gamma / ".git").write_text("gitdir: /nowhere\n")
+    else:
+        moved = tmp_path / "code" / "moved"
+        gamma.rename(moved)
+        os.symlink(moved, gamma) if how == "link" else gamma.write_text("x")
+    assert [(r["state"], r["box"]) for r in rows(capsys)] == [("checkout gone", was)]
+
+
+@pytest.mark.parametrize("name", ["GAMMA", "straße", "İz", "ŉa", "ée", "gamma"])
+def test_f5_a_mapped_checkout_that_stands_has_none(two, tmp_path, capsys, name):
+    """However its name folds: what is asked of the disk is the map's spelling, not the key."""
+    alpha, beta = two
+    co = checkout(tmp_path, name)
+    write_map({"answer": (alpha, [co])})
+    (abox(co) / "sessions").mkdir(parents=True)
+    assert swept(capsys) == ([], [], [])
+    put(co, beta, ID).write_text("[")
+    assert swept(capsys)[0] == [(ID, "set aside")]
+    shutil.rmtree(co)
+    assert swept(capsys)[0] == [(None, "checkout gone"), (ID, "set aside")]
+
+
 @pytest.mark.parametrize("from_", ["", lines.TAKEN, lines.AGAIN])
 def test_f6_a_close_cut_between_its_renames_is_a_request_not_closed(two, capsys, monkeypatch,
                                                                     from_):
