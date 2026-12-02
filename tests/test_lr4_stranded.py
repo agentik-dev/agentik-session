@@ -275,6 +275,35 @@ def test_a2_the_plain_list_is_as_it_was(two, capsys):
     assert set(json.loads(verb(capsys, "list", "--json")[1])) == {"checkout", "to", "sent"}
 
 
+# Acceptance 3, A3: closed where it is, by a shell in the answered repo; no verb moves it.
+
+def test_a3_a_shell_in_the_answered_repo_closes_a_line_stranded_there(three, capsys, monkeypatch):
+    alpha, beta, gamma = three
+    put(gamma, beta, ID)
+    put(gamma, beta, "b" * 12, lines.AGAIN)
+    rc, out, err = verb(capsys, "close", ID, "--as", "done")
+    assert rc == 2 and files(gamma)[ID][0] == ""            # not from the answerer's own
+    for k in ("CLAUDE_PROJECT_DIR", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.chdir(gamma)
+    for lid in (ID, "b" * 12):
+        rc, out, err = verb(capsys, "close", lid, "--as", "done")
+        assert rc == 0, err
+        assert files(gamma)[lid][0] == lines.CLOSED
+        assert files(beta)[out.strip()][1]["closes"] == lid
+    assert not files(alpha)
+
+
+def test_a3_the_sweep_lists_it_until_it_is_closed(three, capsys, monkeypatch):
+    alpha, beta, gamma = three
+    put(gamma, beta, ID)
+    assert [r["id"] for r in rows(capsys)] == [ID] and files(gamma)[ID][0] == ""
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(gamma))
+    assert verb(capsys, "close", ID, "--as", "done")[0] == 0
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(alpha))
+    assert rows(capsys) == []
+
+
 # Acceptance 4, A4: a shown notice reads `opened`; it is a notice first.
 
 def test_a4_a_shown_notice_is_a_notice(two, capsys, monkeypatch):
