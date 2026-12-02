@@ -217,3 +217,312 @@ def test_a2_the_writer_knows_the_key_on_a_stop_alone():
     assert _lines("stop")[0]["launched"] == 5.5
     with pytest.raises(ledger.LedgerError):
         ledger.append_chain(_state(), {**entry, "kind": "restart"})
+
+
+# ---- A3: the sitting's process ---------------------------------------------------------------
+
+def payload(sid=SID, source="startup", **over):
+    return {"session_id": sid, "hook_event_name": "SessionStart", "cwd": os.getcwd(),
+            "source": source, "model": "m", "transcript_path": os.path.join(os.getcwd(), "t.jsonl"),
+            **over}
+
+
+def record(sid=SID):
+    return resolver.session_dir(_state(), sid) / "process.json"
+
+
+def env(**over):
+    return {**os.environ, **over}
+
+
+@pytest.mark.parametrize("source", ["startup", "resume", "clear", "compact"])
+def test_a3_the_record_at_a_start_and_gone_at_the_end(fake, source):           # noqa: F811
+    hooks.session_start(payload(source=source), env())
+    assert json.loads(record().read_text()) == {"pid": os.getpid(),
+                                                "started": chain.proc_started(os.getpid())}
+    assert stat.S_IMODE(os.stat(record()).st_mode) == 0o600
+    hooks.session_end({"session_id": SID, "cwd": os.getcwd(), "reason": "other"}, env())
+    assert not record().exists()
+
+
+@pytest.mark.parametrize("over,e", [({"agent_id": "a1"}, {}), ({}, {"CLAUDE_SESSION_HELPER": "1"}),
+                                    ({}, {"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}),
+                                    ({}, {"CLAUDE_CODE_ENTRYPOINT": "sdk-ts"})],
+                         ids=["agent", "helper", "print", "sdk"])
+def test_a3_a_helper_and_a_print_mode_child_write_none_and_remove_none(fake, over, e):   # noqa: F811
+    hooks.session_start(payload(**over), env(**e))
+    assert not record().exists()
+    hooks.session_start(payload(), env(CLAUDE_CODE_ENTRYPOINT="cli"))
+    assert record().exists()
+    hooks.session_start(payload(**over), env(**e))
+    hooks.session_end({"session_id": SID, "cwd": os.getcwd(), **over}, env(**e))
+    assert record().exists()
+
+
+def test_a3_another_live_process_s_record_stays_and_a_gone_one_s_goes(fake, monkeypatch):   # noqa: F811
+    hooks.session_start(payload(), env())
+    monkeypatch.setattr(harness, "claude_process", lambda *a, **kw: os.getppid())
+    hooks.session_end({"session_id": SID, "cwd": os.getcwd()}, env())
+    assert record().exists()
+    record().write_text(json.dumps({"pid": os.getpid(), "started": 5.0}))      # a pid reused
+    hooks.session_end({"session_id": SID, "cwd": os.getcwd()}, env())
+    assert not record().exists()
+
+
+def test_a3_a_start_time_not_said_keeps_the_session_s_own_record(fake, monkeypatch):   # noqa: F811
+    hooks.session_start(payload(), env())
+    was = record().read_bytes()
+    monkeypatch.setattr(chain, "proc_started", lambda pid: None)
+    hooks.session_start(payload(source="compact"), env())
+    assert record().read_bytes() == was
+    hooks.session_end({"session_id": SID, "cwd": os.getcwd()}, env())
+    assert not record().exists()
+
+
+def test_a3_no_process_found_leaves_no_old_record_and_breaks_nothing(fake, monkeypatch):   # noqa: F811
+    hooks.session_start(payload(), env())
+    was = hooks.session_start(payload(), env())
+    monkeypatch.setattr(harness, "claude_process", lambda *a, **kw: None)
+    record().write_text(json.dumps({"pid": os.getpid(), "started": 5.0}))
+    assert hooks.session_start(payload(), env()) == was and not record().exists()
+    for bad in ("", "[]", '{"pid": true}', "x" * 70000):
+        record().write_text(bad)
+        hooks.session_end({"session_id": SID, "cwd": os.getcwd()}, env())
+        assert not record().exists(), bad
+    for sid in (None, "../up", 7):
+        hooks.session_start(payload(sid=sid), env())
+        hooks.session_end({"session_id": sid, "cwd": os.getcwd()}, env())
+
+
+# ---- A4: the line ----------------------------------------------------------------------------
+
+DEAD = {"pid": 2 ** 22 + 12345, "started": 5.0}
+
+
+@pytest.fixture
+def left(fake, monkeypatch):                                                   # noqa: F811
+    """A chain whose launcher has gone: its one sitting's folder, files and transcript there."""
+    def make(name="c1", plan=None):
+        fx = _fx(monkeypatch, [plan or [end(9)]])
+        assert _frun(fx, {"cap": 12, "floor": 0, "settle": 60}, name=name) == 0
+        monkeypatch.undo_clock()
+        (home(name) / "launcher.json").write_text(json.dumps(DEAD))
+        t = fake.work / "t.jsonl"
+        t.write_text("")
+        return fx.procs[0].sid
+    real = time.time
+    monkeypatch.undo_clock = lambda: monkeypatch.setattr(time, "time", real)
+    return make
+
+
+def told(out):
+    return (out.get("systemMessage"),
+            (out.get("hookSpecificOutput") or {}).get("additionalContext") or "")
+
+
+def says(out, line):
+    said, ctx = told(out)
+    return bool(said and said.split("\n")[-1] == line and ctx.split("\n")[-1] == line
+                and said.count(line) == ctx.count(line) == 1)
+
+
+def silent(out):
+    said, ctx = told(out)
+    return "belongs to the chain" not in (said or "") + ctx
+
+
+@pytest.mark.parametrize("source", ["startup", "resume"])
+def test_a4_the_line_at_a_start_and_a_resume(left, source):
+    sid = left()
+    out = hooks.session_start(payload(sid, source), env())
+    assert says(out, REJOIN.format("c1", sid)), out
+    assert told(out)[1].startswith("agentik-session: profile ")
+
+
+@pytest.mark.parametrize("source", ["compact", "clear", "fork", "", None, 7])
+def test_a4_not_at_another_reason(left, source):
+    assert silent(hooks.session_start(payload(left(), source), env()))
+
+
+def test_a4_under_300_bytes_at_a_64_character_name(left):
+    name = "n" * 64
+    sid = left(name)
+    out = hooks.session_start(payload(sid, "resume"), env())
+    assert says(out, REJOIN.format(name, sid))
+    assert len(told(out)[0].encode()) < 300
+    (home(name) / "start.json").unlink()
+    out = hooks.session_start(payload(sid, "resume"), env())
+    assert says(out, OWN.format(name)) and len(told(out)[0].encode()) < 300
+
+
+def test_a4_after_today_s_messages(left, monkeypatch):
+    sid = left()
+    monkeypatch.setattr(hooks, "follow_launcher_on", lambda *a, **kw: True)
+    monkeypatch.setattr(hooks, "watcher_share", lambda *a: "a watcher is not running")
+    said, ctx = told(hooks.session_start(payload(sid, "resume"), env()))
+    line = REJOIN.format("c1", sid)
+    assert said == f"a watcher is not running\n{hooks.FOLLOW_NOTE}\n{line}"
+    assert ctx.startswith("a watcher is not running\n\nagentik-session: profile ")
+    assert ctx.endswith(f"\n\n{line}")
+
+
+def test_a4_still_said_where_the_start_resolves_nothing_or_raises(left, monkeypatch):
+    sid = left()
+    line = REJOIN.format("c1", sid)
+    hooks.session_start(payload(sid, "resume"), env())                          # its request.json
+    monkeypatch.setattr(resolver, "resolve", lambda *a, **kw: 1 / 0)
+    assert told(hooks.session_start(payload(sid, "resume"), env())) == (line, line)
+    monkeypatch.setattr(hooks, "_start", lambda *a: 1 / 0)
+    assert told(hooks.session_start(payload(sid, "resume"), env())) == (line, line)
+    with pytest.raises(ZeroDivisionError):                                      # as at the pin
+        hooks.session_start(payload(SID, "resume"), env())
+
+
+@pytest.mark.parametrize("over,e", [({"agent_id": "a1"}, {}), ({}, {"CLAUDE_SESSION_HELPER": "1"}),
+                                    ({}, {"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}),
+                                    ({}, {CHAIN: "c1"}), ({}, {CHAIN: "c2"}),
+                                    ({"session_id": SID}, {})],
+                         ids=["agent", "helper", "print", "its-chain", "another-chain", "not-named"])
+def test_a4_who_hears_none(left, over, e):
+    assert silent(hooks.session_start({**payload(left(), "resume"), **over}, env(**e)))
+
+
+def test_a4_none_where_the_launcher_is_alive_whatever_the_lock(left):
+    sid = left()
+    me = {"pid": os.getpid(), "started": chain.proc_started(os.getpid())}
+    (home() / "launcher.json").write_text(json.dumps(me))
+    assert silent(hooks.session_start(payload(sid, "resume"), env()))           # the lock is free
+    (home() / "launcher.json").write_text(json.dumps(DEAD))
+    with open(home() / "lock", "a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert says(hooks.session_start(payload(sid, "resume"), env()), REJOIN.format("c1", sid))
+        with open(home() / "lock", "a") as again, pytest.raises(OSError):       # and still held
+            fcntl.flock(again, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def test_a4_a_pid_reused_is_a_launcher_gone_and_a_start_time_unsaid_is_not(left, monkeypatch):
+    sid = left()
+    (home() / "launcher.json").write_text(json.dumps({"pid": os.getpid(), "started": 5.0}))
+    assert says(hooks.session_start(payload(sid, "resume"), env()), REJOIN.format("c1", sid))
+    (home() / "launcher.json").write_text(json.dumps({"pid": os.getpid(), "started": None}))
+    assert silent(hooks.session_start(payload(sid, "resume"), env()))
+    monkeypatch.setattr(chain, "proc_started", lambda pid: None)
+    (home() / "launcher.json").write_text(json.dumps({"pid": os.getpid(), "started": 5.0}))
+    assert silent(hooks.session_start(payload(sid, "resume"), env()))
+
+
+def _edit(name, **over):
+    p = home() / name
+    p.write_text(json.dumps({**json.loads(p.read_text()), **over}))
+
+
+SPOILS = {
+    "no-start": lambda sid: (home() / "start.json").unlink(),
+    "broken-start": lambda sid: (home() / "start.json").write_text("{"),
+    "deep-start": lambda sid: (home() / "start.json").write_text("[" * 100000),
+    "start-a-list": lambda sid: (home() / "start.json").write_text("[]"),
+    "start-a-fifo": lambda sid: ((home() / "start.json").unlink(), os.mkfifo(home() / "start.json")),
+    "a-later-format": lambda sid: _edit("start.json", format=2),
+    "a-true-format": lambda sid: _edit("start.json", format=True),
+    "no-args": lambda sid: _edit("start.json", args=None),
+    "no-names": lambda sid: _edit("start.json", names=["x"]),
+    "no-cwd": lambda sid: _edit("start.json", cwd=None),
+    "another-launch": lambda sid: _edit("start.json", launched=doc("start.json")["launched"] - 1),
+    "a-sitting-of-no-launch": lambda sid: (home() / "sitting.json").write_text(
+        json.dumps({"session": sid, "at": doc("sitting.json")["at"]})),
+    "no-launch-in-either": lambda sid: (_edit("start.json", launched=None),
+                                        _edit("sitting.json", launched=None)),
+    "no-transcript": lambda sid: Path("t.jsonl").unlink(),
+}
+
+
+@pytest.mark.parametrize("how", sorted(SPOILS))
+def test_a4_the_other_words_where_a_file_test_fails(left, how):
+    sid = left()
+    SPOILS[how](sid)
+    out = hooks.session_start(payload(sid, "resume"), env())
+    assert says(out, OWN.format("c1")), out
+
+
+def test_a4_a_launcher_before_this_one_left_no_files(left):
+    sid = left()
+    for n in ("launcher.json", "start.json"):
+        (home() / n).unlink()
+    assert says(hooks.session_start(payload(sid, "resume"), env()), OWN.format("c1"))
+
+
+def closed(sid, fake, at):                                                     # noqa: F811
+    """The sitting's confirmed RESPAWN close, its charter written at `at`."""
+    import hashlib
+    sdir = resolver.session_dir(_state(), sid)
+    sdir.mkdir(parents=True, exist_ok=True)
+    fake.charter.write_text(RESPAWN_TEXT)
+    os.utime(fake.charter, (at, at))
+    raw = json.dumps({"session": sid, "written": at, "charter": str(fake.charter)}).encode()
+    (sdir / hooks.MARKER).write_bytes(raw)
+    (sdir / hooks.CONFIRMED).write_text(json.dumps(
+        {"marker_sha256": hashlib.sha256(raw).hexdigest()}))
+    return sdir
+
+
+def test_a4_a_sitting_the_launcher_would_have_restarted(left, fake):           # noqa: F811
+    sid = left()
+    at = doc("sitting.json")["at"]
+    closed(sid, fake, at + 5)
+    out = hooks.session_start(payload(sid, "resume"), env())
+    assert says(out, OWN.format("c1")), out
+    # an earlier sitting's charter, a charter reopened, an unconfirmed mark: not closed
+    closed(sid, fake, at - 5)
+    assert says(hooks.session_start(payload(sid, "resume"), env()), REJOIN.format("c1", sid))
+    closed(sid, fake, at + 5)
+    fake.charter.write_text("# Sitting\n\n## Next act\nGo on.\n")
+    assert says(hooks.session_start(payload(sid, "resume"), env()), REJOIN.format("c1", sid))
+    (closed(sid, fake, at + 5) / hooks.CONFIRMED).unlink()
+    assert says(hooks.session_start(payload(sid, "resume"), env()), REJOIN.format("c1", sid))
+
+
+def test_a4_a_stop_file_held_the_restart(left, fake):                          # noqa: F811
+    sid = left()
+    closed(sid, fake, doc("sitting.json")["at"] + 5)
+    stop, since = home() / "STOP", doc("start.json")["launched"]
+    stop.write_text("")
+    os.utime(stop, (since - 5, since - 5))                  # older than the launch: ignored
+    assert says(hooks.session_start(payload(sid, "resume"), env()), OWN.format("c1"))
+    os.utime(stop, (since + 5, since + 5))
+    assert says(hooks.session_start(payload(sid, "resume"), env()), REJOIN.format("c1", sid))
+
+
+def test_a4_the_charter_test_counts_from_the_meter_s_start(left, fake):        # noqa: F811
+    sid = left()
+    at = doc("sitting.json")["at"]
+    _edit("sitting.json", at=at + 1000)                     # as after a rejoin (item 9)
+    closed(sid, fake, at + 500)
+    first = {"type": "assistant", "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z",
+                                                             time.gmtime(at)),
+             "message": {"role": "assistant", "model": "m", "id": "x",
+                         "usage": {"input_tokens": 1, "output_tokens": 1}}}
+    Path("t.jsonl").write_text(json.dumps(first) + "\n")
+    assert says(hooks.session_start(payload(sid, "resume"), env()), OWN.format("c1"))
+
+
+def test_a4_odd_folders_beside_the_chain_raise_nothing(left):
+    sid = left()
+    root = _state() / "respawn"
+    (root / "STOP").write_text("")
+    (root / "a b").mkdir()
+    (root / "a").mkdir()
+    (root / "b").mkdir()
+    os.mkfifo(root / "b" / "sitting.json")
+    (root / "c0").mkdir()
+    (root / "c0" / "sitting.json").write_text("[" * 100000)
+    assert says(hooks.session_start(payload(sid, "resume"), env()), REJOIN.format("c1", sid))
+
+
+# ---- A5: a session nobody launched -----------------------------------------------------------
+
+def test_a5_a_session_no_chain_names_is_told_what_it_is_told_today(left):
+    left()
+    out = hooks.session_start(payload(SID, "resume"), env())
+    assert set(out) == {"hookSpecificOutput"} and silent(out)
+    assert hooks.session_start(payload(SID, "compact"), env()) == out
+    assert "nothing" not in told(out)[1].split(";")[0]
