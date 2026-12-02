@@ -1317,6 +1317,10 @@ const CD_WORDS: Array<[string, Record<string, any>, string, string]> = [
   ['C2: held past the ceiling, the turn just ended', { held: { ...CD_HELPERS, until: T - 1 } }, 'respawn held: helpers at most 0:20', 'red'],
   ['C2: a draft held past the ceiling', { held: held('draft'), first: { at: T - 1900 }, ended: { at: T - 70 }, activity: { at: T - 71 } }, 'respawn held: draft', 'red'],
 ]
+// Review 1, F1: past the ceiling and the end alike, by 30 s: a hold is a live launcher's no more.
+const cdOver = (s: number) => ({ ended: { at: T - 60 - s }, activity: { at: T - 61 - s }, first: { at: T - 1800 - s } })
+for (const [reason, extra] of [['helpers', { by: ['a'] }], ['draft', {}]] as Array<[string, any]>)
+  CD_WORDS.push([`F1: a ${reason} hold 30 s past its ceiling and its end`, { ...cdOver(30), held: held(reason, extra) }, `respawn held: ${reason}`, 'red'])
 for (const [what, o, word, color] of CD_WORDS) test(`cd1 ${what}: ${word}, no age, ${color}`, async (t: any, on: any) => {
   const got = await cd(t, on, o)
   expect(got.text).toBe(HEAD + word)
@@ -1353,6 +1357,12 @@ const CD_TODAY: Array<[string, Record<string, any>, string]> = [
   ["a draft's hold from the future", { held: held('draft', { since: T + 50 }) }, 'respawn held: draft'],
   ["a draft's hold with no confirm", { held: held('draft'), confirm: undefined }, 'respawn held: draft'],
 ]
+CD_TODAY.push(
+  ["a helpers' hold 31 s past its ceiling and its end", { ...cdOver(31), held: held('helpers', { by: ['a'] }) }, 'respawn marked'],
+  ["a draft's hold 31 s past its ceiling and its end", { ...cdOver(31), held: held('draft') }, 'respawn held: draft'],
+  ['a settle past its bound', { guards: { settle: 1e300 } }, 'respawn marked'],
+  ['a settle just past its bound', { guards: { settle: 10000001 } }, 'respawn marked'],
+  ['a hold_max past its bound', { guards: { hold_max: 10000001 } }, 'respawn marked'])
 for (const [what, o, word] of CD_TODAY) test(`cd1 C4: ${what}: ${word}, as before`, async (t: any, on: any) => {
   const got = await cd(t, on, o)
   expect(got.text).toBe(`${HEAD}${word} · 180s old`)

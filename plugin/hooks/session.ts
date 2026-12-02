@@ -146,7 +146,8 @@ export const respawnPart = (f: RespawnFiles, sid: string, nowMs: number): Respaw
   const holds = reason === 'helpers' || reason === 'draft'
   if (f.held !== null && h === null) return today
   if (reason !== null && !(past(h.since) && (holds || reason === 'floor'))) return today
-  const count = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0
+  const count = (v: unknown): v is number =>
+    typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= CD_AHEAD_S
   const gd = doc(f.guards)
   const g = gd !== null && gd.session === sid && count(gd.settle) && count(gd.hold_max) ? gd : null
   const near = (v: unknown): v is number =>
@@ -169,6 +170,7 @@ export const respawnPart = (f: RespawnFiles, sid: string, nowMs: number): Respaw
     && fm.at <= 1e11 ? fm.at : mk.written
   const ceiling = near(h.until) && h.until >= CD_AT_FLOOR ? h.until
     : g !== null && g.hold_max > 0 && past(first) ? first + g.hold_max : null
+  if (ceiling !== null && end !== null && Math.max(ceiling, end) - now < -CD_OVERDUE_S) return today
   const n = ceiling === null ? null : cdSeconds(Math.max(ceiling, end ?? ceiling) - now)
   return { word: `respawn held: ${reason}${n ? ` at most ${cdClock(n)}` : ''}`,
            color: ceiling !== null && n !== null && (now >= ceiling || n <= CD_RED_S) ? 'red' : 'yellow',
