@@ -330,6 +330,17 @@ def _ps(pid: int) -> tuple[int, str] | None:
 def claude_argv(ps=None, pid=None) -> list[str] | None:
     """The nearest ancestor whose argv[0] is named `claude`, its argv split on whitespace;
     None past ANCESTOR_HOPS, at pid 1, on a loop, after PS_WALL, or when ps cannot say."""
+    got = _claude(ps, pid)
+    return None if got is None else got[1]
+
+
+def claude_process(ps=None, pid=None) -> int | None:
+    """lr3 A1: that ancestor's process id, or None."""
+    got = _claude(ps, pid)
+    return None if got is None else got[0]
+
+
+def _claude(ps, pid) -> tuple[int, list[str]] | None:
     ps = ps or _ps
     pid = os.getppid() if pid is None else pid
     seen, began = set(), time.monotonic()
@@ -345,7 +356,7 @@ def claude_argv(ps=None, pid=None) -> list[str] | None:
         ppid, args = got
         argv = str(args).split()
         if argv and os.path.basename(argv[0]) == "claude":
-            return argv
+            return pid, argv
         pid = ppid
     return None
 

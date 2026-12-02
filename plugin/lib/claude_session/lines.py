@@ -345,7 +345,15 @@ def _ask(ptr: dict) -> str | None:
     return None if why == WAIT else why
 
 
-def send(root, target: str, file: str, start: str, now=None, by=None) -> str:
+def _wrote(root, ptr: dict, verb: str, wrote) -> str:
+    """`_new`, then `wrote(id, ptr)` where the caller gave one (lr3 A2); the id."""
+    lid = _new(root, ptr, verb)
+    if wrote is not None:
+        wrote(lid, ptr)
+    return lid
+
+
+def send(root, target: str, file: str, start: str, now=None, by=None, wrote=None) -> str:
     """R1: the pointer's id. Refused: the target no checkout's top or a worktree, the sender
     in no checkout or in a worktree, the file no file inside the sender's checkout, a path
     that holds a character no printed line may hold. The file form; the text form, which
@@ -377,7 +385,7 @@ def send(root, target: str, file: str, start: str, now=None, by=None) -> str:
     why = _ask(ptr)
     if why is not None:
         raise Refused(f"line send: the addressee's take would set it aside ({why})")
-    return _new(root, ptr, "line send")
+    return _wrote(root, ptr, "line send", wrote)
 
 
 def _target(target: str) -> str:
@@ -406,7 +414,7 @@ def _text_why(text: str) -> str | None:
     return None
 
 
-def send_text(root, target: str, text: str, now=None, by=None) -> str:
+def send_text(root, target: str, text: str, now=None, by=None, wrote=None) -> str:
     """in5t R1 to R4: a line of one line of text, with no file and no sender; its id. The
     target is checked first, as `send` checks it; no folder the verb runs from is read or
     refused. Refused: a text R3 refuses, a target path that holds a character no printed
@@ -427,7 +435,7 @@ def send_text(root, target: str, text: str, now=None, by=None) -> str:
     why = _ask(ptr)
     if why is not None:
         raise Refused(f"line send: the addressee's take would set it aside ({why})")
-    return _new(root, ptr, "line send")
+    return _wrote(root, ptr, "line send", wrote)
 
 
 def _closed_ok(c) -> bool:

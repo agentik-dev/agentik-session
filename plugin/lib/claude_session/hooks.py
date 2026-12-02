@@ -1846,6 +1846,16 @@ def _line_take(payload: dict, env, start: bool = False, out: dict | None = None)
         return None
 
 
+def _standing(payload: dict, env, act: str) -> None:
+    """Packet lr3-standing A1: this session's record in its box, written (`record`) at
+    SessionStart and removed (`forget`) at SessionEnd. Never raises."""
+    try:
+        from . import standing
+        getattr(standing, act)(resolver.state_dir(env), payload, env)
+    except Exception:                                   # noqa: BLE001 - never a failed hook
+        pass
+
+
 def user_prompt_submit(payload: dict) -> dict:
     """Budget context, and the checkpoint nudge that is the real mechanism. The gate's
     inbox lines (S38 ruling 3) are taken at each return, the posture-off one included,
@@ -2174,6 +2184,7 @@ def session_start(payload: dict, env=None) -> dict:
     pin's, an exception included; with one, a start that raises reads as `{}`."""
     env = os.environ if env is None else env
     share = watcher_share(payload, env)
+    _standing(payload, env, "record")                   # packet lr3-standing A1
     line = _line_take(payload, env, start=True)         # packet in3 R4: after the watcher's
     jobs = _gate_open(payload, env)                     # nw2 R4: the chain's open jobs
     if share is None and line is None and jobs is None:
@@ -3006,6 +3017,7 @@ def session_end(payload: dict, env=None) -> dict:
     """Drop the overlay (adjustments are session-scoped unless promoted), then
     append the session's line to the ledger."""
     env = os.environ if env is None else env
+    _standing(payload, env, "forget")                   # packet lr3-standing A1
     try:
         sessionconfig.clear_overlay()
         sessionconfig.prune_overlays()

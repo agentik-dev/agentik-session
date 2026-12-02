@@ -149,3 +149,254 @@ def test_a5_a_printed_pointer_is_never_set_aside_for_the_map(three, how, capsys,
         assert f"{back}  closed as done" in out
     finally:
         os.chmod(map_file().parent, 0o755)
+
+
+# Acceptance 1, A1: the record of a session that can take.
+
+NEW = {"session_id": SID}
+
+
+@pytest.fixture
+def mine(monkeypatch):
+    """This test's own process stands for the session's `claude`."""
+    from claude_session import harness
+    monkeypatch.setattr(harness, "claude_process", lambda *a, **k: os.getpid())
+
+
+def rec_file(co, sid=SID):
+    return lines.box(state(), str(co.resolve())) / "sessions" / f"{sid}.json"
+
+
+def started(pid=None):
+    from claude_session import chain
+    return chain.proc_started(os.getpid() if pid is None else pid)
+
+
+def made_up(co, sid, last, pid=None, start=None, **more):
+    """A made-up record of a session at `co` whose last hook is `last`."""
+    f = rec_file(co, sid)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"session": sid, "pid": os.getpid() if pid is None else pid,
+                             "started": started() if start is None else start, "at": last,
+                             **more}))
+    return f
+
+
+def dead_pid():
+    p = subprocess.Popen([sys.executable, "-c", "pass"])
+    p.wait()
+    return p.pid
+
+
+def test_a1_written_at_session_start_and_gone_at_session_end(two, mine):
+    alpha, beta = two
+    hooks.session_start(start_payload(alpha))
+    d = json.loads(rec_file(alpha).read_text())
+    assert d["session"] == SID and d["pid"] == os.getpid() and d["started"] == started()
+    assert rec_file(alpha).stat().st_mode & 0o777 == 0o600
+    hooks.session_end({"session_id": "another", "cwd": str(alpha)})
+    hooks.session_end({"session_id": SID, "cwd": str(alpha), "agent_id": "a1"})
+    assert rec_file(alpha).exists()
+    hooks.session_end({"session_id": SID, "cwd": str(alpha)})
+    assert list(rec_file(alpha).parent.iterdir()) == []
+
+
+def test_a1_the_process_is_the_nearest_claude_ancestor():
+    from claude_session import harness
+    tree = {50: (40, "/bin/sh -c x"), 40: (30, "/a/b/claude --model m"), 30: (1, "claude")}
+    assert harness.claude_process(tree.get, 50) == 40
+    assert harness.claude_process({50: (1, "/bin/zsh")}.get, 50) is None
+
+
+def test_a1_no_record_of_a_session_that_is_no_taker(three, mine, tmp_path, monkeypatch):
+    alpha, beta, gamma = three
+    wt = worktree(tmp_path, alpha, "row")
+    for co, env, extra in ((gamma, {}, {}), (wt, {}, {}), (alpha, {}, {"agent_id": "a1"}),
+                           (alpha, {"CLAUDE_SESSION_HELPER": "1"}, {}),
+                           (alpha, {"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}, {})):
+        with monkeypatch.context() as mp:
+            mp.setenv("CLAUDE_PROJECT_DIR", str(co))
+            for k, v in env.items():
+                mp.setenv(k, v)
+            hooks.session_start(start_payload(co, **extra))
+        assert list((state() / "lines").rglob("sessions/*")) == []
+
+
+def test_a1_no_record_where_the_process_is_not_found(two, monkeypatch):
+    from claude_session import harness
+    monkeypatch.setattr(harness, "claude_process", lambda *a, **k: None)
+    hooks.session_start(start_payload(two[0]))
+    assert not rec_file(two[0]).exists()
+
+
+def test_a1_a_session_mapped_since_loses_its_record(three, mine):
+    alpha, beta, gamma = three
+    rest = map_file().read_text()
+    map_file().unlink()
+    os.environ["CLAUDE_PROJECT_DIR"] = str(gamma)           # the fixture's monkeypatch undoes it
+    hooks.session_start(start_payload(gamma))
+    assert rec_file(gamma).exists()
+    map_file().write_text(rest)
+    hooks.session_start(start_payload(gamma, source="compact"))
+    assert not rec_file(gamma).exists()
+
+
+@pytest.mark.parametrize("how", ["absent", "reused"])
+def test_a1_a_gone_process_s_record_is_removed_by_send_and_by_a_start(two, mine, capsys, how):
+    alpha, beta = two
+    gone = {"pid": dead_pid()} if how == "absent" else {"start": started() - 5000}
+    f = made_up(alpha, "s-gone", time.time(), **gone)
+    rc, out, err = verb(capsys, "send", str(alpha), "--text", "a word")
+    assert rc == 0 and "no session" in err and not f.exists()
+    f = made_up(alpha, "s-gone", time.time(), **gone)
+    hooks.session_start(start_payload(alpha))
+    assert not f.exists() and rec_file(alpha).exists()
+
+
+def test_a1_a_start_time_ps_cannot_say_is_no_gone_process(two, monkeypatch, capsys):
+    from claude_session import chain
+    f = made_up(two[0], "s-1", time.time())
+    monkeypatch.setattr(chain, "proc_started", lambda pid: None)
+    rc, out, err = verb(capsys, "send", str(two[0]), "--text", "a word")
+    assert "live" in err and f.exists()
+
+
+@pytest.mark.parametrize("how", ["fifo", "folder", "link", "loop", "empty", "list", "mode0",
+                                 "big", "deep", "nan", "hugepid", "other", "str"])
+def test_a1_a_broken_record_is_gone_and_blocks_no_hook(two, mine, capsys, tmp_path, how):
+    alpha, beta = two
+    good = {"session": SID, "pid": os.getpid(), "started": started(), "at": time.time()}
+    f = rec_file(alpha)
+    f.parent.mkdir(parents=True)
+
+    def lay(f=f):
+        if how == "fifo":
+            os.mkfifo(f)
+        elif how == "folder":
+            f.mkdir()
+        elif how == "link":
+            (tmp_path / "r.json").write_text(json.dumps(good))
+            os.symlink(tmp_path / "r.json", f)
+        elif how == "loop":
+            os.symlink(f, f)
+        else:
+            f.write_text({"empty": "", "list": "[1]", "big": json.dumps(good) + " " * 70000,
+                          "deep": "[" * 60000,
+                          "nan": json.dumps(dict(good, started=float("nan"), at=float("inf"))),
+                          "hugepid": json.dumps(dict(good, pid=2 ** 80)),
+                          "other": json.dumps(dict(good, session="another")),
+                          "str": json.dumps(dict(good, pid="1")),
+                          "mode0": json.dumps(good)}[how])
+            if how == "mode0":
+                os.chmod(f, 0)
+    lay()
+    with alarm(20):
+        rc, out, err = verb(capsys, "send", str(alpha), "--text", "a word")
+        assert rc == 0 and "no session" in err
+        if not f.exists() and not f.is_symlink():
+            lay()
+        assert "agentik-session: profile" in ctx(call("SessionStart", alpha))
+        for event in ("UserPromptSubmit", "PostToolUse"):
+            call(event, alpha)
+        hooks.session_end({"session_id": SID, "cwd": str(alpha)})
+    assert not f.is_file()
+
+
+def test_a1_a_linked_or_missing_folder_blocks_nothing(two, mine, capsys, tmp_path):
+    alpha, beta = two
+    d = rec_file(alpha).parent
+    d.parent.mkdir(parents=True)
+    (tmp_path / "far").mkdir()
+    (tmp_path / "far" / "s-1.json").write_text("{}")
+    os.symlink(tmp_path / "far", d)
+    assert "no session" in verb(capsys, "send", str(alpha), "--text", "a word")[2]
+    call("SessionStart", alpha)
+    hooks.session_end({"session_id": SID, "cwd": str(alpha)})
+    assert [p.name for p in (tmp_path / "far").iterdir()] == ["s-1.json"]
+
+
+# Acceptance 2, A2: `send` says how the addressee stands.
+
+def test_a2_the_state_is_a_pure_function_of_the_record():
+    from claude_session import standing
+    now = 1000000.0
+    assert standing.state(None, now) == "no session"
+    assert standing.state({"last": now - 599}, now) == "live"
+    assert standing.state({"last": now - 601}, now) == "idle 10m, nothing will wake it"
+    assert standing.state({"last": now - 21 * HOUR}, now) == "idle 21h, nothing will wake it"
+
+
+def one_line(err):
+    assert err.endswith("\n") and len(err.splitlines()) == 1
+    return err.rstrip("\n")
+
+
+def test_a2_send_file_and_text_say_each_state_and_stdout_is_the_id_alone(two, capsys, monkeypatch):
+    alpha, beta = two
+    f = beta / "x.md"
+    f.write_text("a word\n")
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(beta))
+    now = time.time()
+    for last, want in ((None, "no session"), (now - 30, ": live"),
+                       (now - 3 * HOUR, "idle 3h, nothing will wake it")):
+        if last is not None:
+            made_up(alpha, "s-1", last)
+        for how in (("--file", str(f)), ("--text", "a word")):
+            rc, out, err = verb(capsys, "send", str(alpha), *how)
+            assert rc == 0 and lines.ID.match(out[:-1]) and out == out[:12] + "\n"
+            line = one_line(err)
+            assert line.startswith(f"line send: box of {alpha.resolve()}: ") and want in line
+            assert "wake armed" not in line and "by the map" not in line
+
+
+def test_a2_the_newest_of_two_with_the_count(two, capsys):
+    alpha, beta = two
+    now = time.time()
+    made_up(alpha, "s-1", now - 5 * HOUR)
+    made_up(alpha, "s-2", now - 3 * HOUR)
+    made_up(alpha, "s-3", now, pid=dead_pid())
+    line = one_line(verb(capsys, "send", str(alpha), "--text", "a word")[2])
+    assert line.endswith("idle 3h, nothing will wake it (the newest of 2 sessions)")
+    hook = state() / "sessions" / "s-1" / "activity.json"       # the hooks' own stamp wins
+    hook.parent.mkdir(parents=True)
+    hook.write_text(json.dumps({"event": "PreToolUse", "tool": "Bash", "at": now - 5}))
+    assert "live (the newest of 2" in verb(capsys, "send", str(alpha), "--text", "a word")[2]
+    hook.write_text(json.dumps({"at": now + 10 * DAY}))         # a stamp far ahead is no stamp
+    assert "idle 3h" in verb(capsys, "send", str(alpha), "--text", "a word")[2]
+    hook.unlink()
+    (hook.parent / "turn-ended.json").write_text(json.dumps({"at": now - HOUR * 2}))
+    assert "idle 2h" in verb(capsys, "send", str(alpha), "--text", "a word")[2]
+
+
+def test_a2_the_answerers_rule_is_said_where_the_map_routed(three, capsys):
+    alpha, beta, gamma = three
+    made_up(alpha, "s-1", time.time())
+    made_up(gamma, "s-2", time.time() - DAY)
+    line = one_line(verb(capsys, "send", str(gamma), "--text", "a word")[2])
+    assert line == (f"line send: box of {alpha.resolve()}, which answers for {gamma.resolve()} "
+                    "by the map: live")
+
+
+def test_a2_the_senders_own_session_is_no_reader(two, capsys, monkeypatch):
+    alpha, beta = two
+    made_up(alpha, SID, time.time())
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SID)
+    assert "no session" in verb(capsys, "send", str(alpha), "--text", "a word")[2]
+    made_up(alpha, "s-2", time.time() - DAY)
+    assert verb(capsys, "send", str(alpha), "--text", "a word")[2].endswith(
+        "idle 24h, nothing will wake it\n")
+
+
+def test_a2_a_fault_of_the_state_loses_no_id(two, capsys, monkeypatch):
+    from claude_session import standing
+
+    def broke(*a, **k):
+        raise RuntimeError("no")
+    monkeypatch.setattr(standing, "live", broke)
+    rc, out, err = verb(capsys, "send", str(two[0]), "--text", "a word")
+    assert rc == 0 and lines.ID.match(out[:-1]) and "Traceback" not in err
+
+
+def test_a2_a_refused_send_says_no_state(two, capsys):
+    rc, out, err = verb(capsys, "send", str(two[0]), "--text", "")
+    assert rc == 2 and out == "" and "box of" not in err

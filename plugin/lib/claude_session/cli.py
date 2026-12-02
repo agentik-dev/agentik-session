@@ -2206,6 +2206,16 @@ def cmd_security_review(args) -> int:
     return rc
 
 
+def _line_told(root, ptr: dict, by) -> None:
+    """Packet lr3-standing A2: one line on stderr, how the addressee stands. The line is sent
+    by now, so a fault here says nothing."""
+    from . import standing
+    try:
+        print(standing.told(root, ptr, time.time(), by), file=sys.stderr)
+    except Exception:                                   # noqa: BLE001 - the id is out
+        pass
+
+
 def cmd_line(args) -> int:
     """`agentik session line send|list|show|close` (packet in3-line): a pointer under the
     state root, never a file of a checkout. This checkout is `CLAUDE_PROJECT_DIR`'s, else
@@ -2220,8 +2230,13 @@ def cmd_line(args) -> int:
     by = env.get("CLAUDE_CODE_SESSION_ID")                  # ln1 L1: kept, never printed
     try:
         if verb == "send":
-            print(lines.send(root, args.checkout, args.file, start, by=by) if text is None
-                  else lines.send_text(root, args.checkout, text, by=by))
+            def wrote(lid, ptr):                # lr3 A2: the id alone, then how they stand
+                print(lid, flush=True)
+                _line_told(root, ptr, by)
+            if text is None:
+                lines.send(root, args.checkout, args.file, start, by=by, wrote=wrote)
+            else:
+                lines.send_text(root, args.checkout, text, by=by, wrote=wrote)
             return 0
         if verb == "show":
             got = lines.show(root, args.id)
