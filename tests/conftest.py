@@ -168,15 +168,19 @@ def frontier_home(temp_state_roots):
     return temp_state_roots
 
 
-BARE_OPUS = "profiles:\n  starter: {model: opus}\n  frontier: {model: opus}\n"
+# sw1 W2: 180k on both windows too, so the window, guessed with no engine reading, decides no
+# ceiling and the checkpoint these modules assert is not held.
+BARE_OPUS = ("profiles:\n"
+             "  starter:\n    model: opus\n    ceilings_1m: {context: 180000, turns: 400}\n"
+             "  frontier:\n    model: opus\n    ceilings_1m: {context: 180000, turns: 400}\n")
 
 
 @pytest.fixture
 def bare_opus(request, temp_state_roots):
     """Packet sd1-opus-default: the temp HOME's user file names a bare `opus` for the two
     profiles a session falls to, the model they shipped before it. With no engine reading it
-    is metered at 180k, the ceiling a module's figures are shares of; the shipped `opus[1m]`
-    is metered at 400k (tests/test_sd1_opus_default.py)."""
+    is metered at 180k, the ceiling a module's figures are shares of, on either window (sw1
+    W2); the shipped `opus[1m]` is metered at 400k (tests/test_sd1_opus_default.py)."""
     if "frontier_home" in request.fixturenames:
         request.getfixturevalue("frontier_home")          # it writes the file whole
     f = quiet_gate(temp_state_roots)
