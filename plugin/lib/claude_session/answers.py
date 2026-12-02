@@ -1,8 +1,8 @@
 """Packet lr2-answers (design/42 §3 A, items 1, 3 and 4): the map of who answers for a repo.
 
-`~/.claude/agentik/answers.yaml` (`$CLAUDE_CONFIG_DIR/agentik/answers.yaml` where that file
-exists, as the profiles file) holds named rows in the YAML subset, each a `checkout:` path and
-a flat `for:` list of paths:
+`~/.claude/agentik/answers.yaml` (`$CLAUDE_CONFIG_DIR/agentik/answers.yaml` where that path
+exists) holds named rows in the YAML subset, each a `checkout:` path and a flat `for:` list of
+paths:
 
     example:
       checkout: ~/src/example/example-hq
@@ -10,8 +10,9 @@ a flat `for:` list of paths:
         - ~/src/example/a-repo-no-sitting-opens
 
 A checkout is answered for by at most one other, and an answerer is answered for by none. A
-file that breaks either rule, or cannot be read, is a fault: every writer reports it and routes
-nothing, and `doctor` names it. No file is no map, and every line goes where it went before.
+file that breaks either rule, cannot be read, or is no regular file (a link is none) is a fault:
+every writer reports it and routes nothing, and `doctor` names it. No file is no map, and every
+line goes where it went before.
 
 The map is no session setting: it changes no session's posture, only the box a pointer is
 written in (`lines._route`), and a repo in it takes no line of its own (`lines.taker`). The
@@ -21,6 +22,7 @@ as a line box's key; nothing here writes.
 from __future__ import annotations
 
 import os
+import stat
 from pathlib import Path
 
 from . import lines
@@ -34,7 +36,7 @@ _ROW = {"checkout", "for"}
 def path(env=None) -> Path:
     env = os.environ if env is None else env
     ccd = env.get("CLAUDE_CONFIG_DIR")
-    if ccd and (Path(ccd) / "agentik" / NAME).is_file():
+    if ccd and os.path.lexists(Path(ccd) / "agentik" / NAME):
         return Path(ccd) / "agentik" / NAME
     return Path(env.get("HOME") or Path.home()) / ".claude" / "agentik" / NAME
 
@@ -76,6 +78,22 @@ def _rows(doc, env) -> dict:
     return whom
 
 
+def _bytes(p: Path) -> bytes | None:
+    """The file's bytes to one past the bound, or None where `p` is no regular file: a link, a
+    FIFO, a device or a folder is never opened to be read (review 1, F3). The open never
+    blocks and follows no link, and what it opened is asked again."""
+    if not stat.S_ISREG(os.lstat(p).st_mode):
+        return None
+    fd = os.open(p, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        with os.fdopen(fd, "rb", closefd=False) as fh:
+            return fh.read(_MOST + 1)
+    finally:
+        os.close(fd)
+
+
 def read(env=None) -> tuple[dict, str | None]:
     """(the map, None), ({}, None) with no file, or ({}, the fault). Never raises."""
     env = os.environ if env is None else env
@@ -83,8 +101,9 @@ def read(env=None) -> tuple[dict, str | None]:
     try:
         if not os.path.lexists(p):
             return {}, None
-        with open(p, "rb") as fh:
-            data = fh.read(_MOST + 1)
+        data = _bytes(p)
+        if data is None:
+            return {}, f"{p}: unreadable: no regular file"
         if len(data) > _MOST:
             return {}, f"{p}: over {_MOST} bytes"
         return _rows(load(data.decode("utf-8")), env), None

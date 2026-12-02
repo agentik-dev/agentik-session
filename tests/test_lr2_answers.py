@@ -407,3 +407,62 @@ def test_f2_only_the_mapped_sender_s_records_folder_is_held(outs):
     assert why_of(alpha, beta, elsewhere, str(gamma)) == lines.OUTSIDE
     write_map({})
     assert why_of(alpha, beta, f, str(gamma)) == lines.OUTSIDE
+
+
+# Review 1, F3: the map is opened only as a regular file, never blocking.
+
+def test_f3_a_fifo_at_the_maps_path_is_a_fault_at_once(three):
+    f = map_file()
+    f.unlink()
+    os.mkfifo(f)
+    lib = str(Path(lines.__file__).resolve().parents[1])
+    code = (f"import sys; sys.path.insert(0, {lib!r}); from claude_session import answers, doctor; "
+            "import os; print(answers.read(os.environ)); print(doctor._check_answers(os.environ))")
+    r = subprocess.run([sys.executable, "-c", code], text=True, capture_output=True, timeout=8,
+                       env={k: os.environ[k] for k in ("HOME", "PATH")})
+    assert r.returncode == 0, r.stderr
+    got, row = r.stdout.splitlines()
+    assert got.startswith("({}, ") and "no regular file" in got
+    assert "ok=False" in row and "no regular file" in row
+
+
+def test_f3_a_fifo_routes_nothing_and_doctor_names_it(three, capsys):
+    alpha, beta, gamma = three
+    f = map_file()
+    f.unlink()
+    os.mkfifo(f)
+    fd = os.open(f, os.O_RDWR)                             # a writer: no open of it blocks here
+    try:
+        os.write(fd, b"answer:\n")
+        with alarm(8):
+            _fault(capsys, gamma, beta, "no regular file")
+    finally:
+        os.close(fd)
+
+
+def test_f3_a_link_at_the_maps_path_is_a_fault(three, tmp_path, capsys):
+    alpha, beta, gamma = three
+    f, good = map_file(), tmp_path / "good.yaml"
+    f.rename(good)
+    f.symlink_to(good)                                     # a link to a good map
+    _fault(capsys, gamma, beta, "no regular file")
+    f.unlink()
+    f.symlink_to(tmp_path / "none.yaml")                   # and a dangling one
+    _fault(capsys, gamma, beta, "no regular file")
+
+
+def test_f3_a_device_at_the_maps_path_is_a_fault(three, monkeypatch):
+    monkeypatch.setattr(answers, "path", lambda env=None: Path("/dev/null"))
+    assert answers.read(os.environ) == ({}, "/dev/null: unreadable: no regular file")
+    assert not doctor._check_answers(os.environ).ok
+
+
+def test_f3_a_fifo_under_the_config_folder_is_a_fault_never_passed_over(three, tmp_path,
+                                                                         monkeypatch, capsys):
+    alpha, beta, gamma = three
+    f = tmp_path / "ccd" / "agentik" / "answers.yaml"
+    f.parent.mkdir(parents=True)
+    os.mkfifo(f)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "ccd"))
+    with alarm(8):
+        _fault(capsys, gamma, beta, "no regular file", "ccd")
