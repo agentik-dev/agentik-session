@@ -517,51 +517,88 @@ let tries = 0
 // second while typing, the last edit of a burst by one trailing write, always on the edit
 // that empties it; removed at a submit. D3: a chain's successor fills its box from the
 // predecessor's file, which `mod start` names, once, where it holds text and is under a day.
+// Fix of review 1: the hooks never wait on the disk (F2): each box event takes the next
+// number and puts its disk call on one serial chain, after `next` has answered, and returns;
+// a call whose number is no longer the last is a no-op, so no write lands after a submit or a
+// clear (F1), and a throttled write waiting for its second dies with the next event.
 const DRAFT = 'draft.json'
 const DRAFT_EVERY_MS = 1000
 const DRAFT_DAY_MS = 86400 * 1000
 export const DRAFT_RESTORED = 'session: your unsent prompt from the last sitting is back in the box'
 let draftAt = -Infinity  // the last write's time, ms
 let draftLen = 0         // and its length: an empty box writes only over text
-let draftNext: string | null = null   // a throttled edit's box, for the trailing write
+let draftSeq = 0         // the last box event's number; a disk call of an older one is a no-op
+let draftNext: { seq: number, text: string } | null = null   // a throttled edit, for the trailing write
 let draftFlushing = false
+let draftChain: Promise<void> = Promise.resolve()   // the disk calls, one at a time, in order
 let draftFrom = ''       // the predecessor's draft.json, while it waits to be restored
+let draftMade = false    // the file this session wrote is private already (since its last remove)
+let heldAt = ''          // the chain home's held.json, as `mod start` prints it in a chain
 let draftTries = 0
 
-async function draftWrite($: EngineInterface, text: string, now: number): Promise<void> {
-  if (!dir) return
+// One disk call after the ones before it; its fault is swallowed and never stops the next.
+function draftQueue(op: () => Promise<void>): void {
+  draftChain = draftChain.then(op).catch(() => { /* the next event writes */ })
+}
+
+async function draftWrite($: EngineInterface, seq: number, text: string): Promise<void> {
+  if (!dir || seq !== draftSeq) return
+  const now = Number(await $.clock.now())
+  if (seq !== draftSeq) return              // a later event spoke while the clock answered
   draftAt = now
   draftLen = text.length
   await $.fs.write(`${dir}/${DRAFT}`, JSON.stringify({ at: now / 1000, length: text.length, text }) + '\n')
+  // Fix of review 1, O: D1's 0600. The engine's write takes no mode, so the file one makes is
+  // narrowed by `mod private`, once a file, after its write and never waited on.
+  if (!draftMade && sid) {
+    draftMade = true
+    void runTool($, [TOOL, 'mod', 'private', '--session', sid], { timeoutMs: EVERY_MS })
+      .catch(() => { draftMade = false })
+  }
 }
 
-async function draftSaw($: EngineInterface, text: unknown): Promise<void> {
+// Fix of review 1, O: the launcher's hold for a draft is said in its chain's held.json
+// (S37 ruling 2), never the terminal; the band names it where it names this session.
+export const heldWord = (held: string | null, session: string): string | null => {
+  let d: any = null
+  try { d = held === null ? null : obj(JSON.parse(held)) } catch { d = null }
+  return session && d && d.reason === 'draft' && d.session === session ? 'respawn held: draft' : null
+}
+
+// A box event: takes the next number at once, before any await, and queues its call.
+function draftSaw($: EngineInterface, text: unknown): void {
   if (typeof text !== 'string' || !dir) return
-  if (text.length === 0 && draftLen === 0) { draftNext = null; return }
-  const now = Number(await $.clock.now())
-  if (text.length === 0 || !(now - draftAt < DRAFT_EVERY_MS)) {
-    draftNext = null
-    await draftWrite($, text, now)
-    return
-  }
-  draftNext = text
-  if (draftFlushing) return
-  draftFlushing = true
-  void (async () => {
-    try {
-      await $.clock.sleep(Math.max(0, DRAFT_EVERY_MS - (now - draftAt)))
+  const seq = ++draftSeq
+  draftNext = null
+  draftQueue(async () => {
+    if (seq !== draftSeq) return
+    if (text.length === 0 && draftLen === 0) return
+    const now = Number(await $.clock.now())
+    if (seq !== draftSeq) return
+    if (text.length === 0 || !(now - draftAt < DRAFT_EVERY_MS)) return draftWrite($, seq, text)
+    draftNext = { seq, text }
+    if (draftFlushing) return
+    draftFlushing = true
+    const wait = Math.max(0, DRAFT_EVERY_MS - (now - draftAt))
+    void (async () => {
+      try { await $.clock.sleep(wait) } catch { /* the next edit writes */ } finally { draftFlushing = false }
       const last = draftNext
       draftNext = null
-      if (last !== null) await draftWrite($, last, Number(await $.clock.now()))
-    } catch { /* the next edit writes */ } finally { draftFlushing = false }
-  })()
+      if (last !== null) draftQueue(() => draftWrite($, last.seq, last.text))
+    })()
+  })
 }
 
-async function draftGone($: EngineInterface): Promise<void> {
+// A submit: the next number, so no write queued or throttled before it lands; then the remove.
+function draftGone($: EngineInterface): void {
+  draftSeq += 1
   draftNext = null
-  draftLen = 0
-  draftAt = -Infinity
-  if (dir) await $.fs.remove(`${dir}/${DRAFT}`)
+  draftQueue(async () => {
+    draftLen = 0
+    draftAt = -Infinity
+    draftMade = false
+    if (dir) await $.fs.remove(`${dir}/${DRAFT}`)
+  })
 }
 
 // D3: one try a tick while the box cannot take it or holds the person's own text, up to
@@ -598,6 +635,9 @@ export const register: Register = on => {
     lanes = ''
     tries = 0
     draftFrom = ''
+    draftSeq += 1                     // a call queued before this start is a no-op
+    draftMade = false
+    heldAt = ''
     draftFlushing = false
     draftNext = null
     draftTries = 0
@@ -616,6 +656,7 @@ export const register: Register = on => {
           const out = JSON.parse(String(p?.stdout ?? ''))
           dir = String(out.dir ?? '')
           lanes = typeof out.api === 'string' && out.api.startsWith('/') ? out.api : ''
+          heldAt = typeof out.held === 'string' && out.held.startsWith('/') ? out.held : ''
           if (dir && typeof out.draft === 'string' && out.draft.startsWith('/')) draftFrom = out.draft
         } catch { dir = ''; lanes = '' }
       }
@@ -648,6 +689,7 @@ export const register: Register = on => {
           const out = JSON.parse(String(p?.stdout ?? ''))
           dir = String(out.dir ?? '')
           lanes = typeof out.api === 'string' && out.api.startsWith('/') ? out.api : ''
+          heldAt = typeof out.held === 'string' && out.held.startsWith('/') ? out.held : ''
         } catch { dir = ''; lanes = '' }
       }
       await $.ui.invalidate('ui.render')
@@ -679,6 +721,11 @@ export const register: Register = on => {
         try { confirm = String(await $.fs.read(`${dir}/respawn-main.json`)) } catch { confirm = null }
         respawn = respawnWord(marker, confirm)
       }
+      if (heldAt) {
+        let held: string | null = null
+        try { held = String(await $.fs.read(heldAt)) } catch { held = null }
+        respawn = heldWord(held, /\/sessions\/([^/]+)\/?$/.exec(dir)?.[1] ?? '') ?? respawn
+      }
       let limited: string | null = null
       let ended: string | null = null
       try { limited = String(await $.fs.read(`${dir}/limited.json`)) } catch { limited = null }
@@ -704,18 +751,18 @@ export const register: Register = on => {
   // ---- The draft's three hooks (sd1-draft-hold D1): `next` first, every fault swallowed ----
   on('prompt.edit', async ($, e, next) => {
     const r: any = await next(e)
-    try { await draftSaw($, r?.text) } catch { /* the box is the engine's either way */ }
+    try { draftSaw($, r?.text) } catch { /* the box is the engine's either way */ }
     return r
   })
   on('prompt.change', async ($, e, next) => {
     const r = await next(e)
-    try { await draftSaw($, (e as any)?.text) } catch { /* as above */ }
+    try { draftSaw($, (e as any)?.text) } catch { /* as above */ }
     return r
   })
   on('prompt.submit', async ($, e, next) => {
     const r = await next(e)
     try {
-      if ((e as any)?.origin?.kind !== 'plugin') await draftGone($)   // another plugin's send leaves the box
+      if ((e as any)?.origin?.kind !== 'plugin') draftGone($)   // another plugin's send leaves the box
     } catch { /* as above */ }
     return r
   })
