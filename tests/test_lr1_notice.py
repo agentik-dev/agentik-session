@@ -264,3 +264,51 @@ def test_n5_the_head_skips_front_matter_and_rules(two, text, head):
     alpha, beta = two
     lid = send(beta, alpha, text)
     assert pointer(lid)["head"] == head
+
+
+# Review 1's F1: a pointer the take leaves waiting is waiting everywhere.
+
+def test_f1_a_line_left_waiting_lists_waiting_shows_in_sent_and_closes(pair, monkeypatch,
+                                                                        capsys):
+    alpha, beta, rec = pair
+    lid = lines.send(state(), str(alpha), str(rec_intake(rec)), str(beta))
+    monkeypatch.setattr(records, "answer", lambda f: records._failed(str(f), "timed out"))
+    assert ctx(call("UserPromptSubmit", alpha)) == ""
+    assert lines.show(state(), lid)["state"] == "waiting"
+    capsys.readouterr()
+    assert cli.main(["line", "list", "--json"]) == 0
+    (item,) = json.loads(capsys.readouterr().out)["to"]
+    assert item["id"] == lid and item["state"] == "waiting"
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(beta))
+    assert cli.main(["line", "list", "--json"]) == 0
+    assert [(i["id"], i["state"]) for i in json.loads(capsys.readouterr().out)["sent"]] \
+        == [(lid, "waiting")]
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(alpha))
+    assert cli.main(["line", "close", lid, "--as", "done"]) == 0
+    assert lines.ID.match(capsys.readouterr().out.strip())
+    assert lines.show(state(), lid)["state"] == "closed as done"
+    assert not (lines.box(state(), str(alpha)) / "aside").exists()
+
+
+# Review 1's F2, the coordinator's ruling: the prune never trusts a `sent` past now.
+
+def test_f2_a_sent_in_the_future_or_infinite_is_aged_by_its_file(two):
+    alpha, beta = two
+    a = str(alpha.resolve())
+    b = lines.box(state(), a)
+    future = lines.send_text(state(), a, "a word from the future", now=1e15)
+    (b / "abcdefabcdef.json").write_text(json.dumps(
+        {"id": "abcdefabcdef", "to": a, "head": "an endless word", "sent": float("inf"),
+         "form": "text"}))
+    for _ in range(2):
+        assert lines.take(state(), {"session_id": "s"}, {"CLAUDE_PROJECT_DIR": a})
+    aside = forge(alpha, beta, name="111111111111", file="/nowhere/x.md", sent=1e15).stem
+    assert lines.take(state(), {"session_id": "s"}, {"CLAUDE_PROJECT_DIR": a}) is None
+    names = {future, "abcdefabcdef", aside}
+    assert names <= {p.stem for p in b.rglob("*.json")}
+    gate._prune(state(), time.time())                         # fresh files stay
+    assert names <= {p.stem for p in b.rglob("*.json")}
+    for p in b.rglob("*.json"):
+        os.utime(p, (1.0, 1.0))
+    gate._prune(state(), time.time())
+    assert not names & {p.stem for p in b.rglob("*.json")}
