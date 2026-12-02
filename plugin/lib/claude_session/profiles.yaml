@@ -100,6 +100,8 @@ defaults:
   respeak: {narrative: tech}
   relay: {enabled: auto, queue: relay/queue.yaml, merge: merge-on-green}
   helpers: {wait: allow}
+  # `lines.wake` (packet lr5-wake): `on`, a line wakes an idle session, at most four times an hour.
+  lines: {wake: "off"}
   # `launch` (packet nw4-launch-room) is what the PreToolUse hook counts at a main thread's
   # Agent or Task call in a session that keeps the discipline: `back`, the points of the context
   # ceiling one hand-back costs, for a kind with under ten measured in the ledger; `narrow.points`,
@@ -141,6 +143,7 @@ profiles:
     respeak: {narrative: tech}
     relay: {enabled: auto}
     helpers: {wait: refuse}
+    lines: {wake: "off"}
     launch:
       back: 2.5
       narrow: {points: 10, alone: 15}

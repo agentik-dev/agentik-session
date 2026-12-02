@@ -93,7 +93,7 @@ SESSION_KEYS = ("profile", "description", "model", "effort", "subagents", "tools
                 "permission_mode", "posture", "ceilings", "ceilings_1m", "checkpoint_at",
                 "builders", "push", "device", "charter", "verify", "respawn", "priority",
                 "pacing", "admission", "reconcile", "tiers", "lane", "plugins", "notes", "run",
-                "helpers", "launch", "burst")
+                "helpers", "launch", "burst", "lines")
 # `reconcile` (packet R2) is resolved as `respawn` is and never validated here: its checks
 # are the `reconcile` verb's (exit 2), so a bad key never refuses a session.
 # The respawn chain's guards (respawn-r1 §4): a mapping of these, each a non-negative int.
@@ -113,6 +113,10 @@ HELPER_WAITS = ("allow", "say", "refuse")
 # Packet sr1a-review-profile A2: `model`, the full model id every helper is pinned to (the
 # `security-review` verb exports it as the engine's own variables); none where unset.
 HELPERS_KEYS += ("model",)
+# Packet lr5-wake A4 (entry 24): `lines` is a mapping whose one key is `wake`, one of these; the
+# waiter reads it at each look (waiter.py), and a file keeps it by hand (entry 9).
+LINES_KEYS = ("wake",)
+LINES_WAKES = ("on", "off")
 # Packet nw4-launch-room R12: `launch` is a mapping of these; `narrow` of NARROW_KEYS; `kinds`
 # maps each kind to {median, p90}, minutes, the ninth decile at least the median (room.py).
 LAUNCH_KEYS = ("back", "narrow", "kinds")
@@ -688,6 +692,11 @@ def _validate(s: dict) -> None:
     if not isinstance(hr, int) or isinstance(hr, bool) or hr < 0:
         raise ResolveError("helpers.heavy_read must be a whole number of 0 or more")
     _validate_launch(s.get("launch"))     # packet nw4-launch-room R12
+    ls = s.get("lines")                   # packet lr5-wake A4
+    if not isinstance(ls, dict) or set(ls) != set(LINES_KEYS):
+        raise ResolveError("lines must be a mapping of " + ", ".join(LINES_KEYS))
+    if ls["wake"] not in LINES_WAKES:
+        raise ResolveError(f"lines.wake must be one of {', '.join(LINES_WAKES)}")
     cp = s.get("checkpoint_at")
     if not isinstance(cp, (int, float)) or isinstance(cp, bool) or not 0 < cp <= 1:
         raise ResolveError("checkpoint_at must be in (0, 1]")
@@ -882,7 +891,8 @@ def resolve(cwd, session_id: str, env, profile: str | None = None,
             ("profiles.yaml", _split(_merge(defaults, own), "profiles.yaml", unknown)),
             ("config.yaml", repo_s),
             ("config.local.yaml", local_s),
-            ("launch", _split(own, "launch", unknown) if profile else {})):
+            ("launch", _split({k: v for k, v in own.items() if k != "lines"}, "launch",
+                              unknown) if profile else {})):     # lr5 A4: `lines` is a file's
         for s, body in secs.items():
             if s == "session":
                 _respawn_keys(body, files[layer])
