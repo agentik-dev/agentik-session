@@ -2267,7 +2267,7 @@ def _line_stranded(root, here, args) -> int:
     if fault:
         _line_said(lambda: lines._clean(f"line list: {fault}; this checkout alone is covered"))
     for d in got["unread"]:
-        _line_said(lambda: f"line list: {d} cannot be read")
+        _line_said(lambda: f"line list: not read: {d}")
     return 0
 
 

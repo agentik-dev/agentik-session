@@ -442,3 +442,261 @@ def test_a5_a_map_fault_where_stderr_cannot_be_written_exits_0(three, tmp_path):
         r = subprocess.run(["/bin/sh", "-c", f'"$0" line list --stranded {redirect}', str(tool)],
                            stdout=subprocess.PIPE, env=dict(os.environ), cwd=alpha, timeout=60)
         assert r.returncode == 0 and len(r.stdout.splitlines()) == 1, (redirect, r)
+
+
+# Review 1 (brief 2): F1 to F7 and its second note, each red at 4dbb186a.
+
+def abox(x) -> Path:
+    return lines.box(state(), str(Path(x).resolve()))
+
+
+def swept(capsys, *argv) -> tuple:
+    """(the rows as id and state, `unread`, stderr's lines) of one sweep."""
+    rc, out, err = verb(capsys, "list", "--stranded", "--json", *argv)
+    assert rc == 0, err
+    got = json.loads(out)
+    return [(r["id"], r["state"]) for r in got["rows"]], got["unread"], err.splitlines()
+
+
+@pytest.fixture
+def shut(tmp_path):
+    """A mode set on a path for one test."""
+    done = []
+
+    def to(p, mode=0):
+        done.append(p)
+        os.chmod(p, mode)
+        return p
+    yield to
+    for p in reversed(done):
+        os.chmod(p, 0o755)
+
+
+REFUSED = {"denied": lambda t: t / "locked" / "x", "long": lambda t: "y" * 300,
+           "dead": lambda t: t / "nowhere", "loop": lambda t: "d" * 12 + ".json"}
+
+
+@pytest.mark.parametrize("folder", ["", lines.TAKEN, lines.AGAIN, lines.CLOSING, lines.ASIDE])
+@pytest.mark.parametrize("how", sorted(REFUSED))
+@pytest.mark.parametrize("argv", [(), ("--all",)])
+def test_f1_an_entry_whose_stat_is_refused_is_skipped_alone(two, tmp_path, capsys, shut, how,
+                                                             folder, argv):
+    alpha, beta = two
+    put(alpha, beta, ID, folder)
+    put(alpha, beta, "b" * 12, lines.ASIDE)
+    (tmp_path / "locked").mkdir()
+    bad = abox(alpha) / folder / f"{'d' * 12}.json"
+    os.symlink(REFUSED[how](tmp_path), bad)
+    shut(tmp_path / "locked")
+    got, unread, err = swept(capsys, *argv)
+    assert {x for x, _ in got} == {ID, "b" * 12} and len(got) == 2
+    assert unread == [str(bad)] and len(err) == 1 and str(bad) in err[0]
+
+
+@pytest.mark.parametrize("how", ["denied", "long"])
+def test_f1_the_list_and_the_take_keep_the_rest_too(two, tmp_path, capsys, shut, how):
+    alpha, beta = two
+    lid = send(beta, alpha)
+    (tmp_path / "locked").mkdir()
+    os.symlink(REFUSED[how](tmp_path), abox(alpha) / f"{'d' * 12}.json")
+    shut(tmp_path / "locked")
+    assert [it["id"] for it in json.loads(verb(capsys, "list", "--json")[1])["to"]] == [lid]
+    assert lid in ctx(call("UserPromptSubmit", alpha))
+
+
+@pytest.mark.parametrize("folder", ["", lines.TAKEN, lines.CLOSED])
+def test_f1_a_pointer_that_cannot_be_opened_is_said(two, capsys, shut, folder):
+    alpha, beta = two
+    put(alpha, beta, ID)
+    p = shut(put(alpha, beta, "b" * 12, folder))
+    got, unread, err = swept(capsys)
+    assert (ID, "waiting") in got and unread == [str(p)] and len(err) == 1
+    assert (("b" * 12, "set aside") in got) == (folder != lines.CLOSED)
+
+
+def test_f1_a_pointer_locked_away_mid_read_is_no_false_row(two, capsys, monkeypatch):
+    alpha, beta = two
+    put(alpha, beta, ID)
+    monkeypatch.setattr(lines, "_load", lambda p: p.unlink(missing_ok=True))
+    assert swept(capsys) == ([], [], [])
+
+
+@pytest.mark.parametrize("argv", [(), ("--all",)])
+@pytest.mark.parametrize("mode", [0, 0o400, 0o600])
+def test_f2_a_state_root_that_cannot_be_searched_is_said(two, capsys, shut, mode, argv):
+    alpha, beta = two
+    put(alpha, beta, ID)
+    root = shut(state(), mode)
+    got, unread, err = swept(capsys, *argv)
+    assert got == [] and unread == [str(root)] and len(err) == 1 and str(root) in err[0]
+
+
+def test_f2_a_state_root_that_is_searched_and_not_listed_is_read(two, capsys, shut):
+    alpha, beta = two
+    put(alpha, beta, ID)
+    shut(state(), 0o100)
+    assert swept(capsys, "--all") == ([(ID, "waiting")], [], [])
+
+
+@pytest.mark.parametrize("what", ["file", "fifo", "dead", "loop"])
+@pytest.mark.parametrize("where", ["root", "lines"])
+def test_f2_a_state_root_or_lines_that_is_no_folder_is_said(two, capsys, where, what):
+    d = state() if where == "root" else state() / lines.DIR
+    if d.exists():
+        shutil.rmtree(d)
+    d.parent.mkdir(parents=True, exist_ok=True)
+    {"file": lambda: d.write_text("x"), "fifo": lambda: os.mkfifo(d),
+     "dead": lambda: os.symlink("/nowhere", d), "loop": lambda: os.symlink(d, d)}[what]()
+    for argv in ((), ("--all",)):
+        got, unread, err = swept(capsys, *argv)
+        assert got == [] and unread == [str(d)] and len(err) == 1
+
+
+def test_f2_a_missing_one_is_an_empty_machine(two, capsys):
+    for d in (state(), state() / lines.DIR):
+        shutil.rmtree(d, ignore_errors=True)
+        assert swept(capsys) == swept(capsys, "--all") == ([], [], [])
+        state().mkdir(parents=True, exist_ok=True)
+    assert swept(capsys, "--all") == ([], [], [])
+
+
+def test_f2_a_folder_gone_or_shut_after_it_was_asked_is_not_clean(two, capsys, monkeypatch):
+    alpha, beta = two
+    put(alpha, beta, ID)
+
+    def no(d):
+        raise PermissionError(13, "no")
+    monkeypatch.setattr(os, "listdir", no)
+    assert swept(capsys, "--all")[:2] == ([], [str(state() / lines.DIR)])
+
+
+@pytest.mark.parametrize("from_", ["", lines.TAKEN, lines.AGAIN])
+def test_f6_a_close_cut_between_its_renames_is_a_request_not_closed(two, capsys, monkeypatch,
+                                                                    from_):
+    alpha, beta = two
+    put(alpha, beta, ID, from_, age=9 * DAY)
+    (abox(alpha) / f"{ID}.opened").touch()
+    real = os.rename
+
+    def cut(a, b, **kw):
+        if Path(b).parent.name == lines.CLOSED:
+            raise OSError(5, "cut")
+        return real(a, b, **kw)
+    monkeypatch.setattr(os, "rename", cut)
+    with pytest.raises(OSError):
+        lines.close(state(), str(alpha.resolve()), ID, "done")
+    monkeypatch.setattr(os, "rename", real)
+    assert (abox(alpha) / lines.CLOSING / f"{ID}.json").exists()
+    for argv in ((), ("--all",)):
+        (r,) = rows(capsys, *argv)
+        assert (r["id"], r["state"], r["age"], r["sender"], r["head"]) \
+            == (ID, "taken", "9d", str(beta.resolve()), "a plain head")
+    assert rows(capsys, "--older", "10d") == []
+
+
+def test_f6_what_else_is_in_closing(two, capsys):
+    """A notice is no request; a bad one is set aside; one whose close went through is closed."""
+    alpha, beta = two
+    text_line(alpha, beta, "d" * 12, folder=lines.CLOSING)
+    put(alpha, beta, "e" * 12, lines.CLOSING, closes="f" * 12)
+    put(alpha, beta, "a" * 12, lines.CLOSING, head=7)
+    put(alpha, beta, "b" * 12, lines.CLOSING)
+    put(alpha, beta, "b" * 12, lines.CLOSED, closed={"as": "done", "at": 1.0, "note": None})
+    put(alpha, beta, "c" * 12, lines.CLOSING, file="/nowhere/x.md")
+    assert swept(capsys)[0] == [("a" * 12, "set aside"), ("c" * 12, "taken")]
+
+
+STEPS = [("", lines.TAKEN), (lines.TAKEN, lines.AGAIN), ("", lines.ASIDE), ("", lines.CLOSING),
+         (lines.TAKEN, lines.CLOSING), (lines.AGAIN, lines.ASIDE), (lines.CLOSING, lines.ASIDE)]
+
+
+@pytest.mark.parametrize("src,dest", STEPS)
+@pytest.mark.parametrize("sent", [None, True])
+@pytest.mark.parametrize("when", ["before", "after"])
+def test_f7_one_line_has_one_row_whatever_is_renamed(two, capsys, monkeypatch, src, dest, sent,
+                                                     when):
+    alpha, beta = two
+    p = put(alpha, beta, ID, src, **({} if sent is None else {"sent": "x"}))
+    os.utime(p, (time.time() - 2 * DAY,) * 2)
+    real = lines._load
+
+    def step():
+        if p.exists():
+            (abox(alpha) / dest).mkdir(exist_ok=True)
+            p.rename(abox(alpha) / dest / p.name)
+
+    def moved(q):
+        if when == "before":
+            step()
+        got = real(q)
+        step()
+        return got
+    monkeypatch.setattr(lines, "_load", moved)
+    (r,) = rows(capsys)
+    assert r["id"] == ID and not p.exists()
+    good = sent is None and dest != lines.ASIDE
+    assert r["state"] == ("taken" if good else "set aside")
+
+
+def test_f7_a_line_closed_while_the_sweep_reads_has_no_row(two, capsys, monkeypatch):
+    alpha, beta = two
+    put(alpha, beta, ID)
+    real = lines._load
+
+    def closed(p):
+        got = real(p)
+        monkeypatch.setattr(lines, "_load", real)
+        lines.close(state(), str(alpha.resolve()), ID, "done")
+        return got
+    monkeypatch.setattr(lines, "_load", closed)
+    assert rows(capsys) == []
+
+
+def test_f7_a_line_moved_twice_past_the_read_keeps_one_row(two, capsys, monkeypatch):
+    alpha, beta = two
+    p = put(alpha, beta, ID)
+    real, at = lines._load, [p]
+
+    def moved(q):
+        got = real(q)
+        f = {"": lines.TAKEN, lines.TAKEN: lines.AGAIN, lines.AGAIN: "elsewhere"}
+        to = abox(alpha) / f[q.parent.name if q.parent != abox(alpha) else ""]
+        to.mkdir(exist_ok=True)
+        at.append(q.rename(to / q.name))
+        return got
+    monkeypatch.setattr(lines, "_load", moved)
+    assert swept(capsys)[0] == [(ID, "taken")] and len(at) == 4
+
+
+def test_f7_of_two_files_with_one_id_the_good_one_is_the_row(two, capsys):
+    alpha, beta = two
+    put(alpha, beta, ID, lines.ASIDE)
+    put(alpha, beta, ID)
+    assert swept(capsys)[0] == [(ID, "waiting")]
+    put(alpha, beta, ID, age=5)                             # under AGE: the one set aside
+    assert swept(capsys)[0] == [(ID, "set aside")]
+
+
+@pytest.mark.parametrize("argv", [(), ("--all",)])
+def test_note2_a_link_in_lines_is_passed_over(three, tmp_path, capsys, argv):
+    alpha, beta, gamma = three
+    put(alpha, beta, ID, age=5)
+    put(alpha, beta, "b" * 12)
+    away = tmp_path / "away"
+    away.mkdir()
+    (away / f"{'c' * 12}.json").write_text("[")
+    links = {abox(gamma): abox(alpha), abox(alpha).parent / "x-0123456789abcdef": away,
+             abox(alpha).parent / "dead": Path("/nowhere")}
+    for ln, to in links.items():
+        os.symlink(to, ln)
+    got, unread, err = swept(capsys, *argv)
+    assert got == [("b" * 12, "waiting")]
+    assert unread == sorted(map(str, links if argv else [abox(gamma)]))     # said, never clean
+
+
+def test_note2_a_linked_folder_of_a_box_is_passed_over(two, tmp_path, capsys):
+    alpha, beta = two
+    put(alpha, beta, ID)
+    put(beta, alpha, "b" * 12, lines.TAKEN)
+    os.symlink(abox(beta) / lines.TAKEN, abox(alpha) / lines.TAKEN)
+    assert swept(capsys)[:2] == ([(ID, "waiting")], [str(abox(alpha) / lines.TAKEN)])

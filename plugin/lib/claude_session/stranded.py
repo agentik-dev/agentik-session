@@ -11,13 +11,17 @@ It reads only: nothing here moves, rewrites, prunes or makes a file. A line is j
 judges it where it waits, and by its fields alone once printed, as `show` and the count do; a
 notice is asked before `opened` is, since a shown notice reads `opened` (lr3's review 2, note 3).
 Of a set-aside pointer no field is printed, only its why (design/42 item 8). Nothing on disk is
-trusted: an age is `lines._sent_at`'s, a name is cleaned, and a box's checkout is the `to` of a
-pointer in it only where that `to` names the box's folder, which is a hash.
+trusted: an age is `lines._sent_at`'s, a name is cleaned, and a box's checkout is the
+`to` of a pointer in it only where that `to` names the box's folder, which is a hash. A line has one row, whatever is renamed while the
+sweep reads. A link in `lines/` or in a box's place for a folder is passed over, as the prune
+passes it over; it, and a folder or a file that cannot be read, is named in `unread`, so that no
+sweep that missed something reads as clean.
 """
 from __future__ import annotations
 
 import os
 import re
+import stat
 import time
 from pathlib import Path
 
@@ -25,6 +29,7 @@ from . import lines
 
 SCHEMA = "agentik.session.stranded/1"
 OLDER = 86400                               # AGE where none is given: one day
+FOLDERS = (*lines.OPEN, lines.CLOSING, lines.CLOSED, lines.ASIDE)   # as a line goes through them
 GONE = "checkout gone"                      # a box's row: its checkout is no checkout's top
 _AGE = re.compile(r"([0-9]{1,9})([smhd])\Z")
 _UNIT = {"s": 1, "m": 60, "h": 3600, "d": 86400}
@@ -36,15 +41,24 @@ def seconds(text: str) -> int | None:
     return int(m.group(1)) * _UNIT[m.group(2)] if m else None
 
 
-def _dir(d: Path, unread: list) -> bool:
-    """Whether `d` is a folder that can be read; one that cannot is kept in `unread`, since no
-    row from it would read as a clean box."""
-    if not os.path.isdir(d):
-        return False
-    if os.access(d, os.R_OK | os.X_OK):
-        return True
-    unread.append(lines._clean(str(d)))
+def _dir(d: Path, unread: list, need: int = os.R_OK | os.X_OK, link: bool = False) -> bool:
+    """Whether `d` is a folder to read; one that is there and is not (no folder, no access, a
+    link unless `link`) is kept in `unread`, since no row from it would read as a clean box."""
+    linked = os.path.islink(d)
+    try:
+        if stat.S_ISDIR(os.stat(d).st_mode) and (link or not linked) and os.access(d, need):
+            return True
+    except FileNotFoundError:
+        if not linked:
+            return False
+    except OSError:
+        pass
+    _unread(unread, d)
     return False
+
+
+def _unread(unread: list, *paths) -> None:
+    unread += [lines._clean(str(p)) for p in paths]
 
 
 def _names(ptr, name: str) -> str | None:
@@ -58,20 +72,45 @@ def _names(ptr, name: str) -> str | None:
     return to if name in lines.addresses(to) else None
 
 
-def _files(b: Path, unread: list) -> list:
-    """(folder, path, pointer or None) for each pointer file of one box, closed ones too."""
+def _files(b: Path, now: float, unread: list) -> list:
+    """(folder, path, pointer or None, when sent) for each pointer file of one box, closed ones
+    too. A file moved meanwhile is no line where it was: it is read again where it went, since a
+    line only goes on through FOLDERS."""
     found = []
-    for f in (*lines.OPEN, lines.CLOSED, lines.ASIDE):
+    if not _dir(b, unread):
+        return found
+    for f in FOLDERS:
         d = b / f if f else b
-        if not _dir(d, unread):
-            if not f:
-                return []
+        if f and not _dir(d, unread):
             continue
-        for p in lines._oldest(d):
+        refused: list = []
+        for p in lines._oldest(d, refused):
             ptr = lines._load(p)
-            if ptr is not None or os.path.lexists(p):       # one moved meanwhile is no line here
-                found.append((f, p, ptr))
+            at = lines._sent_at(p, ptr, now)
+            if ptr is None or at is None:
+                shut = at is None or not os.access(p, os.R_OK)
+                if not os.path.lexists(p):
+                    continue
+                if shut:
+                    refused.append(p)
+            if at is not None:
+                found.append((f, p, ptr, at))
+        _unread(unread, *refused)
     return found
+
+
+def _by_line(kept: list) -> list:
+    """`_files`' entries by line, one list for each name in a box: the files that stand now, or
+    the last one read where none does; with a closed one, none that its close left behind."""
+    by: dict = {}
+    for e in kept:
+        by.setdefault(e[1].stem, []).append(e)
+    out = []
+    for es in by.values():
+        es = es if len(es) == 1 else [e for e in es if os.path.lexists(e[1])] or es[-1:]
+        closed = any(e[0] == lines.CLOSED for e in es)
+        out.append([e for e in es if not (closed and e[0] == lines.CLOSING)])
+    return out
 
 
 def _state(f: str, p: Path, ptr, name: str) -> str | None:
@@ -81,38 +120,45 @@ def _state(f: str, p: Path, ptr, name: str) -> str | None:
         return None
     if f == lines.ASIDE or not isinstance(ptr, dict) or "closed" in ptr:
         return "set aside"
-    why = lines._why_not(ptr, p.stem, None, from_checkout=False, printed=f in lines.PRINTED)
+    why = lines._why_not(ptr, p.stem, None, from_checkout=False, printed=f != "")
     if why == lines.NO_POINTER or (not f and why not in (None, lines.WAIT)) \
             or _names(ptr, name) is None:
         return "set aside"
     if lines.notice(ptr):                   # asked before `opened`, which a shown one reads
         return None if f else "waiting"
+    if f == lines.CLOSING:                  # review 1, F6: its close was cut between two renames
+        return "taken"
     return lines._state(f, ptr, os.path.lexists(lines._mark(p, f)))
 
 
+def _is_top(path: str) -> bool:
+    t = lines.top(path)
+    return t is not None and lines.same(t, path)
+
+
 def _box_rows(root, b: Path, given: str | None, now: float, older: float, unread: list) -> list:
+    """One box's rows. `given`: the checkout that names it, the one swept from or a mapped one."""
     from . import mod
-    kept = _files(b, unread)
-    place = next((to for to in (_names(ptr, b.name) for _, _, ptr in kept) if to), None)
+    kept = _files(b, now, unread)
+    place = next((to for to in (_names(e[2], b.name) for e in kept) if to), None)
     where = place or given or lines._clean(b.name)
-    found, ages = [], []
-    for f, p, ptr in kept:
-        at = lines._sent_at(p, ptr, now)
-        if at is None:
-            continue                        # moved meanwhile
-        age = max(0.0, now - at)
-        ages.append(age)
-        st = _state(f, p, ptr, b.name)
-        if st is None or (st != "set aside" and not age > older):
-            continue
-        row = {"id": lines._cut(lines._clean(p.stem), 64), "state": st, "age": mod._ago(age),
-               "box": where, "sender": None, "head": None}
-        if st == "set aside":
-            row["why"] = lines._aside_why(root, f, p, ptr)
-        else:
-            row.update(sender=ptr.get("from") or lines.NO_SENDER, head=lines.head_of(ptr))
-        found.append(row)
-    if place is not None and (lines.top(place) is None or not lines.same(lines.top(place), place)):
+    found, ages = [], [max(0.0, now - e[3]) for e in kept]
+    for es in _by_line(kept):
+        got = []
+        for f, p, ptr, at in es:
+            age = max(0.0, now - at)
+            st = _state(f, p, ptr, b.name)
+            if st is None or (st != "set aside" and not age > older):
+                continue
+            row = {"id": lines._cut(lines._clean(p.stem), 64), "state": st,
+                   "age": mod._ago(age), "box": where, "sender": None, "head": None}
+            if st == "set aside":
+                row["why"] = lines._aside_why(root, f, p, ptr)
+            else:
+                row.update(sender=ptr.get("from") or lines.NO_SENDER, head=lines.head_of(ptr))
+            got.append(row)
+        found += sorted(got, key=lambda r: r["state"] == "set aside")[:1]
+    if place is not None and not _is_top(place):
         found.insert(0, {"id": None, "state": GONE, "age": mod._ago(max(ages, default=0.0)),
                          "box": where, "sender": None, "head": None})
     return found
@@ -129,10 +175,19 @@ def sweep(root, t: str | None, now: float | None = None, older: float = OLDER,
         mine, fault = answers.answered_by(t)
         only = {a: None for c in mine for a in lines.addresses(c)}
         only.update({a: t for a in lines.addresses(t)})
-    d = Path(root) / lines.DIR
-    for name in sorted(os.listdir(d)) if _dir(d, unread) else ():
-        if only is None or name in only:
-            found += _box_rows(root, d / name, only and only[name], now, older, unread)
+    d, names = Path(root) / lines.DIR, []
+    if _dir(d.parent, unread, os.X_OK, link=True) and _dir(d, unread, link=True):
+        try:
+            names = sorted(os.listdir(d))
+        except OSError:
+            _unread(unread, d)
+    for name in names:
+        b = d / name
+        if only is not None and name not in only:
+            continue
+        if only is None and os.path.isfile(b) and not os.path.islink(b):
+            continue                        # a stray file of `lines/` is no box
+        found += _box_rows(root, b, only and only[name], now, older, unread)
     return {"schema": SCHEMA, "checkout": None if every else t, "all": every, "older": older,
             "rows": found, "unread": unread}, fault
 

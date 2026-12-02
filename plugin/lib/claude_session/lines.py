@@ -57,6 +57,7 @@ import json
 import os
 import re
 import secrets
+import stat
 import sys
 import time
 import unicodedata
@@ -634,19 +635,27 @@ def taker(payload: dict, env) -> str | None:
     return t
 
 
-def _oldest(d: Path) -> list[Path]:
+def _oldest(d: Path, refused=None) -> list[Path]:
+    """The pointer files of `d`, oldest first. An entry whose stat is refused is skipped alone
+    (lr4 review 1, F1); it, or a `d` that cannot be listed, is added to the list `refused`."""
+    found = []
     try:
-        ps = [p for p in d.iterdir() if p.suffix == ".json" and not p.name.startswith(".")
-              and p.is_file()]
-    except OSError:
+        ps = [p for p in d.iterdir() if p.suffix == ".json" and not p.name.startswith(".")]
+    except OSError as e:
+        if refused is not None and not isinstance(e, FileNotFoundError):
+            refused.append(d)
         return []
-
-    def key(p):
+    for p in ps:
         try:
-            return (p.stat().st_mtime, p.name)
-        except OSError:
-            return (0.0, p.name)
-    return sorted(ps, key=key)
+            st = os.stat(p)
+        except OSError as e:                # a missing one that is no dead link moved meanwhile
+            if refused is not None and (not isinstance(e, FileNotFoundError)
+                                        or os.path.islink(p)):
+                refused.append(p)
+            continue
+        if stat.S_ISREG(st.st_mode):
+            found.append((st.st_mtime, p.name, p))
+    return [p for _, _, p in sorted(found)]
 
 
 def _move(p: Path, folder: Path) -> Path | None:
