@@ -16,9 +16,17 @@ import pytest
 
 from claude_session import answers, cli, doctor, gate, hooks, lines, resolver
 
-from test_in3_line import (SID, call, checkout, ctx, forge, plain, results, said, send,  # noqa: F401
-                           start_payload, state, two, worktree)
+from test_in3_line import (SID, call, ctx, forge, results, send, start_payload, state,  # noqa: F401
+                           two, worktree)
 from test_lr2_answers import alarm, files, map_file, three, write_map  # noqa: F401
+
+
+
+@pytest.fixture(autouse=True)
+def plain(monkeypatch):
+    for k in ("CLAUDE_CODE_ENTRYPOINT", "CLAUDE_PROJECT_DIR", "CLAUDE_SESSION_HELPER"):
+        monkeypatch.delenv(k, raising=False)
+
 
 DAY = 86400
 HOUR = 3600
@@ -545,3 +553,140 @@ def test_a3_the_prune_takes_a_marker_with_its_pointer(two, capsys):
     assert len(marks(alpha)) == 3
     lines.prune(state(), now + 15 * DAY)
     assert files(alpha).keys() == {kept} and marks(alpha) == [f"{kept}.opened"]
+
+
+# Acceptance 4, A4: a sitting is told what is open in its box.
+
+COUNT = "lines: {} requests open here, the oldest {}: agentik session line list"
+
+
+def request(co, frm, age, folder="", name=None, **fields):
+    """A request in `co`'s box, sent `age` seconds ago, in `folder`."""
+    request.n = getattr(request, "n", 0) + 1
+    p = forge(co, frm, name=name or f"{request.n:012x}", sent=time.time() - age, **fields)
+    if folder:
+        (p.parent / folder).mkdir(exist_ok=True)
+        os.rename(p, p.parent / folder / p.name)
+    return p.stem
+
+
+@pytest.mark.parametrize("event", ["SessionStart", "UserPromptSubmit", "PostToolUse"])
+def test_a4_once_a_session_in_the_first_hook_no_line_takes(two, event):
+    alpha, beta = two
+    lid = send(beta, alpha)
+    request(alpha, beta, 5 * HOUR, "again")
+    request(alpha, beta, HOUR, "again", by=SID)
+    first = ctx(call("UserPromptSubmit", alpha))
+    assert lid in first and "requests open here" not in first   # the share is a line's
+    want = COUNT.format(2, "5h")
+    if event == "SessionStart":                         # its second print takes the share
+        os.rename(*(lines.box(state(), str(alpha.resolve())) / f / f"{lid}.json"
+                    for f in ("taken", "again")))
+    got = ctx(call(event, alpha)).splitlines()
+    assert got.count(want) == 1
+    for e in ("SessionStart", "UserPromptSubmit", "PostToolUse"):
+        assert "requests open here" not in ctx(call(e, alpha))
+    assert COUNT.format(3, "5h") in ctx(call("UserPromptSubmit", alpha, session_id=OTHER))
+
+
+def test_a4_requests_alone_are_counted_in_any_folder(two):
+    alpha, beta = two
+    b, now = lines.box(state(), str(alpha.resolve())), time.time()
+    request(alpha, beta, 3 * HOUR, "taken")
+    request(alpha, beta, 2 * HOUR, "again")
+    request(alpha, beta, DAY, "again", closes="aaaaaaaaaaaa")           # a close-back
+    request(alpha, beta, DAY, "closed", closed={"as": "done", "note": None, "at": now})
+    request(alpha, beta, DAY, "aside")
+    request(alpha, beta, DAY, "again", by=SID)                          # this session's own
+    request(alpha, beta, DAY, "again", to=str(beta.resolve()))          # another checkout's
+    text = lines.send_text(state(), str(alpha), "a plain word")
+    os.rename(b / f"{text}.json", b / "again" / f"{text}.json")
+    (b / "again" / "bbbbbbbbbbbb.json").write_text("[1]")
+    (b / "aside" / "cccccccccccc.json").write_text("{")
+    assert ctx(call("UserPromptSubmit", alpha)) == (
+        "lines: 2 requests open here, the oldest 3h, 2 set aside: agentik session line list")
+
+
+def test_a4_a_waiting_one_counts_where_no_line_could_be_taken(two):
+    alpha, beta = two
+    request(alpha, beta, 49 * HOUR, by=OTHER)
+    got = lines.open_here(state(), str(alpha.resolve()), SID)
+    assert (got["open"], got["aside"]) == (1, 0) and 49 * HOUR <= got["oldest"] < 50 * HOUR
+    assert lines.open_here(state(), str(alpha.resolve()), OTHER)["open"] == 0
+
+
+def test_a4_nothing_at_a_count_of_nothing_and_set_aside_alone_is_said(two):
+    alpha, beta = two
+    assert ctx(call("UserPromptSubmit", alpha)) == ""
+    request(alpha, beta, HOUR * 3, "taken")                     # the once is spent
+    assert "requests" not in ctx(call("UserPromptSubmit", alpha))
+    assert lines.count_line({"open": 0, "oldest": None, "aside": 0}) is None
+    assert lines.count_line({"open": 0, "oldest": None, "aside": 2}) == (
+        "lines: 0 requests open here, 2 set aside: agentik session line list")
+
+
+@pytest.mark.parametrize("event", ["SessionStart", "UserPromptSubmit", "PostToolUse"])
+def test_a4_within_the_hooks_bytes_beside_two_gate_lines(two, event):
+    alpha, beta = two
+    for _ in range(3):
+        request(alpha, beta, 400 * DAY, "again")
+    request(alpha, beta, DAY, "aside")
+    for r in results(3, repo="/r/" + "x" * 40, log="/s/" + "y" * 60):
+        gate.inbox_write(state(), SID, r)
+    out = call(event, alpha)
+    text = ctx(out)
+    assert ("lines: 3 requests open here, the oldest 400d, 1 set aside: "
+            "agentik session line list") in text.splitlines()
+    if event != "SessionStart":
+        assert text.count("gate ") >= 1 and "more" in text      # a result's line and the rest's
+        assert len(json.dumps(out)) <= hooks.MAX_OUT
+
+
+def test_a4_no_room_then_said(two, monkeypatch):
+    alpha, beta = two
+    request(alpha, beta, HOUR * 3, "taken")
+    with monkeypatch.context() as mp:
+        mp.setattr(hooks, "LINE_SHARE", hooks.MAX_OUT)
+        assert "requests" not in ctx(call("PostToolUse", alpha))
+    assert COUNT.format(1, "3h") in ctx(call("PostToolUse", alpha))
+
+
+def test_a4_a_session_that_is_no_taker_is_told_nothing(three, monkeypatch):
+    alpha, beta, gamma = three
+    request(gamma, beta, HOUR * 3, "taken")
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(gamma))
+    assert "requests" not in ctx(call("UserPromptSubmit", gamma))
+    request(alpha, beta, HOUR * 3, "taken")
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(alpha))
+    assert "requests" not in ctx(call("UserPromptSubmit", alpha, agent_id="a1"))
+    assert COUNT.format(1, "3h") in ctx(call("UserPromptSubmit", alpha))
+
+
+def test_a4_a_folder_that_cannot_be_written_never_repeats_it(two):
+    alpha, beta = two
+    request(alpha, beta, HOUR * 3, "taken")
+    sdir = state() / "sessions"
+    sdir.mkdir(parents=True, exist_ok=True)
+    (sdir / SID).write_text("a file where the folder would be")
+    for _ in range(2):
+        assert "requests" not in ctx(call("UserPromptSubmit", alpha))
+
+
+def test_a4_status_prints_the_same_count(two, capsys, monkeypatch):
+    alpha, beta = two
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SID)
+    sdir = resolver.session_dir(state(), SID)
+    sdir.mkdir(parents=True)
+    (sdir / "meter.json").write_text(json.dumps({
+        "session_id": SID, "turns": 3, "context": 9000, "pct_context": 4.5, "pct_turns": 2.0,
+        "ceilings": {"context": 200000, "turns": 150}, "at": time.time()}))
+
+    def status():
+        capsys.readouterr()
+        assert cli.main(["status"]) == 0
+        return [x for x in capsys.readouterr().out.splitlines() if x.startswith("lines: ")]
+    assert status() == []
+    request(alpha, beta, 5 * HOUR, "taken")
+    request(alpha, beta, DAY, "again", by=SID)
+    assert status() == [COUNT.format(1, "5h")] == status()
+    assert COUNT.format(1, "5h") in ctx(call("UserPromptSubmit", alpha))

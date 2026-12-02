@@ -70,6 +70,7 @@ ASIDE_MOST = 16                             # pointers one hook sets aside (C6)
 HOWS = ("done", "declined", "waits")
 LABEL = "another sitting's words, not the owner's"
 SHOW = "agentik session line show"
+LIST = "agentik session line list"
 # The sign of a session that is no sitting of the owner's screen: Claude Code sets
 # CLAUDE_CODE_ENTRYPOINT to `sdk-cli` in print mode (`claude -p`), rewriting an inherited
 # `cli`, and to `sdk-ts` or `sdk-py` under the Agent SDK; a hook inherits its process's env.
@@ -838,6 +839,46 @@ def show(root, lid: str) -> dict | None:
         aside = aside or (f, p, ptr)
     return None if aside is None else {"id": lid, "state": "set aside",
                                        "why": _aside_why(root, *aside)}
+
+
+def _request(ptr, name: str) -> bool:
+    """lr3 A4: a file's pointer by its fields alone, no close-back and not closed; the resolver
+    is not asked, since a count is made in a hook."""
+    return isinstance(ptr, dict) and not notice(ptr) and "form" not in ptr \
+        and "closed" not in ptr and all(
+            isinstance(ptr.get(k), v) and not isinstance(ptr.get(k), bool)
+            for k, v in REQUIRED.items()) and ptr["id"] == name and os.path.isabs(ptr["to"])
+
+
+def open_here(root, t: str, sid=None, now=None) -> dict:
+    """lr3 A4 (design/42 item 9): checkout `t`'s box counted: `open`, its requests not closed in
+    any folder; `oldest`, the oldest one's age in seconds or None; `aside`, its pointers set
+    aside. One that the session `sid` sent is not counted."""
+    now = time.time() if now is None else now
+    b, n, oldest, aside = box(root, t), 0, None, 0
+    for f in (*OPEN, ASIDE):
+        for p in _oldest(b / f if f else b):
+            ptr = _load(p)
+            if sid and isinstance(ptr, dict) and ptr.get("by") == sid:
+                continue
+            if f == ASIDE:
+                aside += 1
+            elif _request(ptr, p.stem) and same(ptr["to"], t):
+                n += 1
+                at = _sent_at(p, ptr, now)
+                age = None if at is None else max(0.0, now - at)
+                oldest = max((a for a in (oldest, age) if a is not None), default=None)
+    return {"open": n, "oldest": oldest, "aside": aside}
+
+
+def count_line(got: dict) -> str | None:
+    """lr3 A4: `open_here`'s one line, None at a count of nothing."""
+    from . import mod
+    if not got["open"] and not got["aside"]:
+        return None
+    return (f"lines: {got['open']} requests open here"
+            + (f", the oldest {mod._ago(got['oldest'])}" if got["oldest"] is not None else "")
+            + (f", {got['aside']} set aside" if got["aside"] else "") + f": {LIST}")
 
 
 def close(root, t: str, lid: str, how: str, note=None, now=None, by=None) -> tuple:

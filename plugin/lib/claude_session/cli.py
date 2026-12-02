@@ -534,6 +534,9 @@ def cmd_status(args) -> int:
                 c = facts.get("ceiling")
                 print(f"admission mode: {facts['mode']}"
                       + (f" · ceiling {admission.ceiling_word(c)}" if c is not None else ""))
+            said = _lines_open(state, sid, env)
+            if said:                            # lr3 A4: the requests open in this checkout's box
+                print(said)
             from . import room
             told = room.status_for(sid, env)   # nw4 R10: under the discipline; never raises
             if told:
@@ -2204,6 +2207,16 @@ def cmd_security_review(args) -> int:
     if rc == 2 and not dry:
         security.unmake(folder)
     return rc
+
+
+def _lines_open(root, sid, env) -> str | None:
+    """Packet lr3-standing A4: the count of this checkout's box, as the hook says it, or None."""
+    from . import lines
+    try:
+        t = lines.own_checkout(lines.here(env))
+        return lines.count_line(lines.open_here(root, t, sid)) if t else None
+    except (OSError, ValueError):
+        return None
 
 
 def _line_told(root, ptr: dict, by) -> None:

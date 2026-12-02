@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BASELINE = ROOT / "tests" / "fixtures" / "in3-baseline.json"
 SID = "test-session"
 LABEL = "(another sitting's words, not the owner's)"
+LINE_COUNT = hooks._line_count
 WATCH = "watch: not running since 2026-11-17 09:00; start it: watch --serve"
 
 
@@ -26,6 +27,8 @@ WATCH = "watch: not running since 2026-11-17 09:00; start it: watch --serve"
 def plain(monkeypatch):
     for k in ("CLAUDE_CODE_ENTRYPOINT", "CLAUDE_PROJECT_DIR", "CLAUDE_SESSION_HELPER"):
         monkeypatch.delenv(k, raising=False)
+    # packet lr3-standing A4: the count in a share no line takes is test_lr3_standing's
+    monkeypatch.setattr(hooks, "_line_count", lambda *a: None)
 
 
 def checkout(base: Path, name: str) -> Path:
@@ -121,6 +124,7 @@ def measure(base: Path, monkeypatch) -> dict:
 
 
 def test_5_no_line_waiting_is_the_pins_output(tmp_path, monkeypatch):
+    monkeypatch.setattr(hooks, "_line_count", LINE_COUNT)   # lr3 A4: a count of nothing too
     got = measure(tmp_path, monkeypatch)
     if os.environ.get("IN3_BASELINE_WRITE") == "1":         # run once, at the pin
         BASELINE.write_text(json.dumps(got, indent=2) + "\n")

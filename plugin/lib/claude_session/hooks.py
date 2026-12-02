@@ -1841,9 +1841,31 @@ def _line_take(payload: dict, env, start: bool = False, out: dict | None = None)
         if out is not None and len(json.dumps(out)) > MAX_OUT - LINE_SHARE:
             return None
         from . import lines
-        return lines.take(resolver.state_dir(env), payload, env, start=start)
+        root = resolver.state_dir(env)
+        line = lines.take(root, payload, env, start=start)
+        return line if line is not None else _line_count(root, payload, env)
     except Exception:                                   # noqa: BLE001 - never a failed hook
         return None
+
+
+# Packet lr3-standing A4: the once of a session's count of its box, in the session's folder.
+LINES_COUNTED = "lines-counted"
+
+
+def _line_count(root, payload: dict, env) -> str | None:
+    """Packet lr3-standing A4 (design/42 item 9): once a session, in the first hook whose share
+    no line takes, how many requests are open in its box, in that share; None where nothing is.
+    The once is an exclusive make, so two hooks at once say it once, and one that cannot be
+    made says nothing. May raise: `_line_take` holds it."""
+    from . import lines
+    t = lines.taker(payload, env)
+    sdir = _session_dir(payload.get("session_id"), env, fallback=False)
+    if t is None or sdir is None or os.path.lexists(sdir / LINES_COUNTED):
+        return None
+    said = lines.count_line(lines.open_here(root, t, payload.get("session_id")))
+    sdir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    os.close(os.open(sdir / LINES_COUNTED, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    return said
 
 
 def _standing(payload: dict, env, act: str) -> None:
