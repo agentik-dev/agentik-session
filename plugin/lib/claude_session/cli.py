@@ -580,7 +580,8 @@ def _admission_facts(band) -> dict:
 
 def cmd_mod(args) -> int:
     """`mod start`: the hooks module's one verb; mod.json written, the session dir printed,
-    and the API lane's live folder for this session (packet al5-band R2: the module has no
+    the predecessor's draft where a chain's successor has one (sd1 D3), and the API lane's
+    live folder for this session (packet al5-band R2: the module has no
     password database, so it is told the account's home here)."""
     try:
         sdir = mod.start(args.session, os.environ)
@@ -588,7 +589,12 @@ def cmd_mod(args) -> int:
         print(f"agentik-session: {e}", file=sys.stderr)
         return e.code
     lane = admission.api_folder(args.session)
-    print(json.dumps({"dir": str(sdir), **({"api": str(lane)} if lane is not None else {})}))
+    try:
+        draft = mod.draft_from(args.session, os.environ)        # sd1 D3: never a refusal
+    except Exception:                                           # noqa: BLE001
+        draft = None
+    print(json.dumps({"dir": str(sdir), **({"api": str(lane)} if lane is not None else {}),
+                      **({"draft": draft} if draft else {})}))
     return 0
 
 

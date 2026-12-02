@@ -62,6 +62,12 @@ DEFAULTS = {"cap": 40, "floor": 600, "settle": 60}
 HOLD_MAX = "hold_max"                # nw6b H1: the held respawn's ceiling, run_guards' fourth key
 LAUNCHER_GUARDS = "guards.json"      # nw6b H4: the launcher's resolved settle and hold_max
 HELD = "held.json"                   # the chain home's word on a hold (S37 ruling 2)
+# sd1-draft-hold D2: the mod's word on the prompt box, `{at, length, text}` in the session's
+# folder; a draft with text written inside `draft_quiet` seconds holds the signal.
+DRAFT = "draft.json"
+DRAFT_QUIET = "draft_quiet"
+DRAFT_QUIET_S = 120
+DRAFT_HELD = "respawn held: a draft in the box"
 HELPERS = "helpers"                  # nw6 R3: held.json's reason while the helpers hold it
 # u1 R1: a helper call open this long, and no helper stamp as recent, is stale: a rejected
 # call fires no Post, so its file would hold the launcher forever. Bash's ceiling is 600 s.
@@ -148,7 +154,8 @@ def run_guards(cwd, env, flags) -> dict:
     resolver.ResolveError."""
     r = resolver.resolve(cwd, _GUARD_SESSION, env,
                          profile=env.get("CLAUDE_SESSION_PROFILE") or None, overlay={})
-    out = {**DEFAULTS, HOLD_MAX: 0, **(r.sections["session"].get("respawn") or {})}
+    out = {**DEFAULTS, HOLD_MAX: 0, DRAFT_QUIET: DRAFT_QUIET_S,
+           **(r.sections["session"].get("respawn") or {})}
     for k, v in flags.items():
         if k not in out or not isinstance(v, int) or isinstance(v, bool) or v < 0:
             raise resolver.ResolveError(f"respawn.{k} must be a non-negative integer")
@@ -161,7 +168,8 @@ def run_guards(cwd, env, flags) -> dict:
 
 def guards(cwd, env, flags) -> dict:
     """run_guards' three guards of respawn-r1 §4, `cap`, `floor` and `settle`."""
-    return {k: v for k, v in run_guards(cwd, env, flags).items() if k != HOLD_MAX}
+    return {k: v for k, v in run_guards(cwd, env, flags).items()
+            if k not in (HOLD_MAX, DRAFT_QUIET)}
 
 
 def model_table(cwd, env) -> dict:
@@ -481,6 +489,18 @@ def helper_hold(sdir: Path, now: float, mono: float, first: dict, settle, stale_
     stale = [] if holding else [{"id": cid, "age": int(age) if timed else None}
                                 for cid, age, timed, _ in calls]
     return holding, h is not None and h > now - settle, stale
+
+
+def draft_holds(sdir: Path, now: float, quiet) -> bool:
+    """sd1 D2: the session's `draft.json` has text (`length` a number above 0) and its `at`
+    lies within `quiet` seconds of now, either side; compared, never subtracted. A file
+    that does not parse, or a stamp outside that span, holds nothing."""
+    d = _json(Path(sdir) / DRAFT)
+    if not isinstance(d, dict):
+        return False
+    at, n = d.get("at"), d.get("length")
+    return (_num(n) and n > 0 and _num(at) and _num(quiet) and AT_FLOOR <= at
+            and now - quiet < at <= now + quiet)
 
 
 def first_mark_holds(d, sid: str, key: str = "at") -> bool:
@@ -867,7 +887,7 @@ class Chain:
             self._hand_state(prev, sid)
             self._hand_fill(prev, sid)
             self._hand_cap(prev, sid)
-            self._sitting(sid)
+            self._sitting(sid, prev)
             try:
                 proc = self.fx.spawn([program, "--session-id", sid, *args], child_env)
             except OSError as e:                 # A-F6: a stop line, never a traceback
@@ -967,6 +987,7 @@ class Chain:
         self.went_past = []                  # u1 R1: the stale calls this child's end passed
         self._first = {}                     # and the first sights of its odd call files
         self._said = ""                      # a file a past watch left goes at the first say
+        self._draft_said = False             # sd1 D2: the draft's hold, said once a child
         try:
             while True:
                 rc = self.fx.wait(proc, self.poll)
@@ -1132,11 +1153,12 @@ class Chain:
             self._by, self._since, self._ids = by, now, self._want
             self._until_said = until
 
-    def _sitting(self, sid: str) -> None:
-        """nw2 R2, R4: `sitting.json` names the sitting about to start, then the runner's
-        start; a fault in either is no stop (the chain's lines then wait in its inbox)."""
+    def _sitting(self, sid: str, prev: str | None = None) -> None:
+        """nw2 R2, R4: `sitting.json` names the sitting about to start, and (sd1 D3) the one
+        it follows, then the runner's start; a fault in either is no stop (the chain's lines
+        then wait in its inbox)."""
         try:
-            gate.write_sitting(self.state, self.name, sid, self.fx.now())
+            gate.write_sitting(self.state, self.name, sid, self.fx.now(), prev=prev)
         except OSError as e:
             self.fx.say(f"{self.name}: sitting.json was not written ({e})")
         self._sid, self._guards_said = sid, None
@@ -1176,6 +1198,12 @@ class Chain:
             if not self._past_ceiling(sdir, now):
                 return False
             stale = stale + [{**c, "ceiling": True} for c in cut]   # nw6b Y3: what it cut
+        quiet = self.g.get(DRAFT_QUIET, DRAFT_QUIET_S)
+        if draft_holds(sdir, now, quiet) and not self._past_ceiling(sdir, now):
+            if not getattr(self, "_draft_said", False):      # sd1 D2: once, in the terminal
+                self.fx.say(DRAFT_HELD)
+                self._draft_said = True
+            return False
         self._stale = stale
         return True
 

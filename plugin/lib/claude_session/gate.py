@@ -671,11 +671,22 @@ def sitting_of(root, name: str) -> tuple[bool, str | None]:
     return True, sid if isinstance(sid, str) and _SID.match(sid) else None
 
 
-def write_sitting(root, name: str, sid: str, now) -> None:
-    """The launcher's word on the sitting it starts (nw2 R2)."""
+def write_sitting(root, name: str, sid: str, now, prev: str | None = None) -> None:
+    """The launcher's word on the sitting it starts (nw2 R2), and the one it follows,
+    `from`, at a restart (sd1 D3)."""
     _mkdir(chain_home(root, name))
-    _write_private(chain_home(root, name) / SITTING,
-                   json.dumps({"session": sid, "at": now}) + "\n")
+    doc = {"session": sid, "at": now, **({"from": prev} if prev else {})}
+    _write_private(chain_home(root, name) / SITTING, json.dumps(doc) + "\n")
+
+
+def predecessor(root, name: str, sid: str) -> str | None:
+    """sd1 D3: the session `sid` follows in the chain `name`, where the chain home's
+    `sitting.json` names `sid` and a `from`; None otherwise."""
+    d = _load(chain_home(root, name) / SITTING)
+    if not isinstance(d, dict) or d.get("session") != sid:
+        return None
+    prev = d.get("from")
+    return prev if isinstance(prev, str) and _SID.match(prev) and prev != sid else None
 
 
 def _env_chain(env) -> str | None:

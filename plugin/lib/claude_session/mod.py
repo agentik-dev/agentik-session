@@ -19,6 +19,7 @@ from .hooks import _SID
 from .store import _write_private
 
 MOD = "mod.json"
+DRAFT = "draft.json"                 # sd1: the module's word on the box (chain.DRAFT)
 # The band's limit note (packet S34 ruling 6), the twin of `limitNote` in session.ts; one
 # fixture in session.test.ts pins both (tests/test_s34.py).
 LIMIT_NOTE = "limit: the model's limit ended the last turn; /model to switch"
@@ -43,6 +44,23 @@ def start(sid, env, now: datetime | None = None) -> Path:
     # a unique temp name: concurrent runs never share one (fix round 3)
     _write_private(sdir / MOD, json.dumps({"at": at, "version": __version__}) + "\n")
     return sdir.resolve()
+
+
+def draft_from(sid, env) -> str | None:
+    """sd1 D3: the predecessor's `draft.json`, for the module to restore at this session's
+    start, where the environment is a chain's sitting, the chain's `sitting.json` names `sid`
+    and the session it follows, and that session's folder holds the file; None otherwise.
+    Its age and its text are the module's to read."""
+    from . import gate
+    name = gate._env_chain(env)
+    if name is None or not isinstance(sid, str) or not _SID.match(sid):
+        return None
+    root = resolver.state_dir(env)
+    prev = gate.predecessor(root, name, sid)
+    if prev is None:
+        return None
+    path = resolver.session_dir(root, prev).resolve() / DRAFT
+    return str(path) if path.is_file() else None
 
 
 def age(sdir, now: datetime | None = None) -> tuple[bool, float | None]:
