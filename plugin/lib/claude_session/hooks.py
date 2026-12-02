@@ -296,7 +296,8 @@ def _past_checkpoint(m: dict) -> bool:
 def _meter_words(m: dict, burst=None) -> str:
     """R2: plain words, whole percentages rounded down, nothing else; sw1 W4: `burst`, the
     burst's line as a share where its CHECKPOINT can fire (`_burst_named`), named after the
-    80% one; sw1 W2: `window: guessed` where the meter's window is."""
+    80% one; sw1 W2: `window: guessed` where the meter's window is, and then (F3) the
+    checkpoint is said to be held, never to have come."""
     def pct(v) -> int:
         try:
             return max(0, int(math.floor(float(v))))
@@ -304,14 +305,15 @@ def _meter_words(m: dict, burst=None) -> str:
             return 0
     k = _checkpoint_k(m)
     used = max(pct(m.get("pct_context")), pct(m.get("pct_turns")))
-    tense = "came" if used >= round(100 * k) else "comes"
+    also = (f", or at a burst's end past {100.0 * float(burst):g}%"
+            if _num(burst) and 0 < float(burst) <= 1 else "")
     words = (f"session meter: {pct(m.get('pct_context'))}% of context, "
-             f"{pct(m.get('pct_turns'))}% of turns; the checkpoint {tense} at {round(100 * k)}%")
-    if _num(burst) and 0 < float(burst) <= 1:
-        words += f", or at a burst's end past {100.0 * float(burst):g}%"
-    if m.get("window_guessed") is True:
-        words += "; window: guessed"
-    return words
+             f"{pct(m.get('pct_turns'))}% of turns; ")
+    if m.get("window_guessed") is True:                 # sw1 F3: held, it never came
+        return (words + f"the checkpoint at {round(100 * k)}%{also}{',' if also else ''} "
+                "is held; window: guessed")
+    tense = "came" if used >= round(100 * k) else "comes"
+    return words + f"the checkpoint {tense} at {round(100 * k)}%{also}"
 
 
 def _meter_minutes(sdir: Path | None) -> int:

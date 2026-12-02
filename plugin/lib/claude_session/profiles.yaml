@@ -40,14 +40,19 @@
 # `sonnet` or `haiku` may run on 1M while this table reads 200k. A role's ceiling follows
 # the window (180k on 200k, 400k on 1M, sd1-opus-default); `builder`, what the relay
 # spawns, keeps 180k on both. So the cautious reading costs a session its 400k until the
-# first reading unless its model is named `fable` or `opus[1m]`, as the shipped default is.
+# first reading unless its model is named `fable` or carries `[1m]`, as the shipped
+# default `opus[1m]` does. Every family with a 1M model has its `-1m` key (sw1 F2); a
+# window under 1M read from this table is a guess, and holds the 80% and the burst's
+# CHECKPOINT until the engine's reading (sw1 W2, F1).
 models:
   fable: 1000000
   mythos: 1000000
   opus: 200000
   opus-1m: 1000000
   sonnet: 200000
+  sonnet-1m: 1000000
   haiku: 200000
+  haiku-1m: 1000000
 
 defaults:
   description: ""

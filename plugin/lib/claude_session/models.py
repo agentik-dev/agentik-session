@@ -135,17 +135,16 @@ def pick(table: dict, observed=None, session=None, declared=None,
 
 
 def guessed(source, table: dict) -> bool:
-    """sw1 W2: True when `pick`'s source names a window it guessed: not the engine's reading,
-    not a model with the marker, and not a family whose name alone decides its window."""
+    """sw1 W2: True when `pick`'s source names a window it guessed: anything but the engine's
+    reading and a model the table gives 1M (a marked model of a family with a `-1m` entry,
+    fable, mythos). The table is cautious, so its window under 1M is a guess for any family
+    (F1), and a marked model of a family with no 1M window is held the same way (F2)."""
     if not isinstance(source, str):
         return True
     if source.startswith("engine:"):
         return False
-    model = source.partition(":")[2] or None
-    if marked(model):
-        return False
-    fam = family(model, table)
-    return fam is None or not _one_window(fam, table)
+    w = window_of(source.partition(":")[2] or None, table)
+    return not (isinstance(w, int) and w >= ONE_M)
 
 
 def window_class(window) -> str:
