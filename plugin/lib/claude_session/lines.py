@@ -478,7 +478,8 @@ def _why_not(ptr, name: str, to: str | None, from_checkout: bool = True) -> str 
     checkout by the box's key, `from` a checkout's top and no worktree (unless `from_checkout`
     is False: a close), `file` under `from`, or under `to` or `from` for a close-back (lr1 N2;
     lr2: or under its `for`, where the map names `to` as `for`'s answerer), or, rr5c R2, under
-    that checkout's records folder where the resolver answers `out` for it; WAIT where only the resolver's answer could hold it and it gave none (lr1 N3)."""
+    that checkout's records folder where the resolver answers `out` for it; WAIT where only the
+    resolver's answer could hold it and it gave none (lr1 N3)."""
     if isinstance(ptr, dict) and "form" in ptr:          # in5t R4: a text line, or none
         return _text_why_not(ptr, name, to)
     if not isinstance(ptr, dict) or not set(REQUIRED) <= set(ptr):
