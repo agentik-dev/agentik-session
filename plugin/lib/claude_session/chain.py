@@ -424,7 +424,8 @@ def rejoinable(state, name: str, sid: str) -> bool:
         tp = (resolver.load_request(sdir) or {}).get("transcript_path")
         if not (isinstance(tp, str) and os.path.isfile(tp)):
             return False
-        began = ledger._epoch((meter.load(sdir) or {}).get("started"))
+        at = (meter.load(sdir) or {}).get("started")    # a transcript's time, its Z read below
+        began = ledger._epoch(re.sub(r"Z\Z", "+00:00", at) if isinstance(at, str) else None)
         if began is None:
             began = sit["at"]
         return bool(file_checks(sdir, sid, began, "ab")
