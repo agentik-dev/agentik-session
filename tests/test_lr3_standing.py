@@ -690,3 +690,69 @@ def test_a4_status_prints_the_same_count(two, capsys, monkeypatch):
     request(alpha, beta, DAY, "again", by=SID)
     assert status() == [COUNT.format(1, "5h")] == status()
     assert COUNT.format(1, "5h") in ctx(call("UserPromptSubmit", alpha))
+
+
+# Review 1 of the row: F1 to F5, notes 5 and 6.
+
+HUGE = 10 ** 400
+
+
+@pytest.mark.parametrize("key", ["started", "at"])
+@pytest.mark.parametrize("value", [HUGE, -HUGE, -1e308], ids=["huge", "neghuge", "neg"])
+def test_r1_f1_a_number_past_a_floats_range_is_no_record(two, mine, capsys, key, value):
+    alpha, beta = two
+    f = made_up(alpha, "s-bad", time.time())
+    f.write_text(json.dumps(dict(json.loads(f.read_text()), **{key: value})))
+    assert "no session" in one_line(verb(capsys, "send", str(alpha), "--text", "a word")[2])
+    assert not f.exists()
+    f.write_text(json.dumps({"session": "s-bad", "pid": os.getpid(), "started": started(),
+                             "at": time.time(), key: value}))
+    call("SessionStart", alpha)
+    assert [p.name for p in f.parent.iterdir()] == [f"{SID}.json"]
+    assert ": live" in one_line(verb(capsys, "send", str(alpha), "--text", "a word")[2])
+
+
+@pytest.mark.parametrize("name", ["activity.json", "turn-ended.json"])
+@pytest.mark.parametrize("sign,zeros", [("", 400), ("-", 400), ("", 5000)])
+def test_r1_f1_a_stamp_past_a_floats_range_is_no_stamp(two, capsys, name, sign, zeros):
+    alpha, beta = two
+    made_up(alpha, "s-1", time.time() - 3 * HOUR)
+    f = state() / "sessions" / "s-1" / name
+    f.parent.mkdir(parents=True)
+    f.write_text('{"at": %s1%s}' % (sign, "0" * zeros))
+    assert "idle 3h" in one_line(verb(capsys, "send", str(alpha), "--text", "a word")[2])
+
+
+@pytest.fixture
+def others():
+    ps = [subprocess.Popen(["/bin/sleep", "60"]) for _ in "ab"]
+    yield ps
+    for p in ps:
+        p.kill()
+        p.wait()
+
+
+def test_r1_f5_an_end_leaves_the_record_of_another_live_process(two, others, capsys,
+                                                                monkeypatch):
+    from claude_session import harness
+    alpha, beta = two
+    a, b = others
+
+    def at(p, fn, *args):
+        monkeypatch.setattr(harness, "claude_process",
+                            lambda *x, **k: None if p is None else p.pid)
+        return fn(*args)
+    end = {"session_id": SID, "cwd": str(alpha)}
+    at(a, hooks.session_start, start_payload(alpha))
+    at(b, hooks.session_start, start_payload(alpha, source="resume"))
+    for p in (a, None):
+        at(p, hooks.session_end, end)
+        assert json.loads(rec_file(alpha).read_text())["pid"] == b.pid
+        assert ": live" in verb(capsys, "send", str(alpha), "--text", "a word")[2]
+    at(b, hooks.session_end, end)                               # its own
+    assert not rec_file(alpha).exists()
+    at(b, hooks.session_start, start_payload(alpha))
+    b.kill()
+    b.wait()
+    at(a, hooks.session_end, end)                               # a gone process's
+    assert not rec_file(alpha).exists()

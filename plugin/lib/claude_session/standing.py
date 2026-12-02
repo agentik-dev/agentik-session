@@ -2,8 +2,8 @@
 
 A session that can take (`lines.taker`) records itself at SessionStart in its box:
 `lines/<address>/sessions/<session id>.json`, `{"session", "pid", "started", "at"}`, its
-`claude` process's id and start time and the moment of the write. SessionEnd removes the
-record (`forget`), and so does any reader that finds the process gone (`live`): no process of
+`claude` process's id and start time and the moment of the write. SessionEnd removes its own
+record (`forget`), and any reader removes one whose process is gone (`live`): no process of
 that id, or one whose start time is another. A start time `ps` cannot say is no gone process,
 since a sandboxed shell may not run `ps`. A record that cannot be read, is no regular file or
 is no record is read as gone. `send` reads the live ones and says the newest's state (`told`);
@@ -11,10 +11,10 @@ the state is a pure function of the record (`state`). Nothing here blocks or rai
 """
 from __future__ import annotations
 
-import math
 import os
 import re
 import stat
+import sys
 import time
 from pathlib import Path
 
@@ -28,7 +28,10 @@ _SID = re.compile(r"^[A-Za-z0-9_-]{1,128}\Z")
 
 
 def _num(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    """A time: a number from 0 to a float's greatest, compared before any conversion (review 1,
+    F1: an integer past it raises in one)."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) \
+        and 0 <= v <= sys.float_info.max
 
 
 def _file(root, t: str, sid: str) -> Path:
@@ -61,8 +64,11 @@ def record(root, payload: dict, env) -> None:
 
 
 def forget(root, payload: dict, env) -> None:
-    """A1: SessionEnd removes the session's record. The checkout is the taker's without its
-    tests, so a repo mapped since, or a changed environment, still loses it. Never raises."""
+    """A1: SessionEnd removes the session's record where its process is this session's own or
+    is gone: one another live process wrote, with the same session open, stays (review 1, F5).
+    The checkout is the taker's without its tests, so a repo mapped since, or a changed
+    environment, still loses it. Never raises."""
+    from . import harness
     try:
         sid = payload.get("session_id")
         pd = env.get("CLAUDE_PROJECT_DIR") or payload.get("cwd")
@@ -71,9 +77,13 @@ def forget(root, payload: dict, env) -> None:
             return
         t = lines.top(pd)
         p = None if t is None else _file(root, t, sid)
-        if p is not None and not os.path.islink(p.parent):
-            os.unlink(p)
-    except (OSError, ValueError):
+        if p is None or os.path.islink(p.parent):
+            return
+        s = os.lstat(p)
+        rec = _read(p)
+        if rec is None or rec["pid"] == harness.claude_process() or _gone(rec):
+            _drop(p, (s.st_ino, s.st_mtime_ns))
+    except Exception:                                   # noqa: BLE001 - never a failed hook
         pass
 
 
