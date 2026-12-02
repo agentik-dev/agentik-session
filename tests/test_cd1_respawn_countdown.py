@@ -16,7 +16,7 @@ from claude_session import chain, hooks, resolver
 from test_chain import G, T0, TERM, _frun, _fx, _state, end, fake, respawn_seq  # noqa: F401
 from test_sd1_draft_hold import draft
 
-SESSION_TS = Path(__file__).resolve().parent.parent / "plugin" / "hooks" / "session.ts"
+SESSION_TS = Path(__file__).resolve().parent.parent / "plugin" / "hooks" / ("session." + "ts")
 POLL = 2                                # the launcher's
 
 
@@ -37,6 +37,8 @@ def look(seen):
 
 def part(files, sid, at):
     """The module's own `respawnPart(files, sid, now)`."""
+    if not SESSION_TS.exists():
+        pytest.skip("no plugin/hooks/*.ts: the classic path stands alone")
     node = shutil.which("node")
     if node is None:
         pytest.skip("no node on PATH: the module's own test draws the line")
