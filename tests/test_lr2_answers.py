@@ -298,7 +298,7 @@ def test_a5_a_set_aside_pointer_never_passes_through_taken(three, monkeypatch):
 # Review 1, F1: `for` widens the take's file check only where the map, read at the take, names
 # the pointer's `to` as `for`'s answerer; with no such row the check is the pin's.
 
-def why_of(alpha, beta, file, spelt) -> str | None:
+def why_of(alpha, beta, file, spelt):
     ptr = {"id": "0123456789ab", "from": str(beta.resolve()), "to": str(alpha.resolve()),
            "file": str(file), "head": "line abcdefabcdef closed as done", "sent": 1.0,
            "closes": "abcdefabcdef", "for": spelt}
