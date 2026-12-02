@@ -45,6 +45,10 @@ beside the pointer (`mark_opened`, `<box>/<id>.opened`), so `opened` is a state 
 `taken`; `open_here` counts a box's open requests; `standing.py` keeps the records of the
 sessions that can take (`<box>/sessions/`) and says how the addressee of a `send` stands. A
 map's fault makes a routed close-back wait (`WAIT`), and one printed is never set aside for it.
+
+Packet lr4-stranded (design/42 items 15 and 16): `stranded.py` sweeps the boxes for a line that
+has waited too long; it reads only, and a line is closed where it is (`close`, from a shell in
+its box's checkout, with no session there).
 """
 from __future__ import annotations
 
@@ -53,6 +57,7 @@ import json
 import os
 import re
 import secrets
+import stat
 import sys
 import time
 import unicodedata
@@ -203,9 +208,20 @@ def _held(path: str, bases) -> bool | None:
 
 def address(t: str) -> str:
     """A checkout's folder name: its folded name made safe, then a hash of its folded path."""
-    key = _fold(t)
+    return _folder(_fold(t))
+
+
+def _folder(key: str) -> str:
     name = _FOLDER.sub("_", os.path.basename(key))[:NAME].lstrip(".") or "_"
     return f"{name}-{hashlib.sha256(key.encode('utf-8', 'surrogateescape')).hexdigest()[:16]}"
+
+
+def addresses(t: str) -> set:
+    """lr4: the folder names a checkout's box may have: `address`'s, and, for one whose volume
+    is gone and no longer says whether it folds case, the path's own and the folded one's."""
+    keys = {_fold(t)} if os.path.isdir(t) else \
+        {_fold(t), t, unicodedata.normalize("NFC", t).casefold()}
+    return {_folder(k) for k in keys}
 
 
 def box(root, t: str) -> Path:
@@ -240,13 +256,12 @@ def _pack(ptr: dict, verb: str) -> bytes:
 
 
 def _load(p: Path):
-    """The gate's reader, for a file no longer than `_SIDE` bytes; else None."""
+    """The gate's reader, for a file no longer than `_SIDE` bytes; else None, as for one nested
+    past the parser's depth (lr4 A5)."""
     try:
-        if os.stat(p).st_size > _SIDE:
-            return None
-    except OSError:
+        return None if os.stat(p).st_size > _SIDE else gate._load(p)
+    except (OSError, RecursionError):
         return None
-    return gate._load(p)
 
 
 def _pointer(to: str, frm: str, file: str, head: str, closes=None, now=None) -> dict:
@@ -620,19 +635,27 @@ def taker(payload: dict, env) -> str | None:
     return t
 
 
-def _oldest(d: Path) -> list[Path]:
+def _oldest(d: Path, refused=None) -> list[Path]:
+    """The pointer files of `d`, oldest first. An entry whose stat is refused is skipped alone
+    (lr4 review 1, F1); it, or a `d` that cannot be listed, is added to the list `refused`."""
+    found = []
     try:
-        ps = [p for p in d.iterdir() if p.suffix == ".json" and not p.name.startswith(".")
-              and p.is_file()]
-    except OSError:
+        ps = [p for p in d.iterdir() if p.suffix == ".json" and not p.name.startswith(".")]
+    except OSError as e:
+        if refused is not None and not isinstance(e, FileNotFoundError):
+            refused.append(d)
         return []
-
-    def key(p):
+    for p in ps:
         try:
-            return (p.stat().st_mtime, p.name)
-        except OSError:
-            return (0.0, p.name)
-    return sorted(ps, key=key)
+            st = os.stat(p)
+        except OSError as e:                # a missing one that is no dead link moved meanwhile
+            if refused is not None and (not isinstance(e, FileNotFoundError)
+                                        or os.path.islink(p)):
+                refused.append(p)
+            continue
+        if stat.S_ISREG(st.st_mode):
+            found.append((st.st_mtime, p.name, p))
+    return [p for _, _, p in sorted(found)]
 
 
 def _move(p: Path, folder: Path) -> Path | None:
