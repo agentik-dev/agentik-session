@@ -97,7 +97,7 @@ SESSION_KEYS = ("profile", "description", "model", "effort", "subagents", "tools
 # `reconcile` (packet R2) is resolved as `respawn` is and never validated here: its checks
 # are the `reconcile` verb's (exit 2), so a bad key never refuses a session.
 # The respawn chain's guards (respawn-r1 §4): a mapping of these, each a non-negative int.
-RESPAWN_KEYS = ("cap", "floor", "settle", "hold_max")   # hold_max: nw6b H1
+RESPAWN_KEYS = ("cap", "floor", "settle", "hold_max", "draft_quiet")   # nw6b H1; sd1 D2
 # nw6c G1: each respawn key's one upper bound, in seconds or sittings: no float overflows on
 # it and no sane profile reaches it. A value above it is refused where a negative is.
 RESPAWN_MAX = 10_000_000

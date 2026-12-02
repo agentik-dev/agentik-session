@@ -359,5 +359,8 @@ def _module_text() -> str:
 def test_the_module_never_denies_and_never_writes_a_file():
     text = _module_text()
     assert not re.search(r"\bdeny\b", text)
-    assert not re.search(r"fs\.write", text)
+    # sd1-draft-hold: the band's one write is draft.json in the session's folder (test_mod's
+    # criterion 2); admission's code writes nothing.
+    writes = re.findall(r"fs\.write.*", text)
+    assert len(writes) == 1 and writes[0].startswith("fs.write(`${dir}/${DRAFT}`,"), writes
     assert not re.search(r"store\.set", text)

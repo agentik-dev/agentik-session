@@ -134,6 +134,12 @@ Two lines arrive as hook context; act on them, do not argue with them:
   confirmed, said once it stood `settle`) when the close runs again in the foreground,
   a `not-respawn` when the charter opens on
   `RESPAWN` again and the verb runs again; otherwise exit, and the chain stops.
+  The owner's unsent prompt is never cut: the plugin's module keeps the box's text in
+  the session's `draft.json` (on disk, private to the user, until sent), and the launcher
+  holds its signal while that file has text written in the last `respawn.draft_quiet`
+  seconds (120), up to `hold_max`; `status` and the band say `respawn held: draft`; the
+  checkpoint lines are unchanged. The successor's module puts a draft under a day old
+  back in its empty box, says so once and removes the file; never outside the chain.
 
 The **posture** decides how loud the budget is. `off` says nothing (`scratch`,
 `local-only`); `signal` (the default) speaks on the prompt and after tools and

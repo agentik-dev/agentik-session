@@ -580,15 +580,34 @@ def _admission_facts(band) -> dict:
 
 def cmd_mod(args) -> int:
     """`mod start`: the hooks module's one verb; mod.json written, the session dir printed,
-    and the API lane's live folder for this session (packet al5-band R2: the module has no
-    password database, so it is told the account's home here)."""
+    the predecessor's draft where a chain's successor has one (sd1 D3), and the API lane's
+    live folder for this session (packet al5-band R2: the module has no
+    password database, so it is told the account's home here), and the chain home's held.json
+    in a chain (sd1 fix 1). `mod private`: the session's draft.json made 0600, exit 0 whether
+    or not there is one (sd1 fix 1, D1's mode)."""
+    if getattr(args, "mod_verb", "start") == "private":        # sd1 fix 1: draft.json 0600
+        try:
+            mod.private(args.session, os.environ)
+        except mod.ModError as e:
+            print(f"agentik-session: {e}", file=sys.stderr)
+            return e.code
+        return 0
     try:
         sdir = mod.start(args.session, os.environ)
     except mod.ModError as e:
         print(f"agentik-session: {e}", file=sys.stderr)
         return e.code
     lane = admission.api_folder(args.session)
-    print(json.dumps({"dir": str(sdir), **({"api": str(lane)} if lane is not None else {})}))
+    try:
+        draft = mod.draft_from(args.session, os.environ)        # sd1 D3: never a refusal
+    except Exception:                                           # noqa: BLE001
+        draft = None
+    try:
+        held = mod.held_at(os.environ)                          # sd1 fix 1: the band's hold
+    except Exception:                                           # noqa: BLE001
+        held = None
+    print(json.dumps({"dir": str(sdir), **({"api": str(lane)} if lane is not None else {}),
+                      **({"draft": draft} if draft else {}), **({"held": held} if held else {})}))
     return 0
 
 
@@ -2992,12 +3011,16 @@ def build_parser() -> argparse.ArgumentParser:
     sd.add_argument("--json", action="store_true", help="print agentik.session.schedule/1")
     sd.set_defaults(func=cmd_schedule)
 
-    md = sub.add_parser("mod", help="the session plugin's hooks module's verb: start")
-    msub = md.add_subparsers(dest="mod_verb", required=True, metavar="start")
+    md = sub.add_parser("mod", help="the session plugin's hooks module's verbs: start, private")
+    msub = md.add_subparsers(dest="mod_verb", required=True, metavar="start|private")
     ms = msub.add_parser("start", help="write mod.json in the session's directory and print "
                          "the directory as JSON (run by plugin/hooks/session.ts)")
     ms.add_argument("--session", required=True, metavar="ID", help="the session id")
     ms.set_defaults(func=cmd_mod)
+    mp = msub.add_parser("private", help="make the session's draft.json private (0600) "
+                         "(run by plugin/hooks/session.ts after a write)")
+    mp.add_argument("--session", required=True, metavar="ID", help="the session id")
+    mp.set_defaults(func=cmd_mod)
 
     ad = sub.add_parser("admission", help="the admission module's verbs: record one line "
                         "on the machine's admission ledger, or admit one spawn")
