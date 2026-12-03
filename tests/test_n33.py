@@ -274,12 +274,14 @@ def test_n33_t13_main_thread_and_other_verbs_pass(repo, name):
 
 
 def test_n33_t14_mentions(repo):
-    """T14, R6's pinned edge: the words with no launcher name pass; with one, a plain pattern
-    cannot tell a quoted mention from the call, so it is denied (the helper rewords)."""
+    """T14, R6's pinned edge: the words with no launcher name pass; since ux1 R1 the rule reads
+    the line's commands, so a quoted mention that names the launcher is a grep's word and passes
+    too, while the same words as a command are denied."""
     for cmd in ('grep -n "charter open" SKILL.md', "echo charter close", "cat charter-open.md",
-                "agentik-session charter check open.md"):
+                "agentik-session charter check open.md",
+                'grep -n "agentik-session charter open" x.md'):
         assert not _denied(hooks.pre_tool_use(_bash(cmd))), cmd
-    assert _denied(hooks.pre_tool_use(_bash('grep -n "agentik-session charter open" x.md')))
+    assert _denied(hooks.pre_tool_use(_bash('agentik-session charter open x.md')))
 
 
 def test_n33_t15_hook_entry_denies(repo):
@@ -327,15 +329,16 @@ def test_n33_t16_the_refuters_spellings_denied(repo, cmd):
 @pytest.mark.parametrize("name", NAMES)
 def test_n33_t17_a_flag_before_the_verb_is_denied(repo, name):
     """T17: `charter <any flag> ...` is denied to a helper, `check` included (the deny names
-    the verb-first call); a flag between the launcher and `charter` changes nothing."""
-    for cmd in (f"{name} charter --dir d check f", f"{name} charter --help", f"{name} charter -h",
+    the verb-first call), but for `-h` and `--help` (ux1 R1); a flag between the launcher and
+    `charter` changes nothing."""
+    for cmd in (f"{name} charter --dir d check f",
                 f"{name} charter", f"{name} charter; ls", f"{name} charter --exit=x close",
                 f"{name} --v charter open g", f"{name} -x charter close"):
         out = hooks.pre_tool_use(_bash(cmd))
         assert _denied(out), cmd
         assert VERB_FIRST in out["hookSpecificOutput"]["permissionDecisionReason"], cmd
     for cmd in (f"{name} charter check open.md", f"{name} charter check a.md b.md",
-                f"{name} -x charter check f"):
+                f"{name} -x charter check f", f"{name} charter --help", f"{name} charter -h"):
         assert not _denied(hooks.pre_tool_use(_bash(cmd))), cmd
 
 
@@ -350,7 +353,10 @@ def test_n33_t18_the_rules_edges(repo):
               'agentik-session charter "check" f', "agentik-session charter \\check f",
               "agentik-session status; cat notes-charter", "agentik-session status; cat charters",
               "agentik-session status; cat charter.md charter-open.md",
-              "echo charter open; agentik-session status")
+              "echo charter open; agentik-session status",
+              # ux1 R1: the reader splits at a carriage return; the shell reads one word,
+              # `charter\rcheck`, no verb, so either reading writes nothing
+              "agentik-session charter\rcheck f")
     for cmd in passes:
         assert not _denied(hooks.pre_tool_use(_bash(cmd))), cmd
     denied = ("agentik-session charter check.md", "agentik-session charter checkout x",
@@ -358,7 +364,7 @@ def test_n33_t18_the_rules_edges(repo):
               "agentik-session charter close.md",
               "agentik-session charter check a.md && agentik-session charter close",
               "agentik-session charter check a.md; charter open g",
-              "agentik-session charter\ncheck f", "agentik-session charter\rcheck f")
+              "agentik-session charter\ncheck f")
     for cmd in denied:
         assert _denied(hooks.pre_tool_use(_bash(cmd))), cmd
 

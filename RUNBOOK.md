@@ -742,9 +742,12 @@ prompt cache's lifetime.
   keeps its exit. A wait on the usage meter is exempt. `check` resolves
   from the current directory, and a failed resolve warns nothing.
 - A helper's Bash carries its sitting's session id, so the PreToolUse hook denies a helper's
-  Bash that names `agentik-session charter` (any launcher name, quotes and continuations
-  read through) with any word but `check` or `show` right after `charter`, flags included,
-  whatever the posture: write the charter by hand (a helper's charter calls are
+  Bash that runs `agentik-session charter` (any launcher name, quotes and continuations
+  read through, a first-level `bash -c` too) with any word but `check`, `show`, `-h` or
+  `--help` right after `charter`, flags included, whatever the posture. It reads the line's
+  commands (packet ux1-charter-reads), so a grep, `sed` or `wc` that only names the words
+  passes; a part it cannot read (`eval`, a python `-c`, a line past 64 KB) is judged by its
+  text: write the charter by hand (a helper's charter calls are
   `charter check <file>` and `charter show`, the verb first), and put a probe's own call in a script file. With hooks off, `charter open` refuses, exit 2 and
   nothing written, to move the record off a charter still open in the same directory: close
   it, open in a worktree, or take it on purpose with `charter open --replace`; a bare close
