@@ -293,18 +293,14 @@ ORDER = [                               # (the fault, the refusal's words); each
     (lambda l, s: (sdir(s) / hooks.PROCESS).write_text(json.dumps(_alive())), "has the sitting open"),
     (lambda l, s: None, "names the sitting on its command line"),
 ]
-# The lock is tried last of all but is asked for only where the rest passes: it is made alone.
-LOCK = 5
 
 
 @pytest.mark.parametrize("n", range(len(ORDER)))
 def test_a3_each_refusal_is_the_first_that_fails(line, n):
     sid = line.lost(flags=["--floor", "0"])
-    later = [i for i in range(n, len(ORDER)) if i == n or (i != LOCK and n != LOCK)]
-    for i in sorted(later, reverse=True):
-        ORDER[i][0](line, sid)
-    ps = [(1, 0, "init"), (77, 1, f"claude --resume {sid}")] if n != LOCK else None
-    refused(line.rejoin(sid, ps=ps), ORDER[n][1])
+    for make, _ in reversed(ORDER[n:]):                     # and every later one fails too
+        make(line, sid)
+    refused(line.rejoin(sid, ps=[(1, 0, "init"), (77, 1, f"claude --resume {sid}")]), ORDER[n][1])
 
 
 def test_a3_the_start_s_forms(line):
@@ -408,8 +404,9 @@ def test_a3_a_start_time_not_said_is_an_open_record(line, monkeypatch):
 
 
 def test_a3_the_tests_are_read_again_under_the_lock(line):
+    """Two rejoins that both chose the chain: the second finds what the first left."""
     sid = line.lost()
-    fx = line.plans([end(1)])
+    fx = line.plans([end(1)], at=NOW)
     calls = []
 
     def processes():
@@ -418,11 +415,11 @@ def test_a3_the_tests_are_read_again_under_the_lock(line):
             return [(77, 1, f"claude --resume {sid}")]
         return [(1, 0, "init")]
     fx.processes = processes
-    refused(line.rejoin(sid, fx=fx), "process 77 names")
+    refused(line.rejoin(fx=fx), "process 77 names")
     assert len(calls) == 2
-    fx = line.plans([end(1)])
+    fx = line.plans([end(1)], at=NOW)
     fx.processes = lambda: edit("sitting.json", session=SID) or [(1, 0, "init")]
-    refused(line.rejoin(sid, fx=fx), "has started again since")
+    refused(line.rejoin(fx=fx), "has started again since")
 
 
 def test_a3_the_real_process_list():

@@ -598,10 +598,9 @@ class Rejoin:
                 return f"process {pid} names the sitting on its command line; exit it first"
         return None
 
-    def refusal(self, cwd, env, effects) -> str | None:
-        """Every test but the lock, in item 6's order, the first that fails; for a refusal
-        before the lock is tried."""
-        return self.tied() or self.here(cwd, env) or self.launcher() or self.late(env, effects)
+    def early(self, cwd, env) -> str | None:
+        """The tests before the lock, in their order, the first that fails."""
+        return self.tied() or self.here(cwd, env) or self.launcher()
 
     def late(self, env, effects) -> str | None:
         """The tests after the lock."""
@@ -672,10 +671,11 @@ def rejoin_model(sdir: Path, table) -> str | None:
 
 
 def rejoin_find(state, sid, cwd, env, effects) -> Rejoin:
-    """Item 5: the chain to rejoin, every test but the lock passed. With `sid`, the one whose
-    sitting.json names it. With None, of the chains saved from `cwd` that can be rejoined, the
-    one whose newest line is a stop by a closed window, a signal or a crash under 24 hours old,
-    the newest of those. Raises Refused."""
+    """Item 5: the chain to rejoin, its tests before the lock passed; `Chain._begin` makes the
+    rest under it. With `sid`, the one whose sitting.json names it. With None, of the chains
+    saved from `cwd` that every test but the lock passes, the one whose newest line is a stop by
+    a closed window, a signal or a crash under 24 hours old, the newest of those. Raises
+    Refused."""
     state = Path(state)
     rows = ledger.read_chains(state)
     every = [Rejoin(state, n, rows) for n in chain_names(state)]
@@ -691,11 +691,11 @@ def rejoin_find(state, sid, cwd, env, effects) -> Rejoin:
             now = next((r.sid for r in every if r.name == past.get("chain")), None)
             raise Refused(f"the chain {past.get('chain')} has started again since {sid}; its "
                           f"sitting now is {now if isinstance(now, str) else 'not known'}")
-        why = got.refusal(cwd, env, effects)
+        why = got.early(cwd, env)
         if why:
             raise Refused(f"the chain {got.name} cannot be rejoined: {why}")
         return got
-    can = [r for r in every if r.refusal(cwd, env, effects) is None]
+    can = [r for r in every if (r.early(cwd, env) or r.late(env, effects)) is None]
     now, stopped = effects.now(), []
     for r in can:
         last = r.rows[-1] if r.rows else None
