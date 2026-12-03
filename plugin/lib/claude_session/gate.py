@@ -170,6 +170,8 @@ SECRET_SEGMENTS = frozenset(("TOKEN", "SECRET", "PASSWORD", "PASSWD", "PASSPHRAS
                              "CREDENTIALS", "APIKEY"))
 SECRET_PAIRS = frozenset((a, "KEY") for a in ("API", "ACCESS", "PRIVATE", "SECRET"))
 SECRET_ENDS = ("_PASS", "MYSQL_PWD")
+SECRET_NAMES = frozenset(("PGPASSWORD", "SSHPASS", "GH_PAT", "NPM_AUTHTOKEN"))   # review 1, O1
+SECRET_START = "OP_SESSION_"
 PLACE_ENDS = ("_FILE", "_PATH", "_DIR", "_SOCK")    # it names a place, not a secret
 # A value's known shapes, whatever its name: GitHub's, Anthropic's, Slack's and AWS's tokens, an
 # age or PEM private key, a URL with a password in it. A token stands after no letter or digit
@@ -834,13 +836,16 @@ def chain_status_lines(root, name: str, now, alive=_alive) -> list[str]:
 
 def withheld(name, value=None) -> bool:
     """gs1-gate-env, G1: whether a name and its value are withheld from an entry: a name that
-    reads as a secret's (`SECRET_SEGMENTS`, `SECRET_PAIRS`, `SECRET_ENDS`; never one that
+    reads as a secret's (`SECRET_SEGMENTS`, `SECRET_PAIRS`, `SECRET_ENDS`, `SECRET_NAMES`,
+    `SECRET_START`, or a last segment of `SECRET_SEGMENTS` with digits after it; never one that
     ends as a place's, `PLACE_ENDS`), or, whatever the name, a value of `SECRET_VALUE`'s
     shapes (never one of `LISTS`). With no value the name alone is read."""
     up = str(name).upper()
     segs = up.split("_")
     if not up.endswith(PLACE_ENDS) and (
             not SECRET_SEGMENTS.isdisjoint(segs) or up.endswith(SECRET_ENDS)
+            or up in SECRET_NAMES or up.startswith(SECRET_START)
+            or segs[-1].rstrip("0123456789") in SECRET_SEGMENTS
             or not SECRET_PAIRS.isdisjoint(zip(segs, segs[1:]))):
         return True
     return name not in LISTS and isinstance(value, str) and SECRET_VALUE.search(value) is not None

@@ -963,7 +963,8 @@ agentik session gate show <id>                    # one entry as JSON, its envir
   queues withhold a name that reads as a secret's (whole segments `TOKEN`,
   `SECRET`, `PASSWORD`, `PASSWD`, `PASSPHRASE`, `CREDENTIAL`, `CREDENTIALS`,
   `APIKEY`, the pairs `API_KEY`, `ACCESS_KEY`, `PRIVATE_KEY`, `SECRET_KEY`, the
-  ends `_PASS` and `MYSQL_PWD`, any case; never a name that ends in `_FILE`,
+  ends `_PASS` and `MYSQL_PWD`, a last `TOKEN2`, the names `PGPASSWORD`, `SSHPASS`,
+  `GH_PAT`, `NPM_AUTHTOKEN` and `OP_SESSION_*`, any case; never a name that ends in `_FILE`,
   `_PATH`, `_DIR` or `_SOCK`) and a value of a known shape, whatever its name but
   `PATH`, `MANPATH`, `INFOPATH` and `FPATH` (a
   GitHub, Anthropic, Slack or AWS token, an age or PEM private key, a URL with a
