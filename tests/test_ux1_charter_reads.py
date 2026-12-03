@@ -105,3 +105,19 @@ def test_ux1_r2_a_read_push_says_no_more(armed):
     a, env = armed
     assert "cannot read" not in _push_reason(a, env, "git push")
     assert "cannot read" not in _push_reason(a, env, "agentik session gate publish x")
+
+
+# ---- fix of review 1: a line the parse cannot read whole keeps the pin's text rule (F1, F2)
+
+L = f"agentik-session {WORD} close"
+F1 = [f"source /dev/stdin <<< '{L}'", f"bash /dev/stdin <<< '{L}'", f". /dev/stdin <<< '{L}'",
+      f"source <(echo '{L}')", f"eval \"$(cat <<'EOF'\n{L}\nEOF\n)\"",
+      f"source /dev/stdin <<'EOF'\n{L}\nEOF",
+      f"python3 <<'EOF'\nimport os; os.system('{L}')\nEOF",
+      f"echo \"import os; os.system('{L}')\" | python3",
+      f"python3 - <<'EOF'\nimport os; os.system('{L}')\nEOF",
+      f"python3 <<< \"import os; os.system('{L}')\"",
+      f"cat <<'EOF' | python3\nimport os; os.system('{L}')\nEOF"]
+@pytest.mark.parametrize("cmd", F1)
+def test_ux1_f1_a_text_run_from_input_is_refused(cmd):
+    assert hooks._helper_charter(_helper(cmd)) is True, cmd

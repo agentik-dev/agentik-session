@@ -75,6 +75,10 @@ _CHARTER_READ = re.compile(r"[ \t]+(?:" + "|".join(CHARTER_READS) + r")(?![\w.-]
 CHARTER_HELP = ("-h", "--help")     # ux1 R1: `charter --help` prints and writes nothing
 CHARTER_READ_BOUND = 64 * 1024      # ux1 R1: a longer line is judged by the pin's text rule
 _LAUNCHER_NAMES = frozenset({"agentik-session", "claude-session", "claude_session"})
+# ux1 fix of review 1 (F1, F2): the commands that run text the reader does not see, by base name:
+# a shell (unless the reader read its `-c` text), `source`, an interpreter, a runner of commands.
+_TEXT_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "mksh", "fish", "csh", "tcsh"})
+_TEXT_RUNNERS = frozenset({"source", ".", "eval"})
 
 
 class _HelperCharter:
@@ -82,7 +86,9 @@ class _HelperCharter:
     reads (a first-level shell's script included): a command whose words are the launcher, then
     `charter`, then a verb other than CHARTER_READS or CHARTER_HELP. The pin's text rule
     (`search`, a compiled pattern's: the first `charter` it denies, else None) still judges what
-    the reader leaves unread, a python's code that runs no file, and a line it cannot read."""
+    the reader leaves unread, a python's code that runs no file, and a line it cannot read.
+    The fix of review 1 (F1, F2): the words may let a line through only when every command in it
+    is read whole; a line that holds a text run unseen (`_unseen`) gets the pin's text rule."""
 
     @staticmethod
     def plain(cmd: str) -> str:
@@ -95,8 +101,6 @@ class _HelperCharter:
             cmds, unread = shellreader.commands(cmd, None, {"HOME": "/nonexistent"})
         except Exception:                               # noqa: BLE001 - fail-closed: the pin's
             return self.search(cmd) is not None
-        if any(u.why != "data" and self.search(u.text) is not None for u in unread):
-            return True
         named = []                                      # the line's text names a writing verb
 
         def mentions() -> bool:
@@ -125,6 +129,33 @@ class _HelperCharter:
                     end = nxt[min(end, n)] + 1          # script, then `charter` and its verb
                 if self._command(c._replace(name=w, args=args[i + 1:min(end + 1, n)]), mentions):
                     return True
+        return self._unseen(cmd, cmds, unread) and self.search(cmd) is not None
+
+    @staticmethod
+    def _unseen(cmd: str, cmds, unread) -> bool:
+        """Fix of review 1 (F1, F2): whether the line holds text that runs and the reader did not
+        read: an unread part other than a heredoc's data, a process substitution, or a command
+        that runs text (`_runs_text`); its own name or, outside the printers, any word of it."""
+        if "<(" in cmd or ">(" in cmd or any(u.why != "data" for u in unread):
+            return True
+        return any(_HelperCharter._runs_text(c) for c in cmds)
+
+    @staticmethod
+    def _runs_text(c) -> bool:
+        name, args = c.name.lower(), c.args
+
+        def runner(b: str) -> bool:
+            return b in _TEXT_SHELLS or b in _TEXT_RUNNERS
+        if name in _TEXT_SHELLS:                        # only the `-c` text the reader read;
+            how, k = shellreader._script(args)          # never the input or a file, which may
+            if not (how == "c" and k is not None and name in shellreader._SHELLS5):
+                return True                             # run its arguments
+        elif lineguard._PY_NAME.match(name):            # only the tool run as a module or path
+            got = lineguard._launched(c)                # (`-m claude_session`): never `-c`, the
+            if got is None or got[0] not in _LAUNCHER_NAMES:
+                return True                             # input, or another file
+        elif runner(name) or lineguard._veiled(c.name):
+            return True
         return False
 
     def _command(self, c, mentions) -> bool:
@@ -135,9 +166,8 @@ class _HelperCharter:
             words = [c.name, *c.args]
         else:
             got = lineguard._launched(c)
-            if got is None:
-                py = lineguard._PY_NAME.match(os.path.basename(c.name).lower())
-                return bool(py) and self.search(" ".join(c.args)) is not None   # `-c`, stdin
+            if got is None:                             # a python's `-c` or input: `_unseen`
+                return False
             base, words = got
             if base not in _LAUNCHER_NAMES:
                 if base != "agentik":
