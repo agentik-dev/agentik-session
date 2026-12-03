@@ -556,7 +556,7 @@ def closed(sid, fake, at):                                                     #
 
 
 def test_a4_a_sitting_the_launcher_would_have_restarted(left, fake):           # noqa: F811
-    sid = left()
+    sid = left(plan=[end(7200)])                            # rj2 A6: past the floor
     at = doc("sitting.json")["at"]
     closed(sid, fake, at + 5)
     out = hooks.session_start(payload(sid, "resume"), env())
@@ -572,7 +572,7 @@ def test_a4_a_sitting_the_launcher_would_have_restarted(left, fake):           #
 
 
 def test_a4_a_stop_file_held_the_restart(left, fake):                          # noqa: F811
-    sid = left()
+    sid = left(plan=[end(7200)])                            # rj2 A6: past the floor
     closed(sid, fake, doc("sitting.json")["at"] + 5)
     stop, since = home() / "STOP", doc("start.json")["launched"]
     stop.write_text("")
@@ -583,7 +583,7 @@ def test_a4_a_stop_file_held_the_restart(left, fake):                          #
 
 
 def test_a4_the_charter_test_counts_from_the_meter_s_start(left, fake):        # noqa: F811
-    sid = left()
+    sid = left(plan=[end(7200)])                            # rj2 A6: past the floor
     at = doc("sitting.json")["at"]
     _edit("sitting.json", at=at + 1000)                     # as after a rejoin (item 9)
     closed(sid, fake, at + 500)

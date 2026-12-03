@@ -2221,7 +2221,7 @@ def main_thread(payload: dict, env) -> bool:
 def _process(payload: dict, env, end: bool = False) -> None:
     """rj1 A3: a main thread's process.json, written at SessionStart and removed at SessionEnd,
     or where no process is found. A record another live process wrote, with the same session
-    open, stays. Never raises."""
+    open, stays at both (rj2 A3). Never raises."""
     try:
         sdir = _session_dir(payload.get("session_id"), env, fallback=False)
         if sdir is None or not main_thread(payload, env):
@@ -2229,15 +2229,13 @@ def _process(payload: dict, env, end: bool = False) -> None:
         from . import chain
         path, pid = sdir / PROCESS, harness.claude_process()
         started = None if end or pid is None else chain.proc_started(pid)
+        d = _small_json(path) or {}
+        own = pid is not None and d.get("pid") == pid
+        if not (own and (end or started is not None)) and chain.record_open(d):
+            return
         if started is not None:
             store._write_private(path, json.dumps({"pid": pid, "started": started}))
             return
-        d = _small_json(path) or {}
-        was, at = d.get("pid"), d.get("started")
-        if gate._alive(was) and not (end and was == pid):
-            now = chain.proc_started(was)
-            if now is None or (chain._num(at) and abs(now - at) <= 1):
-                return
         path.unlink(missing_ok=True)
         sdir.rmdir()                    # review 1, O3: refused unless the folder is now empty
     except Exception:                                   # noqa: BLE001 - never a failed hook
@@ -2259,7 +2257,7 @@ def _left_line(payload: dict, env) -> str | None:
         name = chain.left(root, sid)
         if name is None:
             return None
-        return (LEFT_REJOIN.format(name, sid) if chain.rejoinable(root, name, sid)
+        return (LEFT_REJOIN.format(name, sid) if chain.rejoinable(root, name, sid, env)
                 else LEFT_OWN.format(name))
     except Exception:                                   # noqa: BLE001 - never a failed hook
         return None
