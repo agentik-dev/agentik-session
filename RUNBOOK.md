@@ -934,6 +934,22 @@ hang-up the launcher writes nothing more to the terminal).
   hold, the command to rejoin. A launcher is gone where `launcher.json` names
   a process that is gone; the lock is never read. Where no file says so (a
   chain of an older install, a write that failed), nothing is said.
+- `agentik session run --rejoin [SID]` takes that sitting back under its
+  chain: alone, at a terminal, from the folder the chain was started in. The
+  launcher makes one first start, `claude --resume <SID>`, with no prompt,
+  under the saved profile, names and options; `--model` is the model the
+  sitting last ran on. Every later start is fresh. Without a SID it takes the
+  chain of this folder that stopped last by `hangup`, `terminated` or `crash`
+  within 24 hours; else it lists what can be rejoined and exits 2. It refuses,
+  in one line, a start that was not saved or is another launch's, a launcher
+  that is alive, a transcript that is gone, a sitting that had closed (the
+  line gives the saved start line) and a sitting a process has open, by
+  `process.json` in its folder or a command line that names the id. Claude Code refuses
+  no second resume of an open session, so exit a hand resume first. A line
+  before the start says the stop and the context the resume reads. The floor
+  and `sitting_seconds` count from the rejoin, the charter from the sitting's
+  first start. A resume that ends at once (claude refused a saved option, say)
+  stops the chain as any start does, is said, and is not made again.
 - Give a `/loop` an interval under 60m, or none. A `/loop` of 60 minutes or
   more asks its question before it arms, so every restarted sitting would
   wait there; `run` warns once before the first start.
@@ -941,7 +957,8 @@ hang-up the launcher writes nothing more to the terminal).
   `PostToolBatch` hooks: install the CLI before the plugin update (section 1,
   step 2). Until both are current a helper's failed call, or one another
   PreToolUse hook blocked, stays open and holds the sitting.
-- `agentik session report --chains` lists the chain's restart and stop lines.
+- `agentik session report --chains` lists the chain's restart, stop and
+  rejoin lines.
 
 The harness is measured, for this plugin alone (packet S49, Amendment 1). `plugin/hooks/run` is what it was, `exec` included, plus one line: the start, from one `date +%s%N`, exported in `AGENTIK_SESSION_HOOK_T0`, empty if `date` fails. The CLI pops the variable on entering `hook`, so nothing a hook spawns inherits it, and the last thing it does is append one line to `<state>/hooks.jsonl`: `{"event":"PreToolUse","ms":47,"exit":0}`, and nothing else, so no session, time, path, prompt or tool input. `exit` is the tool's own, whichever way it left: a Stop that exits 3 reads 3 in the row while the hook still exits 0. `ms` runs from the shim's `date` to just before the append, so it leaves out the shim's start and the interpreter's teardown; on this Mac a real PreToolUse reads 47 ms in the row and takes 61 ms of wall time. The hook's exit, stdout and stderr do not move, and a failure of the measure says nothing. No row, and never a wrong one, for: a CLI older than the plugin, a refusal by the argument parser, an interpreter failure, a SIGKILL, a closed stdout (which exits 120 as it always did), no `date` with `%N`, a start that is not 19 digits or reads ahead of the clock, no state folder, or a file that is a link, a FIFO or not writable. A hook cut at its wall says so (packet hk1): its wall is `hooks.json`'s `timeout` (5 s; SessionStart 10 s, SessionEnd 15 s), and the CLI holds the same figures in `harness.HOOK_WALL`. On SIGTERM the row reads exit 143 and the hook exits 143; at its own deadline, half a second inside the wall, the row reads exit 124 and the hook exits 0 with nothing printed, so the call passes as the engine's cut lets it, and only the row differs. A call with no start in the variable, or one that is not 19 digits (an empty one when `date` fails), arms neither and runs as before. Doctor's `hooks` row, `warn`, appears only while the log, both generations, holds a cut PreToolUse, since a guard that was cut passed its line unread; a row has no session, so it reads the account's log. Another plugin's hooks are not visible to this one, so the total per tool call is not here. The cost, measured on this Mac by 400 alternating calls with a no-op tool: p50 10.8 ms before, 13.7 ms after, 2.9 ms per hook call, the one `date`; on the real CLI's PreToolUse, 56.1 ms to 60.9 ms (the shim's first form, with its second `date` and its append, cost 8.1 ms and 9.5 ms in the same run). The bound: every hook call lstats the file inside the CLI (10 µs); at 1 MiB or more it becomes `hooks.jsonl.1`, replacing the last, so the two hold at most 2 MiB and any line racing the rename.
 
