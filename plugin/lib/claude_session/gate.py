@@ -32,8 +32,9 @@ of them may run nothing, and `gate publish` proves a check only where the list i
 empty. A job's environment is its caller's less its secrets (gs1-gate-env): `enqueue` and
 `_requeue` write no name that reads as a secret's and no value of a known token's shape
 (`withheld`), the entry's `withheld` lists the names, and the job runs without them, so no file
-of the state root holds one of the environment; a command's own words are kept as typed. An older plugin's entry runs as it was written. `show` is
-`gate show`, one entry with the names of its environment and none of its values.
+of the state root holds one of the environment; a command's own words are kept as typed. An
+older plugin's entry runs as it was written. `show` is `gate show`, one entry with the names of
+its environment and none of its values.
 
 A result follows the chain (packet nw2-chain-inbox, design/31 items 8 to 12). `enqueue` writes
 `chain` on every entry (`chain_for`): the chain's name where the caller is a chain's sitting or
@@ -177,7 +178,8 @@ PLACE_ENDS = ("_FILE", "_PATH", "_DIR", "_SOCK")    # it names a place, not a se
 # age or PEM private key, a URL with a password in it. A token stands after no letter or digit
 # but an escape's (review 1, F9).
 SECRET_VALUE = re.compile(
-    r"(?:(?<![A-Za-z0-9])|(?<=\\[nrt])|(?<=%[0-9A-Fa-f]{2}))(?:gh[pousr]_[A-Za-z0-9_.-]{16}|github_pat_[A-Za-z0-9_]{16}"
+    r"(?:(?<![A-Za-z0-9])|(?<=\\[nrt])|(?<=%[0-9A-Fa-f]{2}))"
+    r"(?:gh[pousr]_[A-Za-z0-9_.-]{16}|github_pat_[A-Za-z0-9_]{16}"
     r"|sk-ant-[A-Za-z0-9_-]{16}|xox[A-Za-z]-[A-Za-z0-9-]{10}|AKIA[A-Z0-9]{16}"
     r"|AGE-SECRET-KEY-(?:PQ-)?1)|-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY"
     r"|://[^\s/?#:]*:[^\s/?#]+@")
