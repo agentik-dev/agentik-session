@@ -9,7 +9,7 @@ import os
 
 import pytest
 
-from claude_session import cli, gate, land, resolver
+from claude_session import cli, gate, land, resolver, unattended
 
 from test_gate import World
 from test_nw5_check_proof import box, git, run                  # noqa: F401  (box: the fixture)
@@ -347,13 +347,81 @@ HEADER = ("http.https" + "://example.invalid/.extraheader", "AUTHORIZATION: bear
 BY_KEY = ("url.https" + URL + ":pw" + AT + "example.invalid/.insteadOf", "made:")
 
 
-@pytest.mark.parametrize("pairs", [(HEADER,), (PLAIN, HEADER), (HEADER, PLAIN), (BY_KEY, PLAIN)])
-def test_f1_a_withheld_key_or_value_takes_its_whole_group(pairs):
-    env = {"A": "1", "GIT_CONFIG_GLOBAL": "/made/up", "GIT_CONFIG_NOSYSTEM": "1",
-           "GIT_CONFIG_KEY_7": "left.over", **group(*pairs)}
-    kept, names = gate.split_env(env)
-    assert kept == {"A": "1", "GIT_CONFIG_GLOBAL": "/made/up", "GIT_CONFIG_NOSYSTEM": "1"}
-    assert names == sorted(set(env) - set(kept))
+def names_of(*ns, count=False):
+    return sorted([f"GIT_CONFIG_{w}_{n}" for n in ns for w in ("KEY", "VALUE")]
+                  + ["GIT_CONFIG_COUNT"] * count)
+
+
+@pytest.mark.parametrize("pairs, left, gone", [
+    ((HEADER,), (), (0,)), ((PLAIN, HEADER), (PLAIN,), (1,)), ((HEADER, PLAIN), (PLAIN,), (0,)),
+    ((BY_KEY, PLAIN), (PLAIN,), (0,)), ((HEADER, BY_KEY), (), (0, 1)),
+    ((PLAIN, HEADER, ("a.b", ""), BY_KEY, PLAIN), (PLAIN, ("a.b", ""), PLAIN), (1, 3)),
+    ((PLAIN,) * 6 + (HEADER,) + (("c.d", "1"),) * 6, (PLAIN,) * 6 + (("c.d", "1"),) * 6, (6,))])
+def test_r1_a_withheld_pair_goes_and_the_rest_is_renumbered(pairs, left, gone):
+    more = {"A": "1", "GIT_CONFIG_GLOBAL": "/made/up", "GIT_CONFIG_KEY_77": "left.over"}
+    assert gate.split_env({**more, **group(*pairs)}) == (
+        {**more, **(group(*left) if left else {})}, names_of(*gone, count=not left))
+
+
+def test_r1_a_half_whose_mate_is_missing_and_a_hole_of_the_callers_own():
+    env = group(PLAIN, HEADER, PLAIN)
+    del env["GIT_CONFIG_KEY_1"]                         # the token's mate is missing: it goes
+    assert gate.split_env(env) == (group(PLAIN, PLAIN), ["GIT_CONFIG_VALUE_1"])
+    env = group(HEADER, PLAIN, PLAIN)
+    del env["GIT_CONFIG_VALUE_2"]                       # the caller's hole stays one
+    want = group(PLAIN, PLAIN)
+    del want["GIT_CONFIG_VALUE_1"]
+    assert gate.split_env(env) == (want, names_of(0))
+    env = {**group(HEADER, PLAIN), "GIT_CONFIG_COUNT": "4"}
+    assert gate.split_env(env) == ({**group(PLAIN), "GIT_CONFIG_COUNT": "3"}, names_of(0))
+
+
+@pytest.mark.parametrize("count", ["", "x", "-1", "1x", "0x2",
+                                   pytest.param("9" * 5000, id="long"), "\u0662", None, 7])
+def test_r1_a_count_that_is_no_number_is_left_as_it_was(count):
+    env = {**group(PLAIN, HEADER), "GIT_CONFIG_COUNT": count}
+    assert gate.split_env(env) == ({**group(PLAIN), "GIT_CONFIG_COUNT": count}, names_of(1))
+
+
+def test_r1_a_count_git_reads_and_names_it_does_not():
+    env = {**group(HEADER, PLAIN), "GIT_CONFIG_COUNT": " +2"}
+    assert gate.split_env(env) == (group(PLAIN), names_of(0))
+    env = {**group(PLAIN), "GIT_CONFIG_KEY_1": "k", "GIT_CONFIG_VALUE_1": GHP}  # not counted
+    assert gate.split_env(env) == (group(PLAIN), names_of(1))
+    odd = {"GIT_CONFIG_KEY_00": "k", "GIT_CONFIG_KEY_" + "9" * 5000: "k", "git_config_key_0": "k"}
+    assert gate.split_env({**group(HEADER, PLAIN), **odd}) == ({**group(PLAIN), **odd}, names_of(0))
+    env = {k: v for k, v in group(HEADER, PLAIN).items() if k != "GIT_CONFIG_COUNT"}
+    assert gate.split_env(env) == ({k: env[k] for k in names_of(1)}, names_of(0))
+
+
+@pytest.mark.parametrize("remotes", [("origin",), ("origin", "fork")])
+@pytest.mark.parametrize("where", ["before", "between", "after", "all"])
+def test_r1_the_push_barrier_reaches_the_job(box, monkeypatch, remotes, where):
+    """The unattended child's barrier, with a token's pair before, between and after it."""
+    if where == "before":
+        env = unattended.push_deny(group(HEADER), list(remotes))        # as a child is given it
+    else:
+        deny = unattended.push_deny({}, list(remotes))
+        pairs = [(deny["GIT_CONFIG_KEY_%d" % n], deny["GIT_CONFIG_VALUE_%d" % n])
+                 for n in range(int(deny["GIT_CONFIG_COUNT"]))]
+        ats = {"between": (1,), "after": (len(pairs),), "all": range(len(pairs), -1, -1)}[where]
+        for at in ats:
+            pairs.insert(at, HEADER)
+        env = group(*pairs)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    for r in remotes:
+        git(box.path, "remote", "add", r, str(box.tmp / "made-up-remote"))
+    line = "; ".join("git config --get-all remote.%s.pushurl > %s/%s.out" % (r, box.out, r)
+                     for r in remotes)
+    line += "; env | grep -c -e extraheader -e AUTHORIZATION > %s/held; git status" % box.out
+    rc, out, err = run("gate", "run", str(box.path), "--", "/bin/sh", "-c", line)
+    gid = out.split()[1]
+    assert rc == 0 and json.loads(gate.result_path(box.root, gid).read_text())["exit"] == 0
+    assert [(box.out / (r + ".out")).read_text() for r in remotes] \
+        == ["\nrelay-denies-push\n"] * len(remotes)
+    assert (box.out / "held").read_text().strip() == "0"
+    held_nowhere(box.root, (GHP, HEADER[1]))
 
 
 def test_f1_a_group_with_nothing_withheld_stays_whole():
@@ -380,7 +448,8 @@ def test_f1_a_job_that_runs_git_is_green(counted):
 def test_f1_a_check_is_queued_and_green(counted):
     rec = counted.record(counted.check())
     assert (rec["exit"], rec["clean"]) == (0, True)
-    assert not set(rec["env"]) & set(group(PLAIN, PLAIN))
+    assert {k: v for k, v in rec["env"].items() if k in group(PLAIN, PLAIN)} \
+        == {k: digest(v) for k, v in group(PLAIN).items()}
     held_nowhere(counted.root, (GHP, HEADER[1]))
 
 
@@ -390,25 +459,34 @@ def test_f1_a_landing_is_green(counted):
     held_nowhere(counted.root, (GHP, HEADER[1]))
 
 
-def test_f1_the_proof_reads_the_group_as_the_job_did(box, monkeypatch):
+def test_r1_the_proof_reads_the_group_as_the_job_did(box, monkeypatch):
     gid = box.check()
-    new = box.record(gid)["env"]
-    for k, v in group(PLAIN, HEADER).items():
-        monkeypatch.setenv(k, v)
-    assert land.kept_for_run(box.root, str(box.tree)) == (gid, "")
-    old = {k: digest(v) for k, v in group(PLAIN, HEADER).items()}
-    box.rewrite(gid, env={**new, **old})                # from before the change, the same group
-    assert land.kept_for_run(box.root, str(box.tree)) == (gid, "")
-    box.rewrite(gid, env={**new, **old, "GIT_CONFIG_VALUE_0": digest("always")})
-    assert land.kept_for_run(box.root, str(box.tree)) \
-        == (None, "environment: GIT_CONFIG_VALUE_0 differs")
-    box.rewrite(gid, env=new)                           # none at the check, a plain one now
-    for k in group(HEADER, HEADER):
-        monkeypatch.delenv(k)
-    for k, v in group(PLAIN).items():
-        monkeypatch.setenv(k, v)
-    assert land.kept_for_run(box.root, str(box.tree)) \
-        == (None, "environment: GIT_CONFIG_COUNT differs")
+    bare = box.record(gid)["env"]
+
+    def caller(*pairs):
+        for k in group(*[PLAIN] * 4):
+            monkeypatch.delenv(k, raising=False)
+        for k, v in (group(*pairs) if pairs else {}).items():
+            monkeypatch.setenv(k, v)
+        return land.kept_for_run(box.root, str(box.tree))
+
+    def rec(*pairs):
+        box.rewrite(gid, env={**bare, **{k: digest(v) for k, v in group(*pairs).items()}}
+                    if pairs else bare)
+
+    def void(name):
+        return None, "environment: GIT_CONFIG_%s differs" % name
+    assert caller(HEADER) == (gid, "") and caller(PLAIN) == void("COUNT")
+    rec(PLAIN)                                          # as the job of each caller here had it
+    assert caller(PLAIN, HEADER) == caller(HEADER, PLAIN) == caller(PLAIN) == (gid, "")
+    assert caller(HEADER, ("color.ui", "always")) == void("VALUE_0")
+    assert caller(HEADER) == void("COUNT")
+    rec(HEADER, PLAIN)                                  # from before the change, the same group
+    assert caller(HEADER, PLAIN) == (gid, "")
+    assert caller(HEADER, ("color.ui", "always")) == void("COUNT")
+    assert caller(PLAIN, HEADER) == void("COUNT")
+    rec(HEADER)                                         # whole or not at all
+    assert caller(HEADER) == (gid, "") and caller(HEADER, PLAIN) == void("KEY_0")
 
 
 @pytest.mark.parametrize("value", [

@@ -971,8 +971,9 @@ agentik session gate show <id>                    # one entry as JSON, its envir
   GitHub, Anthropic, Slack or AWS token, an age or PEM private key, a URL with a
   password). The job runs without them, so a command that needs `GH_TOKEN` fails
   in its own tool's words. Where git's `GIT_CONFIG_KEY_<n>` or `GIT_CONFIG_VALUE_<n>` is
-  withheld, `GIT_CONFIG_COUNT` and the whole group go with it. A command's own words are kept as typed: put no secret
-  there.
+  withheld, that pair goes and the rest are renumbered, with `GIT_CONFIG_COUNT` the number
+  left, so an unattended child's push barrier reaches its jobs. A command's own words are
+  kept as typed: put no secret there.
 - `gate show <id>` prints a queued or running entry: every key but `env`, then
   `env_names`, `withheld` (the names taken out, `[]` for an older plugin's entry)
   and `head`, read now in the entry's folder, null where unread. A done job prints

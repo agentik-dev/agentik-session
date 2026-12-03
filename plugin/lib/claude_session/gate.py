@@ -59,6 +59,7 @@ head tree and holds `publish.record_proves`'s tests (packet sq4-tree-proof).
 
 from __future__ import annotations
 
+import bisect
 import fcntl
 import fnmatch
 import json
@@ -184,8 +185,10 @@ SECRET_VALUE = re.compile(
     r"|AGE-SECRET-KEY-(?:PQ-)?1)|-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY"
     r"|://[^\s/?#:]*:[^\s/?#]+@")
 LISTS = frozenset(("PATH", "MANPATH", "INFOPATH", "FPATH"))     # F5: places, not read by value
-# One group to git, which refuses to start where a counted name is missing.
-GIT_GROUP = re.compile(r"GIT_CONFIG_(?:COUNT|(?:KEY|VALUE)_[0-9]+)")
+# git's counted pairs: it refuses to start where a counted name is missing.
+GIT_COUNT = "GIT_CONFIG_COUNT"
+GIT_PAIR = re.compile(r"(GIT_CONFIG_(?:KEY|VALUE)_)(0|[1-9][0-9]{0,9})")
+GIT_NUMBER = re.compile(r"[ \t\n\v\f\r]*\+?[0-9]{1,10}")      # a count as git reads one
 
 
 class GateError(Exception):
@@ -855,11 +858,27 @@ def withheld(name, value=None) -> bool:
 
 def split_env(env) -> tuple[dict, list[str]]:
     """(`env` less what `withheld` names, the names it took out, sorted). Where one of git's
-    counted config names goes, its group goes (`GIT_GROUP`; review 1, F1)."""
-    kept = {k: v for k, v in env.items() if not withheld(k, v)}
-    if any(GIT_GROUP.fullmatch(str(k)) for k in env if k not in kept):
-        kept = {k: v for k, v in kept.items() if not GIT_GROUP.fullmatch(str(k))}
-    return kept, sorted(str(k) for k in env if k not in kept)
+    config pairs (`GIT_PAIR`) loses its key or its value the pair goes, and the counted rest is
+    renumbered from 0 in its order, values untouched, so the unattended child's push barrier
+    stays; the names taken out are those `env` had. A hole of `env`'s own stays one, and a
+    count that is no number stays as it is (review 1, F1; brief 3, R1)."""
+    out = {k for k, v in env.items() if withheld(k, v)}
+    pair = {k: m for k, m in ((k, GIT_PAIR.fullmatch(str(k))) for k in env) if m}
+    lost = {int(pair[k].group(2)) for k in out if k in pair}
+    out.update(k for k, m in pair.items() if int(m.group(2)) in lost)
+    count, names = env.get(GIT_COUNT), {}
+    if GIT_COUNT not in out and isinstance(count, str) and GIT_NUMBER.fullmatch(count):
+        n = int(count)
+        gone = sorted(i for i in lost if i < n)
+        if gone:
+            left = str(n - len(gone))
+            if left == "0":
+                out.add(GIT_COUNT)
+            names = {k: m.group(1) + str(i - bisect.bisect(gone, i)) for k, m in pair.items()
+                     for i in (int(m.group(2)),) if i < n}
+            env = {**env, GIT_COUNT: left}
+    return ({names.get(k, k): v for k, v in env.items() if k not in out},
+            sorted(str(k) for k in out))
 
 
 def _write_entry(root, now, build, unless=None) -> dict:
