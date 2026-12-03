@@ -29,7 +29,11 @@ A result's last key, `make_env` (packet land5-publish, review 1 F2), names those
 `MAKEFLAGS`, `MFLAGS`, `GNUMAKEFLAGS` and `MAKEFILES` that are set in the job's environment,
 sorted, `[]` when none, null where the entry's env is no mapping: a `make check` run under one
 of them may run nothing, and `gate publish` proves a check only where the list is there and
-empty. The gate scrubs nothing; a job's environment stays its caller's.
+empty. A job's environment is its caller's less its secrets (gs1-gate-env): `enqueue` and
+`_requeue` write no name that reads as a secret's and no value of a known token's shape
+(`withheld`), the entry's `withheld` lists the names, and the job runs without them, so no file
+of the state root holds one. An older plugin's entry runs as it was written. `show` is
+`gate show`, one entry with the names of its environment and no value.
 
 A result follows the chain (packet nw2-chain-inbox, design/31 items 8 to 12). `enqueue` writes
 `chain` on every entry (`chain_for`): the chain's name where the caller is a chain's sitting or
@@ -878,7 +882,8 @@ def enqueue(root, repo, command, env, locks, wall, label, caller, now,
     (hw5 F1, F2), each `true`, after it, and `rerun` (build 2, S1), the `gate run` verb's
     opt-in to one rerun of a load flake, kept as `may_rerun`: no other caller asks for it.
     hw6 B1: the class, `cpu` and `mem_mb` (and `jvm`), after `tree` and `top`, from
-    `job_class`. hw10 R1: `reclaim`, kept as `true` after them, marks the reclaim job; F1:
+    `job_class`. gs1-gate-env, G2: `env` is the caller's less what `withheld` names, and
+    `withheld`, last and only where not empty, the names taken out. hw10 R1: `reclaim`, kept as `true` after them, marks the reclaim job; F1:
     `unless`, read under the queue's lock, is `_write_entry`'s."""
     real = os.path.realpath(str(repo))
     if not os.path.isdir(real):
@@ -894,9 +899,10 @@ def enqueue(root, repo, command, env, locks, wall, label, caller, now,
     key = repo_key(real)                # outside the queue's lock: git may take its time
     top = top_level(real)               # build 2, S3: kept only where it is not `real`
     cls = job_class(root, real, command, classes, cpu, mem_mb, jvm, light)
+    kept, names = split_env(env)
 
     def build(gid):
-        entry = {"id": gid, "repo": real, "command": list(command), "env": dict(env),
+        entry = {"id": gid, "repo": real, "command": list(command), "env": kept,
                  "locks": [lock_path(p) for p in locks], "wall": wall,
                  "label": label or "", "caller": caller, "queued": now, "key": key,
                  "key_name": os.path.basename(real),
@@ -908,19 +914,34 @@ def enqueue(root, repo, command, env, locks, wall, label, caller, now,
         entry.update(cls)
         entry.update({k: True for k, on in (("priority", priority), ("light", light),
                                             ("may_rerun", rerun), ("reclaim", reclaim)) if on})
+        if names:
+            entry["withheld"] = names
         return entry
     return _write_entry(root, now, build, unless)
 
 
+def _withheld_names(e: dict) -> list[str]:
+    """The names an entry says were withheld; [] for an older one."""
+    names = e.get("withheld")
+    return sorted(n for n in names if isinstance(n, str)) if isinstance(names, list) else []
+
+
 def _requeue(root, e: dict, now) -> dict:
     """hw5 F3: the rerun of flake `e`, the same command for the same chain or session, marked
-    `rerun_of` its id and `flaked` at `now`."""
+    `rerun_of` its id and `flaked` at `now`. gs1-gate-env, G2: its `env` is withheld from as
+    `enqueue`'s is, since an older plugin's entry may hold a value."""
     def build(gid):
         entry = {k: e.get(k) for k in ENTRY_KEYS}
         entry.update({"id": gid, "queued": now})
         entry.update({k: e[k] for k in ("tree", "top", *CLASS_KEYS, "jvm", "priority", "light")
                       if k in e})
         entry.update({"rerun_of": e["id"], "flaked": now})
+        names = set(_withheld_names(e))
+        if isinstance(entry["env"], dict):
+            entry["env"], more = split_env(entry["env"])
+            names.update(more)
+        if names:
+            entry["withheld"] = sorted(names)
         return entry
     return _write_entry(root, now, build)
 
