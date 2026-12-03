@@ -78,8 +78,13 @@ class Box:
         self.repo = tmp / "repo"
         self.repo.mkdir()
         config = tmp / "gitconfig"
+        # fl1-load-flakes: no auto maintenance. A commit under the git here (2.54) starts a
+        # detached `git maintenance run --auto` that packs this small repo's loose objects and
+        # removes their folders while the next `git add` writes into one ("unable to create
+        # temporary file"); gc.auto is the same switch for a git before maintenance.
         config.write_text("[user]\n\tname = Stamp Test\n\temail = stamp@" + "example.invalid\n"
-                          "[init]\n\tdefaultBranch = main\n[commit]\n\tgpgsign = false\n")
+                          "[init]\n\tdefaultBranch = main\n[commit]\n\tgpgsign = false\n"
+                          "[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n")
         self.env = dict(os.environ, HOME=str(tmp), GIT_CONFIG_GLOBAL=str(config),
                         GIT_CONFIG_NOSYSTEM="1", XDG_CONFIG_HOME=str(tmp / "config"))
         for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
