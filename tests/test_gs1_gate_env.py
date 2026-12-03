@@ -86,7 +86,7 @@ URL = "://made"
     "a,postgres" + URL + ":p" + AT + "w" + AT + "db.invalid/x b", "Bearer gh" + "p_" + A40,
     "AGE-SECRET-" + "KEY-1" + "Q" * 20])
 def test_g1_a_value_of_a_known_shape(value):
-    for name in ("INNOCENT", "A_FILE", "PATH", "SOPS_AGE_KEY"):
+    for name in ("INNOCENT", "A_FILE", "A_PATH", "SOPS_AGE_KEY"):
         assert gate.withheld(name, value) is True
 
 
@@ -330,3 +330,159 @@ def test_g4_the_verb_is_named_where_the_gates_verbs_are():
         assert "gate show <id>" in (top / rel).read_text(), rel
     rc, out, _ = run("gate", "--help")
     assert rc == 0 and "|show|" in out and "    show " in out
+
+
+# ---- review 1 ------------------------------------------------------------------------------
+
+def group(*pairs):
+    """git's counted group of `(key, value)` pairs, as the caller's environment holds it."""
+    out = {"GIT_CONFIG_COUNT": str(len(pairs))}
+    for n, (k, v) in enumerate(pairs):
+        out.update({"GIT_CONFIG_KEY_%d" % n: k, "GIT_CONFIG_VALUE_%d" % n: v})
+    return out
+
+
+PLAIN = ("color.ui", "never")
+HEADER = ("http.https" + "://example.invalid/.extraheader", "AUTHORIZATION: bearer " + GHP)
+BY_KEY = ("url.https" + URL + ":pw" + AT + "example.invalid/.insteadOf", "made:")
+
+
+@pytest.mark.parametrize("pairs", [(HEADER,), (PLAIN, HEADER), (HEADER, PLAIN), (BY_KEY, PLAIN)])
+def test_f1_a_withheld_key_or_value_takes_its_whole_group(pairs):
+    env = {"A": "1", "GIT_CONFIG_GLOBAL": "/made/up", "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_CONFIG_KEY_7": "left.over", **group(*pairs)}
+    kept, names = gate.split_env(env)
+    assert kept == {"A": "1", "GIT_CONFIG_GLOBAL": "/made/up", "GIT_CONFIG_NOSYSTEM": "1"}
+    assert names == sorted(set(env) - set(kept))
+
+
+def test_f1_a_group_with_nothing_withheld_stays_whole():
+    env = {**group(PLAIN, ("a.b", "c")), **MADE, "GIT_CONFIG_PARAMETERS": "'a.b=" + GHP + "'"}
+    assert gate.split_env(env) == (group(PLAIN, ("a.b", "c")),
+                                   sorted([*NAMES, "GIT_CONFIG_PARAMETERS"]))
+
+
+@pytest.fixture
+def counted(box, monkeypatch):
+    for k, v in group(PLAIN, HEADER).items():
+        monkeypatch.setenv(k, v)
+    return box
+
+
+def test_f1_a_job_that_runs_git_is_green(counted):
+    rc, out, err = run("gate", "run", str(counted.path), "--", "git", "status", "--short")
+    assert rc == 0, err
+    doc = json.loads(gate.result_path(counted.root, out.split()[1]).read_text())
+    assert doc["exit"] == 0
+    held_nowhere(counted.root, (GHP, HEADER[1]))
+
+
+def test_f1_a_check_is_queued_and_green(counted):
+    rec = counted.record(counted.check())
+    assert (rec["exit"], rec["clean"]) == (0, True) and not set(rec["env"]) & set(group(PLAIN, PLAIN))
+    held_nowhere(counted.root, (GHP, HEADER[1]))
+
+
+def test_f1_a_landing_is_green(counted):
+    rc, out, err = counted.land("--fresh")
+    assert rc == 0, err
+    held_nowhere(counted.root, (GHP, HEADER[1]))
+
+
+def test_f1_the_proof_reads_the_group_as_the_job_did(box, monkeypatch):
+    gid = box.check()
+    new = box.record(gid)["env"]
+    for k, v in group(PLAIN, HEADER).items():
+        monkeypatch.setenv(k, v)
+    assert land.kept_for_run(box.root, str(box.tree)) == (gid, "")
+    old = {k: digest(v) for k, v in group(PLAIN, HEADER).items()}
+    box.rewrite(gid, env={**new, **old})                # from before the change, the same group
+    assert land.kept_for_run(box.root, str(box.tree)) == (gid, "")
+    box.rewrite(gid, env={**new, **old, "GIT_CONFIG_VALUE_0": digest("always")})
+    assert land.kept_for_run(box.root, str(box.tree)) \
+        == (None, "environment: GIT_CONFIG_VALUE_0 differs")
+    box.rewrite(gid, env=new)                           # none at the check, a plain one now
+    for k in group(HEADER, HEADER):
+        monkeypatch.delenv(k)
+    for k, v in group(PLAIN).items():
+        monkeypatch.setenv(k, v)
+    assert land.kept_for_run(box.root, str(box.tree)) \
+        == (None, "environment: GIT_CONFIG_COUNT differs")
+
+
+@pytest.mark.parametrize("value", [
+    "smtp" + URL + AT + "ex.invalid:pw-91" + AT + "mail.invalid",
+    "x smtps" + URL + AT + "ex.invalid:p" + AT + "w" + AT + "mail.invalid:465/y"])
+def test_f2_a_url_whose_user_holds_an_at(value):
+    assert gate.withheld("SMTP_URL", value) is True
+
+
+@pytest.mark.parametrize("value", [
+    "ssh" + URL + AT + "example.invalid:22/x", "ssh" + URL + AT + "example.invalid:22",
+    "ssh" + URL + AT + "a.invalid:22,ssh" + URL + AT + "b.invalid:22",
+    "http://[::1]:80/a" + AT + "b", "https" + URL + AT + "example.invalid/a:b" + AT + "c"])
+def test_f2_a_url_with_a_user_and_no_password_stays(value):
+    assert gate.withheld("INNOCENT", value) is False
+
+
+PLACES = ["/w/sk-" + "ant-fixtures-recorded/bin", "/opt/xoxo" + "-hugs-and-kisses/bin",
+          "/w/gh" + "o_streams.and_more_here/bin",
+          "http://a.invalid:8080,me" + AT + "ex.invalid"]
+
+
+@pytest.mark.parametrize("value", PLACES)
+def test_f5_a_list_of_places_is_never_read_by_its_value(value):
+    for name in ("PATH", "MANPATH", "INFOPATH", "FPATH"):
+        assert gate.withheld(name, "/usr/bin:" + value + ":/bin") is False
+    for name in ("MY_PATH", "path", "PYTHONPATH", "INNOCENT"):      # the four names alone
+        assert gate.withheld(name, "/usr/bin:" + value + ":/bin") is True
+
+
+def test_f5_such_a_path_reaches_the_job(box, monkeypatch):
+    monkeypatch.setenv("PATH", os.environ["PATH"] + ":" + PLACES[0])
+    out = run("gate", "run", str(box.path), "--", "/usr/bin/env")[1]
+    log = (gate.entry_dir(box.root, out.split()[1]) / "log").read_text()
+    assert "PATH" in {ln.split("=", 1)[0] for ln in log.splitlines()}
+
+
+def test_f7_the_words_say_of_the_environment():
+    doc = " ".join(gate.__doc__.split())
+    assert "no file of the state root holds one of the environment" in doc
+    assert "a command's own words are kept as typed" in doc
+    helped = " ".join(run("gate", "--help")[1].split())
+    assert "no value of the environment; a command's own words are kept" in helped
+
+
+@pytest.mark.parametrize("value", ["AGE-SECRET-" + "KEY-PQ-1" + "Q" * 60,
+                                   "x\nAGE-SECRET-" + "KEY-PQ-1" + "Q" * 60])
+def test_f8_an_age_key_of_the_post_quantum_form(value):
+    assert gate.withheld("SOPS_AGE_KEY", value) is True
+
+
+@pytest.mark.parametrize("before", ["\\n", "\\r", "\\t", "%3D", "%3d", "%0A", "%26", "%20", "%09",
+                                    '{"t":"a\\n', "t%3D"])
+@pytest.mark.parametrize("token", [GHP, "github" + "_pat_" + A40, "sk-" + "ant-api03-" + A40,
+                                   "xox" + "b-123456789012-x", "AK" + "IA" + "Z" * 16,
+                                   "AGE-SECRET-" + "KEY-1" + "Q" * 20])
+def test_f9_a_token_after_an_escape(before, token):
+    assert gate.withheld("BLOB", before + token) is True
+
+
+@pytest.mark.parametrize("before", ["n", "\\x", "\\nn", "%3", "%G0", "%3Dq", "3D", "x"])
+def test_f9_a_letter_that_is_no_escapes_still_hides_the_word(before):
+    assert gate.withheld("BLOB", before + "sk-" + "ant-farm-of-many-things") is False
+
+
+@pytest.mark.parametrize("name", [
+    "PGPASSWORD", "SSHPASS", "OP_SESSION_made", "OP_SESSION_", "GH_PAT", "NPM_AUTHTOKEN", "gh_pat",
+    "GH_TOKEN2", "TOKEN2", "APP_SECRET01", "a_password3", "A_CREDENTIALS9", "A_APIKEY2"])
+def test_o1_a_name_that_is_withheld(name):
+    assert gate.withheld(name) is True
+
+
+@pytest.mark.parametrize("name", [
+    "PGPASSFILE", "PGPASSWORD_FILE", "OP_SESSION_A_DIR", "OP_SESSION", "MY_PGPASSWORD", "GH_PATH",
+    "PAT", "A_PAT", "AUTHTOKEN", "SSHPASSWD2X", "APP_SECRETS", "ENCRYPTION_KEY", "API_KEY2",
+    "TOKEN2_A", "GH_TOKEN2X", "GH_2TOKEN", "TOKENS2", "DB_PASS2", "MYTOKEN2", "SHA256", "2", "A_2"])
+def test_o1_nothing_else(name):
+    assert gate.withheld(name) is False
