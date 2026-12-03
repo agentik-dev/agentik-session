@@ -221,8 +221,8 @@ def test_1_an_unbounded_first_wait_is_not_recorded_where_refused():
 
 def test_1_the_main_thread_is_never_told():
     _session("refuse")
-    for cmd, background, _ in REFUSED:
-        assert call(cmd, agent=None, background=background)[1] == {}
+    for cmd, _, _ in REFUSED:      # mw1: in the background; a foreground wait is test_mw1's
+        assert call(cmd, agent=None, background=True)[1] == {}
 
 
 def test_1_a_fault_passes_unsaid(monkeypatch):
