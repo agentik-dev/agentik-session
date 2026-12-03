@@ -379,7 +379,8 @@ def test_f1_a_job_that_runs_git_is_green(counted):
 
 def test_f1_a_check_is_queued_and_green(counted):
     rec = counted.record(counted.check())
-    assert (rec["exit"], rec["clean"]) == (0, True) and not set(rec["env"]) & set(group(PLAIN, PLAIN))
+    assert (rec["exit"], rec["clean"]) == (0, True)
+    assert not set(rec["env"]) & set(group(PLAIN, PLAIN))
     held_nowhere(counted.root, (GHP, HEADER[1]))
 
 
