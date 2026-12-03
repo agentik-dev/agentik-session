@@ -73,7 +73,8 @@ def test_g1_a_name_that_stays(name):
     assert gate.withheld(name, "/usr/bin:/bin") is False and gate.withheld(name) is False
 
 
-URL = "://made"                     # a URL's middle, so no line of this file holds a login
+AT = chr(64)                        # put in by hand, so no line of this file reads as an address
+URL = "://made"
 
 
 @pytest.mark.parametrize("value", [
@@ -81,8 +82,8 @@ URL = "://made"                     # a URL's middle, so no line of this file ho
     "gh" + "s_12345_eyJ0.eyJp.c2ln" + A40, "sk-" + "ant-api03-" + A40, "xox" + "b-123456789012-x",
     "AK" + "IA" + "Z" * 16, "-----BEGIN " + "OPENSSH PRIVATE KEY-----\nx",
     "-----BEGIN " + "PRIVATE KEY-----", "-----BEGIN " + "PGP PRIVATE KEY BLOCK-----",
-    "https" + URL + ":pw@example.invalid/x", "redis" + "://:pw@example.invalid",
-    "a,postgres" + URL + ":p@w@db.invalid/x b", "Bearer gh" + "p_" + A40,
+    "https" + URL + ":pw" + AT + "example.invalid/x", "redis" + "://:pw" + AT + "example.invalid",
+    "a,postgres" + URL + ":p" + AT + "w" + AT + "db.invalid/x b", "Bearer gh" + "p_" + A40,
     "AGE-SECRET-" + "KEY-1" + "Q" * 20])
 def test_g1_a_value_of_a_known_shape(value):
     for name in ("INNOCENT", "A_FILE", "PATH", "SOPS_AGE_KEY"):
@@ -91,8 +92,10 @@ def test_g1_a_value_of_a_known_shape(value):
 
 @pytest.mark.parametrize("value", [
     "", "/usr/bin:/bin", "ghp_", "ghp_short", "ghostly_" + A40, "task-" + "ant-farm-of-things",
-    "https://example.invalid:8080/a@b", "https://example.invalid/a:b@c", "git@example.invalid:x/y",
-    "ssh://git@example.invalid:22/x", "https://user@example.invalid", "-----BEGIN CERTIFICATE-----",
+    "https://example.invalid:8080/a" + AT + "b", "https://example.invalid/a:b" + AT + "c",
+    "git" + AT + "example.invalid:x/y",
+    "ssh://git" + AT + "example.invalid:22/x", "https://user" + AT + "example.invalid",
+    "-----BEGIN CERTIFICATE-----",
     "AKIA", "xoxo-hugs", 7, None])
 def test_g1_a_value_that_stays(value):
     assert gate.withheld("INNOCENT", value) is False

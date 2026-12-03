@@ -12,12 +12,8 @@ and minutes, then the runner's pid or `runner: none`. A running or queued line
 ends `; est <m> min` when its repo has three greens or more of the same command
 (`make check` beside `make check`, never a stamp's or an install's): the median of
 its last five. Exit 124 is the wall's cut, 125 a runner that died, 126 a lock held
-past the wall. A result keeps the repo's `head` and `key`.
-
-To read one entry, run `agentik-session gate show <id>`, never the queue's file: it prints a
-queued or running entry as JSON with its environment's names and no value, the names
-`withheld` from it (a secret's name, or a value of a token's shape: the job runs without
-them) and the folder's `head` now. A done job prints its result; an unknown id exits 2.
+past the wall. A result keeps `head` and `key`. Never open a queue file: `gate show <id>` prints
+its JSON, the environment's names alone, those `withheld` (the job runs without them) and `head`.
 
 Queue a gate through Bash, not here: `agentik-session gate run <repo> -- <command>`, or a
 check a landing of that tree takes, `gate run <worktree> --check` (`gate land --fresh` runs
