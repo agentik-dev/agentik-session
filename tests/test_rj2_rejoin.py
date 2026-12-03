@@ -359,6 +359,16 @@ def test_a3_a_sitting_the_launcher_went_on_holding_is_rejoined(line, how):
     assert fx.procs[0].argv[1:3] == ["--resume", sid], said
 
 
+def test_a3_the_cap_is_read_at_the_stop(line):
+    """Two restarts in the 24 hours before the stop held it; a day on they count no more."""
+    sid = line.lost(flags=["--floor", "0", "--cap", "2"])
+    for h in (20, 22):
+        ledger.append_chain(_state(), {"kind": "restart", "chain": "c1", "at": time.strftime(
+            "%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(T0 - h * 3600))})
+    closed(sid, line.desk, T0 + 50)
+    assert line.rejoin(sid, at=T0 + 10 * 3600, plans=[[end(1)]])[2].procs
+
+
 def test_a3_with_no_stop_line_the_floor_is_read_now(line):
     sid = line.lost(flags=["--floor", "600"])
     closed(sid, line.desk, T0 + 50)
@@ -659,11 +669,32 @@ def test_a4_a_resume_that_does_not_start(line):
 
 def test_a4_a_hangup_in_the_rejoined_window_can_be_rejoined_again(line):
     sid = line.lost()
-    rc, said, fx = line.rejoin(sid, plans=[[hup(line.desk), end(9)]])
+    rc, said, fx = line.rejoin(sid, plans=[[(1, hup(line.desk)[1]), end(3)]])
     assert "ended after" not in said and _lines("stop")[-1]["reason"] == "hangup"
     (home() / "launcher.json").write_text(json.dumps(DEAD))
     rc, said, fx = line.rejoin(at=T0 + 4000)
     assert rc == 0 and fx.procs[0].argv[1:3] == ["--resume", sid] and len(_lines("rejoin")) == 2
+
+
+def test_a4_a_rejoin_killed_outright_has_no_stop_line(line):
+    """The stop of the launch before it is the same sitting's, and not its own."""
+    sid = line.lost()
+    line.rejoin(sid)
+    (home() / "launcher.json").write_text(json.dumps(DEAD))
+    rows = ledger.path(_state()).read_text().splitlines()
+    assert json.loads(rows[-1])["kind"] == "stop"
+    ledger.path(_state()).write_text("".join(l + "\n" for l in rows[:-1]))
+    rc, said, fx = line.rejoin()
+    assert rc == 2 and f"c1: no stop line: agentik session run --rejoin {sid}" in said
+    assert "(no stop line)" in line.rejoin(sid)[1]
+
+
+def test_a4_the_saved_start_is_kept_but_for_its_launch(line):
+    sid = line.lost(flags=["--cap", "3", "--floor", "0"])
+    edit("start.json", names={"RJ2_NAME": "v"})
+    was = doc("start.json")
+    line.rejoin(sid)
+    assert doc("start.json") == {**was, "launched": T0 + 3600} and was["launched"] < T0 + 60
 
 
 def test_a4_a_stop_file_of_the_old_launch_is_ignored(line):
