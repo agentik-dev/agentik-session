@@ -2049,12 +2049,47 @@ def run_defaults(cwd, env, claude_args) -> tuple:
     return out, added, swallow
 
 
+def _rejoin(args) -> int:
+    """`agentik session run --rejoin [SID]` (packet rj2-rejoin, design/43 items 4 to 9): the
+    chain's saved start, its one first start a resume of the sitting its window closed on.
+    Every refusal exits 2 and starts nothing."""
+    from . import chain
+    name = f"{RUN}: --rejoin"
+    if args.claude_args or args.dry_run or any(
+            getattr(args, k) is not None for k in ("chain", "cap", "floor", "settle")):
+        _die(f"{name} takes a session id alone: what the chain runs is what was saved", 2)
+    if not chain.on_tty():
+        _die(f"{name}: stdin or stdout is not a terminal; run it at a terminal", 2)
+    env = dict(os.environ)
+    why = chain.refusal([], env)
+    if why:
+        _die(f"{name}: {why}", 2)
+    cwd, state, fx = os.getcwd(), resolver.state_dir(env), chain.Effects()
+    try:
+        got = chain.rejoin_find(state, None if args.rejoin is True else args.rejoin, cwd, env, fx)
+    except chain.Refused as e:
+        _die(f"{name}: {e}", 2)
+    start = got.start
+    env = got.env(env)                          # item 7: before the guards resolve
+    if start["profile"] is None:
+        os.environ.pop("CLAUDE_SESSION_PROFILE", None)
+    else:
+        os.environ["CLAUDE_SESSION_PROFILE"] = start["profile"]
+    return chain.Chain(got.name, start["args"], state, fx,
+                       lambda: chain.run_guards(cwd, env, start["flags"]),
+                       argv=start["argv"], names={k: str(v) for k, v in start["names"].items()},
+                       again=(start["args_again"], start["argv_again"]),
+                       flags=start["flags"], rejoin=got).run()
+
+
 def cmd_run(args, extra_env=None) -> int:
     """`agentik session run`: start claude, and restart it at each confirmed RESPAWN
     close (respawn-r1 §3). Every refusal before the first start exits 2 with one line.
     `extra_env` (packet sr1a-review-profile A4), names the dry line shows and the chain's
     every start carries; None, as `run` itself passes, changes nothing."""
     from . import chain
+    if getattr(args, "rejoin", None) is not None:
+        return _rejoin(args)
     env = dict(os.environ)
     flags = {k: _respawn_flag(k, getattr(args, k)) for k in resolver.RESPAWN_KEYS
              if getattr(args, k, None) is not None}       # nw6b: hold_max has no flag
@@ -3204,6 +3239,10 @@ def build_parser() -> argparse.ArgumentParser:
                                      "claude's")
     rn.add_argument("-n", "--dry-run", action="store_true",
                     help="print the first start's command instead of starting the chain")
+    rn.add_argument("--rejoin", nargs="?", const=True, metavar="SID",
+                    help="alone: resume the sitting a closed window left, under its chain's "
+                         "saved start (default: the chain of this folder that stopped last, "
+                         "within 24 h)")
     rn.add_argument("--chain", metavar="NAME",
                     help="the chain's name (default: <cwd name>-<profile or none>)")
     rn.add_argument("--cap", metavar="N", help="restarts in any 24 h (respawn.cap)")
