@@ -118,6 +118,18 @@ F1 = [f"source /dev/stdin <<< '{L}'", f"bash /dev/stdin <<< '{L}'", f". /dev/std
       f"python3 - <<'EOF'\nimport os; os.system('{L}')\nEOF",
       f"python3 <<< \"import os; os.system('{L}')\"",
       f"cat <<'EOF' | python3\nimport os; os.system('{L}')\nEOF"]
+F2 = [f"perl -e 'system(\"{L}\")'", f"node -e \"require('child_process').execSync('{L}')\"",
+      f"osascript -e 'do shell script \"{L}\"'", f"git -c alias.x='!{L}' x",
+      f"make -f /dev/stdin <<'EOF'\nx:\n\t{L}\nEOF", f"ruby -e 'system(\"{L}\")'",
+      f"awk 'BEGIN {{ system(\"{L}\") }}'", f"echo '{L}' | xargs -I{{}} sh -c {{}}",
+      f"env -S '{L}'", f"timeout 9 perl -e 'system(\"{L}\")'"]
+
+
 @pytest.mark.parametrize("cmd", F1)
 def test_ux1_f1_a_text_run_from_input_is_refused(cmd):
+    assert hooks._helper_charter(_helper(cmd)) is True, cmd
+
+
+@pytest.mark.parametrize("cmd", F2)
+def test_ux1_f2_a_text_another_runner_runs_is_refused(cmd):
     assert hooks._helper_charter(_helper(cmd)) is True, cmd

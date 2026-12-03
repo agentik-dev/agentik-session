@@ -78,7 +78,11 @@ _LAUNCHER_NAMES = frozenset({"agentik-session", "claude-session", "claude_sessio
 # ux1 fix of review 1 (F1, F2): the commands that run text the reader does not see, by base name:
 # a shell (unless the reader read its `-c` text), `source`, an interpreter, a runner of commands.
 _TEXT_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "mksh", "fish", "csh", "tcsh"})
-_TEXT_RUNNERS = frozenset({"source", ".", "eval"})
+_TEXT_RUNNERS = frozenset({"source", ".", "eval", "xargs", "parallel", "watch", "make", "gmake",
+                           "osascript", "awk", "gawk", "nawk", "mawk", "deno", "bun", "tclsh",
+                           "wish", "expect", "rscript", "julia", "swift", "pwsh", "irb", "ssh",
+                           "script", "tmux", "screen", "nodejs", "jshell", "guile", "racket"})
+_TEXT_INTERP = re.compile(r"(?:python|pypy|perl|ruby|php|lua|luajit|node)[0-9.]*\Z")
 
 
 class _HelperCharter:
@@ -145,7 +149,7 @@ class _HelperCharter:
         name, args = c.name.lower(), c.args
 
         def runner(b: str) -> bool:
-            return b in _TEXT_SHELLS or b in _TEXT_RUNNERS
+            return b in _TEXT_SHELLS or b in _TEXT_RUNNERS or bool(_TEXT_INTERP.match(b))
         if name in _TEXT_SHELLS:                        # only the `-c` text the reader read;
             how, k = shellreader._script(args)          # never the input or a file, which may
             if not (how == "c" and k is not None and name in shellreader._SHELLS5):
@@ -156,7 +160,16 @@ class _HelperCharter:
                 return True                             # input, or another file
         elif runner(name) or lineguard._veiled(c.name):
             return True
-        return False
+        elif name == "git" and any(a in ("-c", "--config-env") or a.startswith("--config-env=")
+                                   or a.lower().startswith("alias.") for a in args):
+            return True                                 # `git -c alias.x='!...' x`
+        elif name == "env" and any(a.startswith("-S") or a.startswith("--split-string")
+                                   for a in args):
+            return True
+        if name in lineguard._PRINTERS:
+            return False
+        return any(not any(ch.isspace() for ch in a) and runner(os.path.basename(a).lower())
+                   for a in args)                       # `timeout 9 perl -e`, `xargs sh -c`
 
     def _command(self, c, mentions) -> bool:
         """Whether one command is the launcher's `charter` with a writing verb."""

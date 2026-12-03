@@ -746,8 +746,9 @@ prompt cache's lifetime.
   read through, a first-level `bash -c` too) with any word but `check`, `show`, `-h` or
   `--help` right after `charter`, flags included, whatever the posture. It reads the line's
   commands (packet ux1-charter-reads), so a grep, `sed` or `wc` that only names the words
-  passes; a part it cannot read (`eval`, a python `-c`, a line past 64 KB) is judged by its
-  text: write the charter by hand (a helper's charter calls are
+  passes. A line that holds a text the reader does not see run (a shell, `source` or python
+  fed its input or a file, `eval`, `<(...)`, a perl, node or osascript `-e`, `awk`, `git -c`,
+  `make`, `xargs`, `env -S`, a line past 64 KB) is judged by its text: write the charter by hand (a helper's charter calls are
   `charter check <file>` and `charter show`, the verb first), and put a probe's own call in a script file. With hooks off, `charter open` refuses, exit 2 and
   nothing written, to move the record off a charter still open in the same directory: close
   it, open in a worktree, or take it on purpose with `charter open --replace`; a bare close
