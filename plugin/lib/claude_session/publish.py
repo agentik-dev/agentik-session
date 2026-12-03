@@ -62,11 +62,14 @@ its key, its worktree, S's tree and that worktree's branch, as a kept check read
 newer result whose exit is not 0 of a `make check` (the form above) or a `--check` job in any
 folder whose own `tree` is S's or whose head's tree, read here, is. A merge of the record's
 `head` is no proof, though its tree is the same: `make check` reads the first-parent line, so
-its verdict is the commit's and never the tree's alone (review 2's ruling). Build 2 (review 1)
+its verdict is the commit's and never the tree's alone (review 2's ruling). Packet
+pp1-publish-proof, R1 (n461): the record's `head` may also be a commit of S's tree whose
+parents are S's, in order (`same_line`), so its first-parent line is S's: a record of a merge
+with main's first-parent line, as the merge has it, proves that merge made again by hand. Build 2 (review 1)
 adds two: an `ended` after now is no proof (R2), and the record's job result holds exit 0
 (R3). `run_check` alone writes that record, so no command is
 compared; its `worktree` and `links` are not, since the tree is what is proved. The note is
-`the check record <id> of main's tree, main's head its checked head`. A read that fails is no
+`the check record <id> of main's tree, main's head its checked head` (`... of its checked head's tree and parents` under R1's second form). A read that fails is no
 proof.
 With none, the note gives the line that makes one, `agentik session gate run <repo> -- make
 check` on a clean main, none of those four names set; this verb never queues it.
@@ -289,6 +292,25 @@ def main_red(root, gid, repo, s, want):
     return None
 
 
+def same_line(repo, head, s):
+    """pp1 R1 (n461): `head` is a commit of S's tree whose parents are S's, in order, so its
+    first-parent line is S's and so is every second parent: `make check` reads the two alike.
+    A branch head's record is no proof of its `--no-ff` merge, whose parents are not its own;
+    a record of a merge with main's first-parent line, as the merge has it, is. Read from git
+    (a commit's parents are part of its name); a read that fails is False."""
+    if not (isinstance(head, str) and FULL.match(head)):
+        return False
+    lines = []
+    for rev in (head, s):
+        code, out = land.read(repo, "rev-list", "--parents", "-n", "1", rev)
+        words = out.split() if code == 0 else []
+        if len(words) < 2 or words[0] != rev:
+            return False
+        lines.append(words[1:])
+    tree = _tree(repo, s)
+    return lines[0] == lines[1] and tree is not None and _tree(repo, head) == tree
+
+
 def record_proves(root, repo, s):
     """A check record of S's tree proves S: see the docstring's `proof`. Its note's text, or
     None; a read that fails is no proof."""
@@ -311,7 +333,8 @@ def record_proves(root, repo, s):
                 and isinstance(where, str) and where and isinstance(env, dict)):
             return None
         # Build 3, S1 (review 2, F1): S is the record's head; a merge of it is no proof.
-        if head != s:
+        # pp1 R1 (n461): or a commit of S's tree and S's parents, in order (`same_line`).
+        if head != s and not same_line(repo, head, s):
             return None
         # Build 2, R3: the record's own job result holds exit 0, and `make_env` empty (P5).
         doc = gate._load(gate.result_path(root, gid))
@@ -323,7 +346,8 @@ def record_proves(root, repo, s):
         if land.newer_red(root, gid, key, where, want, gate._branch(where) or "") \
                 or main_red(root, gid, repo, s, want):
             return None
-        return "the check record %s of main's tree, main's head its checked head" % gid
+        return ("the check record %s of main's tree, main's head %s" % (
+            gid, "its checked head" if head == s else "of its checked head's tree and parents"))
     except Exception:                                   # noqa: BLE001 - then no proof
         return None
 
