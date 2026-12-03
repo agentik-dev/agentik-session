@@ -749,8 +749,9 @@ prompt cache's lifetime.
   command in it is a read of a closed list (`grep`, `egrep`, `fgrep`, `rg`, `git` `grep`, `log`,
   `show`, `diff` or `status`, `sed -n` printing only, `cat`, `head`, `tail`, `wc`, `ls`, `find`
   with no `-exec`, `-ok` or `-delete`, `du`, `file`, `stat`, `sort`, `uniq`, `cut`, `tr`, `echo`,
-  `printf`, and `charter check`, `show`, `-h` or `--help`), run by its own name, with no
-  `$` and no backtick anywhere, no `<(...)`, heredoc, here-string, paren, assignment or wrapper
+  `printf`, and `charter check`, `show`, `-h` or `--help`), run by its own name with only the
+  flags the list knows for it (no output path or writer flag: `uniq` one operand, no `sort -o`,
+  `printf -v`, `git grep -O` or `rg --pre`), with no `$` and no backtick anywhere, no `<(...)`, heredoc, here-string, paren, assignment or wrapper
   before a command, and no write but to /dev/null. Any other line, and one past 64 KB, is judged by its
   text: write the charter by hand (a helper's charter calls are
   `charter check <file>` and `charter show`, the verb first), and put a probe's own call in a script file. With hooks off, `charter open` refuses, exit 2 and

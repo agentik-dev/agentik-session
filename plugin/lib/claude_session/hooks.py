@@ -84,8 +84,125 @@ READ_COMMANDS = frozenset({"grep", "egrep", "fgrep", "rg", "sed", "cat", "head",
                            "echo", "printf", "git"})
 READ_GIT = frozenset({"grep", "log", "show", "diff", "status"})
 _HIDDEN = re.compile(r"`|\$[({]|[<>=]\(|<<")     # a substitution, `<(`, zsh's `=(`, a heredoc
-_FIND_RUNS = frozenset({"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0",
-                        "-fprintf", "-fls"})
+# Fix of review 3, F2: the flags each listed command may take, a closed table; a flag it does not
+# know, a writer flag or an output path keeps the pin's text rule. Each row: the short flags
+# alone, the short flags that take a value (the rest of the word, else the next word), the short
+# flags that take a value only glued, the long flags alone (an `=value` allowed), and the long
+# flags that take the next word when not glued with `=`. Off it on purpose: `sort -o`, `-T`,
+# `--output`, `--compress-program`; `printf -v`; `git grep -O`, `--open-files-in-pager`; `rg
+# --pre`, `--pre-glob`, `-z`, `--hostname-bin`; `git --output`, `--ext-diff`, `--textconv`;
+# `file -C`; `find -exec`, `-ok`, `-delete`, `-fprint`, `-fls`.
+_DIGITS = "0123456789"
+_GREP_FLAGS = ("abcEFGHhIiLlnOopqRrSsUVvwxZz" + _DIGITS, "ABCDdefm", "",
+               frozenset({"--count", "--files-with-matches", "--files-without-match",
+                          "--fixed-strings", "--extended-regexp", "--basic-regexp",
+                          "--perl-regexp", "--ignore-case", "--no-ignore-case", "--invert-match",
+                          "--word-regexp", "--line-regexp", "--no-filename", "--with-filename",
+                          "--line-number", "--only-matching", "--quiet", "--silent",
+                          "--recursive", "--dereference-recursive", "--null", "--null-data",
+                          "--text", "--byte-offset", "--line-buffered", "--no-messages",
+                          "--initial-tab", "--color", "--colour"}),
+               frozenset({"--regexp", "--file", "--max-count", "--context", "--after-context",
+                          "--before-context", "--include", "--exclude", "--exclude-dir",
+                          "--binary-files", "--label", "--devices", "--directories"}))
+_DIFF_LONG = frozenset({
+    "--patch", "--no-patch", "--stat", "--shortstat", "--numstat", "--name-only", "--name-status",
+    "--summary", "--raw", "--oneline", "--graph", "--decorate", "--no-decorate", "--all",
+    "--reverse", "--no-merges", "--merges", "--first-parent", "--abbrev-commit",
+    "--no-abbrev-commit", "--abbrev", "--color", "--no-color", "--word-diff", "--color-words",
+    "--ignore-all-space", "--ignore-space-change", "--ignore-blank-lines", "--ignore-cr-at-eol",
+    "--no-renames", "--find-renames", "--find-copies", "--cached", "--staged", "--exit-code",
+    "--quiet", "--check", "--relative", "--no-ext-diff", "--no-textconv", "--follow",
+    "--full-history", "--date-order", "--topo-order", "--left-right", "--cherry-pick",
+    "--boundary", "--source", "--regexp-ignore-case", "--all-match", "--invert-grep",
+    "--pickaxe-all", "--pickaxe-regex", "--no-prefix", "--minimal", "--patience", "--histogram",
+    "--full-index", "--dirstat", "--compact-summary", "--mailmap", "--no-mailmap", "--no-notes",
+    "--function-context", "--no-walk", "--simplify-by-decoration", "--ancestry-path", "--cc",
+    "--extended-regexp", "--fixed-strings", "--perl-regexp", "--name-rev"})
+_DIFF_VAL = frozenset({"--max-count", "--unified", "--format", "--pretty", "--since", "--until",
+                       "--after", "--before", "--author", "--committer", "--grep", "--date",
+                       "--diff-filter", "--skip", "--diff-algorithm", "--word-diff-regex",
+                       "--encoding", "--diff-merges"})
+_GIT_FLAGS = {
+    "log": ("pusRabwqWtcmiEFP" + _DIGITS, "nSGUL", "MCB", _DIFF_LONG, _DIFF_VAL),
+    "show": ("pusRabwqWtcmiEFP", "SGU", "MCB", _DIFF_LONG, _DIFF_VAL),
+    "diff": ("pusRabwqWzt", "SGU", "MCB", _DIFF_LONG, _DIFF_VAL),
+    "status": ("sbvz", "", "u", frozenset({
+        "--short", "--branch", "--porcelain", "--long", "--verbose", "--ignored", "--no-renames",
+        "--renames", "--show-stash", "--ahead-behind", "--no-ahead-behind", "--untracked-files",
+        "--ignore-submodules", "--column", "--no-column"}), frozenset()),
+    "grep": ("nlLciwvEFGPhHIoqazWp" + _DIGITS, "efABCm", "", frozenset({
+        "--and", "--or", "--not", "--all-match", "--name-only", "--files-with-matches",
+        "--files-without-match", "--count", "--line-number", "--column", "--cached",
+        "--untracked", "--no-index", "--heading", "--break", "--full-name", "--ignore-case",
+        "--word-regexp", "--invert-match", "--extended-regexp", "--fixed-strings",
+        "--basic-regexp", "--perl-regexp", "--only-matching", "--quiet", "--text", "--null",
+        "--show-function", "--function-context", "--recursive", "--no-recursive",
+        "--exclude-standard", "--no-exclude-standard", "--color", "--no-color"}),
+        frozenset({"--max-depth", "--threads", "--context", "--after-context",
+                   "--before-context", "--max-count"})),
+}
+_FLAGS = {
+    "grep": _GREP_FLAGS, "egrep": _GREP_FLAGS, "fgrep": _GREP_FLAGS,
+    "rg": ("abcFHhIiLlnNopPqsSuUvwx0.", "ABCdEefgjmMrtT", "", frozenset({
+        "--count", "--count-matches", "--files", "--files-with-matches", "--files-without-match",
+        "--fixed-strings", "--hidden", "--no-ignore", "--no-ignore-vcs", "--no-ignore-parent",
+        "--no-ignore-dot", "--no-ignore-global", "--ignore-case", "--smart-case",
+        "--case-sensitive", "--invert-match", "--word-regexp", "--line-regexp", "--line-number",
+        "--no-line-number", "--no-filename", "--with-filename", "--heading", "--no-heading",
+        "--only-matching", "--quiet", "--json", "--vimgrep", "--stats", "--multiline", "--pcre2",
+        "--follow", "--null", "--text", "--trim", "--unrestricted", "--column", "--no-messages",
+        "--no-config", "--one-file-system", "--byte-offset", "--passthru", "--pretty",
+        "--type-list", "--color"}), frozenset({
+        "--regexp", "--file", "--glob", "--iglob", "--type", "--type-not", "--max-count",
+        "--max-columns", "--replace", "--max-depth", "--threads", "--context", "--after-context",
+        "--before-context", "--sort", "--sortr", "--encoding", "--max-filesize"})),
+    "cat": ("benstuvAET", "", "", frozenset({
+        "--number", "--number-nonblank", "--squeeze-blank", "--show-all", "--show-ends",
+        "--show-tabs", "--show-nonprinting"}), frozenset()),
+    "head": ("qv" + _DIGITS, "nc", "", frozenset({"--quiet", "--silent", "--verbose"}),
+             frozenset({"--lines", "--bytes"})),
+    "tail": ("fFqrv" + _DIGITS, "ncb", "", frozenset({"--quiet", "--silent", "--verbose",
+                                                     "--follow"}),
+             frozenset({"--lines", "--bytes"})),
+    "wc": ("lwcmL", "", "", frozenset({"--lines", "--words", "--bytes", "--chars",
+                                       "--max-line-length"}), frozenset()),
+    "ls": ("1aAbBcCdeFfgGhHiklLmnOopqrRsStTuUvwx@%,", "", "", frozenset({
+        "--all", "--almost-all", "--color", "--human-readable", "--classify", "--directory",
+        "--recursive", "--reverse", "--size", "--inode"}), frozenset()),
+    "du": ("AacghHkLlmnPrsx0", "dIt", "", frozenset({
+        "--summarize", "--human-readable", "--all", "--apparent-size", "--total",
+        "--one-file-system", "--dereference", "--bytes", "--si"}), frozenset({"--max-depth"})),
+    "file": ("bcdhiIkLlnNprsSzZ0", "eFmMP", "", frozenset({
+        "--brief", "--mime", "--mime-type", "--mime-encoding", "--dereference",
+        "--no-dereference", "--keep-going", "--raw", "--special-files", "--uncompress",
+        "--no-pad", "--print0"}), frozenset({"--magic-file", "--separator", "--exclude",
+                                             "--parameter"})),
+    "stat": ("FHLlnqrsx", "cft", "", frozenset({"--dereference", "--terse", "--file-system"}),
+             frozenset({"--format", "--printf"})),
+    "sort": ("bdfghiMnrRsucCmVz", "ktS", "", frozenset({
+        "--reverse", "--numeric-sort", "--general-numeric-sort", "--human-numeric-sort",
+        "--month-sort", "--version-sort", "--unique", "--ignore-case", "--ignore-leading-blanks",
+        "--dictionary-order", "--ignore-nonprinting", "--stable", "--check", "--merge",
+        "--random-sort", "--zero-terminated"}),
+             frozenset({"--key", "--field-separator", "--buffer-size", "--sort"})),
+    "uniq": ("cdDuiz", "fs", "", frozenset({
+        "--count", "--repeated", "--all-repeated", "--unique", "--ignore-case",
+        "--zero-terminated"}), frozenset({"--skip-fields", "--skip-chars", "--check-chars"})),
+    "cut": ("nsw", "bcfd", "", frozenset({"--complement", "--only-delimited"}),
+            frozenset({"--bytes", "--characters", "--fields", "--delimiter"})),
+    "tr": ("cCdsu", "", "", frozenset({"--complement", "--delete", "--squeeze-repeats",
+                                      "--truncate-set1"}), frozenset()),
+}
+_FIND_ALONE = frozenset({"-print", "-print0", "-prune", "-not", "-o", "-a", "-and", "-or",
+                         "-empty", "-depth", "-nouser", "-nogroup", "-follow", "-xdev", "-mount",
+                         "-false", "-true", "-quit", "-readable", "-writable", "-executable",
+                         "-ls", "-L", "-H", "-P", "-E", "-X", "-x", "-s", "-d"})
+_FIND_VALUE = frozenset({"-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename",
+                         "-regex", "-iregex", "-type", "-xtype", "-maxdepth", "-mindepth",
+                         "-newer", "-newermt", "-mtime", "-mmin", "-atime", "-amin", "-ctime",
+                         "-cmin", "-Btime", "-Bmin", "-size", "-perm", "-user", "-group",
+                         "-samefile", "-links", "-inum", "-lname", "-ilname", "-f"})
 _SED_LONG = frozenset({"--quiet", "--silent", "--expression", "--regexp-extended", "--posix",
                        "--sandbox", "--debug", "--null-data", "--separate", "--unbuffered"})
 _SED_ADDR = re.compile(r"/(?:[^/\\\n]|\\.)*/|\\([^\n])(?:(?!\1)[^\\\n]|\\.)*\1")
@@ -174,28 +291,68 @@ class _HelperCharter:
             return True
         if word != name or name not in READ_COMMANDS:
             return False
-        short = [a for a in args if a.startswith("-") and not a.startswith("--")]
         if name == "git":
             globs, sub, rest = shellreader.git_words(args)
             return (sub in READ_GIT and all(o in ("-C", "--no-pager", "-P") for o, _ in globs)
-                    and not any(a.startswith(("--ou", "--op")) for a in rest)    # --output,
-                    and not (sub == "grep" and any(          # grep's -O / --open-files-in-pager
-                        "O" in a for a in rest if a.startswith("-") and not a.startswith("--"))))
+                    and _HelperCharter._flags(rest, _GIT_FLAGS[sub]) is not None)
         if name == "sed":
             return _HelperCharter._sed_read(args)
-        if name == "find":
-            return not any(a in _FIND_RUNS for a in args)
-        if name == "rg":
-            return not any(a.startswith(("--pre", "--hostname-bin")) for a in args)
-        if name == "sort":                              # -o, --output, --compress-program
-            return not any(a.startswith(("--o", "--co")) for a in args) and \
-                not any("o" in a for a in short)
-        if name == "uniq":                              # a second operand is a file it writes
-            return sum(1 for a in args if a == "-" or not a.startswith("-")) <= 1
-        if name == "file":                              # -C, --compile writes a magic file
-            return not any(a.startswith("--co") for a in args) and \
-                not any("C" in a for a in short)
-        return True
+        if name == "find":                              # each primary known; a value skipped
+            i = 0
+            while i < len(args):
+                a, i = args[i], i + 1
+                if a.startswith("-"):
+                    if a in _FIND_VALUE:
+                        i += 1
+                    elif a not in _FIND_ALONE:
+                        return False
+            return True
+        if name == "echo":                              # its leading -n, -e, -E alone
+            for a in args:
+                if not a.startswith("-") or a == "-":
+                    break
+                if set(a[1:]) - set("neE"):
+                    return False
+            return True
+        if name == "printf":                            # no flag: no -v (F2)
+            return not args or not args[0].startswith("-") or args[0] == "--"
+        ops = _HelperCharter._flags(args, _FLAGS[name], name == "uniq")
+        if name == "uniq":                              # one operand, its input: a second is
+            return ops is not None and ops <= 1         # the file it writes (F2)
+        return ops is not None
+
+    @staticmethod
+    def _flags(args: list, spec: tuple, first_ends: bool = False):
+        """Fix of review 3, F2: the count of operands when every flag of `args` is one `spec`
+        knows (`_FLAGS`), else None. Options are read up to `--` (and, with `first_ends`, up to
+        the first operand, as BSD getopt reads: every word after it is an operand)."""
+        short, value, glued, long, long_value = spec
+        i, ops, n = 0, 0, len(args)
+        while i < n:
+            a, i = args[i], i + 1
+            if a == "--":
+                return ops + n - i
+            if a == "-" or not a.startswith("-"):
+                if first_ends:
+                    return ops + n - i + 1
+                ops += 1
+                continue
+            if a.startswith("--"):
+                key, eq, _ = a.partition("=")
+                if key in long_value:
+                    i += 0 if eq else 1
+                elif key not in long:
+                    return None
+                continue
+            for j, ch in enumerate(a[1:], 2):
+                if ch in glued:
+                    break
+                if ch in value:
+                    i += 0 if a[j:] else 1
+                    break
+                if ch not in short:
+                    return None
+        return ops
 
     @staticmethod
     def _sed_read(args: list) -> bool:

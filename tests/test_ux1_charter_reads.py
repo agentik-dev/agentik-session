@@ -232,3 +232,46 @@ R3F1 = [f"echo '{L}' | uniq - -z.sh; echo --pre=sh >/dev/null; rg $_ {WORD} ./-z
 def test_ux1_r3f1_a_dollar_or_backtick_keeps_the_text_rule(cmd):
     assert hooks._helper_charter(_helper(cmd)) is True, cmd
 
+
+R3F2 = [f"echo '{L}' | uniq - -x.sh", f"grep '{L}' RUNBOOK.md | uniq - -x.sh",
+        f"echo '{L}' | uniq -c - -x.sh", f"echo '{L}' | uniq -- - -x.sh",
+        f"grep '{L}' f | uniq f x", f"grep '{L}' f | uniq -c f -c",
+        f"grep '{L}' f | sort -o x", f"grep '{L}' f | sort -ro x", f"grep '{L}' f | sort -rox",
+        f"grep '{L}' f | sort --output=x", f"grep '{L}' f | sort --output x",
+        f"grep '{L}' f | sort --out=x", f"grep '{L}' f | sort --compress-program=sh",
+        f"grep '{L}' f | sort -T /tmp", f"printf -v PATH %s /tmp/e; grep '{L}' x",
+        f"printf -v HOME %s /tmp/e; git status; echo '{L}'", f"printf -vX '{L}'",
+        f"git grep -O '{L}' x", f"git grep -nO '{L}' x", f"git grep --open-files-in-pager '{L}' x",
+        f"git grep --open '{L}' x", f"grep --pre=sh '{L}' f", f"rg --pre sh '{L}' f",
+        f"rg --pre=sh '{L}' f", f"rg --pre-glob '*' '{L}' f", f"rg -z '{L}' f",
+        f"rg --search-zip '{L}' f", f"git diff --ext-diff; echo '{L}'",
+        f"git log --output=x; echo '{L}'", f"git show --textconv HEAD; echo '{L}'",
+        f"head --zz f; echo '{L}'", f"cat -Q f; grep '{L}' f", f"wc --files0-from=x; echo '{L}'",
+        f"file -C -m x; echo '{L}'", f"ls --hyperlink; echo '{L}'", f"du --zz .; echo '{L}'",
+        f"stat --zz f; echo '{L}'", f"cut --output-delimiter=x -f1 f; echo '{L}'",
+        f"tr --zz a b; echo '{L}'", f"echo -x '{L}'", f"find . -fprint x; echo '{L}'",
+        f"find . -zz; echo '{L}'", f"git status --zz; echo '{L}'", f"grep --zz '{L}' f",
+        f"egrep -Q '{L}' f", f"sed -n --zz 1p f; echo '{L}'"]
+
+
+@pytest.mark.parametrize("cmd", R3F2)
+def test_ux1_r3f2_a_writer_or_unknown_flag_keeps_the_text_rule(cmd):
+    assert hooks._helper_charter(_helper(cmd)) is True, cmd
+
+
+R3READS = [f"grep -n -A 3 -B2 -C1 -i -w -v -e '{L}' -E -F f", f"grep -rln --include='*.md' '{L}' .",
+           f"grep -c '{L}' f | sort -rn -k1,1 -t, | uniq -c", f"grep '{L}' f | sort -u | uniq",
+           f"grep '{L}' f | uniq -d -i - ", f"grep '{L}' f | head -5 | tail -n +2 | wc -lw",
+           f"grep '{L}' f | cut -d, -f1,2 | tr -d x | tr -s ' '", f"rg -n -i -g '*.md' -t md '{L}' .",
+           f"rg -l --hidden --no-ignore '{L}' .", f"git grep -n -i -e '{L}' -- '*.md'",
+           f"git log --oneline -3 --stat; echo '{L}'", f"git log -n 5 --format=%h; echo '{L}'",
+           f"git show --stat HEAD; echo '{L}'", f"git diff --name-only HEAD~1; echo '{L}'",
+           f"git status -sb; echo '{L}'", f"ls -la; ls -1; echo '{L}'", f"du -sh -d 1 .; echo '{L}'",
+           f"find . -type f -name '*.md' -maxdepth 2 -print; echo '{L}'", f"stat -f %z f; echo '{L}'",
+           f"file -b f; echo '{L}'", f"cat -n f; echo -n '{L}'", f"printf '%s\\n' '{L}'",
+           f"echo -e '{L}'", f"head -n 5 f; tail -20 f; echo '{L}'"]
+
+
+@pytest.mark.parametrize("cmd", R3READS)
+def test_ux1_r3_a_known_read_still_passes(cmd):
+    assert hooks._helper_charter(_helper(cmd)) is False, cmd
