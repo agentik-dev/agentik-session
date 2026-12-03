@@ -51,12 +51,12 @@ def key_of(co, profile=None):
 ON = "session:\n  lines: {wake: on}\n"
 
 
-def test_a4_shipped_off_in_every_profile_and_stated_by_the_defaults_alone(tmp_path):
+def test_a4_shipped_on_in_every_profile_and_stated_by_the_defaults_alone(tmp_path):
     defaults, profiles = resolver.load_profiles({"HOME": "/nonexistent"})
-    assert defaults["lines"] == {"wake": "off"}
+    assert defaults["lines"] == {"wake": "on"}
     assert [n for n, body in profiles.items() if "lines" in (body or {})] == []     # review 1, F1
     for name in profiles:
-        assert key_of(tmp_path, name) == {"wake": "off"}, name
+        assert key_of(tmp_path, name) == {"wake": "on"}, name
     assert plug._choices("lines.wake", None) == ["on", "off"] and plug.SUMMARIES["lines.wake"]
 
 
@@ -68,8 +68,8 @@ def test_a4_the_repo_s_file_the_local_one_and_the_user_s_hold_it(two):
     assert key_of(alpha) == {"wake": "off"}
     repo_file(alpha, ON, "config.local.yaml")
     assert key_of(alpha) == {"wake": "on"}
-    user_file("profiles:\n  frontier:\n    lines: {wake: on}\n")
-    assert key_of(beta, "frontier") == {"wake": "on"}
+    user_file("profiles:\n  frontier:\n    lines: {wake: off}\n")
+    assert key_of(beta, "frontier") == {"wake": "off"}
 
 
 @pytest.mark.parametrize("profile", ["frontier", "starter", "orchestrator", None])
@@ -77,12 +77,12 @@ def test_a4_the_user_s_defaults_turn_it_on_and_off_under_every_profile(two, monk
     """Review 1, F1: local, repo, the user's profile, the user's `defaults`, in that order."""
     alpha, beta = two
     name = profile or "starter"
-    user_file("defaults:\n  lines: {wake: on}\n")
-    assert key_of(alpha, profile) == {"wake": "on"}
+    user_file("defaults:\n  lines: {wake: off}\n")
+    assert key_of(alpha, profile) == {"wake": "off"}
     if profile:
         monkeypatch.setenv("CLAUDE_SESSION_PROFILE", profile)
     d, rc = plug.config_read(str(alpha), dict(os.environ), "lines.wake")
-    assert rc == 0 and d["settings"][0]["value"] == "on"
+    assert rc == 0 and d["settings"][0]["value"] == "off"
     user_file(f"defaults:\n  lines: {{wake: on}}\nprofiles:\n  {name}:\n    lines: {{wake: off}}\n")
     assert key_of(alpha, profile) == {"wake": "off"}
     repo_file(alpha, ON)
@@ -100,26 +100,26 @@ def test_a4_describe_gives_a_named_launch_no_row_of_its_own(two, monkeypatch):
     d, rc = plug.config_read(str(alpha), dict(os.environ), "lines.wake")
     [row] = d["settings"]
     assert rc == 0 and row["value"] == "on" == key_of(alpha, "frontier")["wake"]
-    assert row["source"]["layer"] == "repo" and row["default"] == "off"
+    assert row["source"]["layer"] == "repo" and row["default"] == "on"
     assert [v["layer"] for v in row["values"]] == ["default", "user", "repo"]
 
 
 def test_a4_a_named_launch_leaves_the_repo_s_word(two):
     alpha, beta = two
-    repo_file(alpha, ON)
-    assert key_of(alpha, "frontier") == {"wake": "on"}
-    user_file("profiles:\n  frontier:\n    lines: {wake: on}\n")
     repo_file(alpha, "session:\n  lines: {wake: off}\n")
     assert key_of(alpha, "frontier") == {"wake": "off"}
+    user_file("profiles:\n  frontier:\n    lines: {wake: off}\n")
+    repo_file(alpha, ON)
+    assert key_of(alpha, "frontier") == {"wake": "on"}
 
 
 def test_a4_describe_says_the_layer_that_holds(two, monkeypatch):
     alpha, beta = two
-    repo_file(alpha, ON)
+    repo_file(alpha, "session:\n  lines: {wake: off}\n")
     monkeypatch.setenv("CLAUDE_SESSION_PROFILE", "frontier")
     d, rc = plug.config_read(str(alpha), dict(os.environ), "lines.wake")
     [row] = d["settings"]
-    assert rc == 0 and row["value"] == "on" and "repo" in json.dumps(row), row
+    assert rc == 0 and row["value"] == "off" and "repo" in json.dumps(row), row
 
 
 @pytest.mark.parametrize("body,words", [
@@ -418,6 +418,8 @@ def test_a1_key_off_exits_0_at_once_and_writes_nothing(two, mine, body):
     alpha, beta = two
     if body:
         repo_file(alpha, body)
+    else:
+        user_file("defaults:\n  lines: {wake: off}\n")
     made_up(alpha, SID, NOW)
     text(alpha)
     c = Clock()
@@ -799,7 +801,7 @@ def test_a3_send_asks_the_key_by_the_files(two, held, capsys, monkeypatch):
     made_up(alpha, "s-1", time.time() - 3 * HOUR)
     monkeypatch.setenv("CLAUDE_SESSION_PROFILE", "orchestrator")
     held(alpha, "s-1")
-    assert told(capsys, alpha).endswith(": idle 3h, nothing will wake it")      # shipped off
+    assert told(capsys, alpha).endswith(": idle 3h, wake armed")      # shipped on
     repo_file(alpha, ON)
     assert told(capsys, alpha).endswith(": idle 3h, wake armed")
     repo_file(alpha, "session:\n  lines: {wake: off}\n")
@@ -807,9 +809,10 @@ def test_a3_send_asks_the_key_by_the_files(two, held, capsys, monkeypatch):
     repo_file(alpha, "session:\n  lines: {wake: maybe}\n")
     assert told(capsys, alpha).endswith(": idle 3h, nothing will wake it")
     (alpha / resolver.REPO_DIR / "config.yaml").unlink()
-    user_file("profiles:\n  orchestrator:\n    lines: {wake: on}\n")
+    user_file("profiles:\n  orchestrator:\n    lines: {wake: off}\n")
     monkeypatch.setenv("CLAUDE_SESSION_PROFILE", "frontier")
-    assert told(capsys, alpha).endswith(": idle 3h, wake armed")
+    assert told(capsys, alpha).endswith(": idle 3h, nothing will wake it")
+    user_file("profiles:\n  frontier:\n    lines: {wake: off}\n")
     monkeypatch.setenv("CLAUDE_SESSION_HELPER", "1")
     assert told(capsys, alpha).endswith(": idle 3h, wake armed")
 
@@ -840,16 +843,16 @@ def test_a3_send_resolves_the_key_under_the_waiter_s_chain_mark(two, held, capsy
         monkeypatch.delenv(resolver.CHAIN_VAR, raising=False)
         if name:
             monkeypatch.setenv(resolver.CHAIN_VAR, name)
-    user_file(f"profiles:\n  {profile}:\n    lines: {{wake: on}}\n")
+    user_file(f"profiles:\n  {profile}:\n    lines: {{wake: off}}\n")
     made_up(alpha, "s-1", time.time() - 3 * HOUR)
     mark(theirs)
     asked = key_of(alpha)["wake"] == "on"
     held(alpha, "s-1")
     mark(sender)
     ran = "frontier" if theirs == "alpha-1" else "starter"
-    assert asked is (profile == ran)
+    assert asked is (profile != ran)
     assert told(capsys, alpha).endswith(
-        f": idle 3h, {'wake armed' if profile == ran else 'nothing will wake it'}")
+        f": idle 3h, {'wake armed' if profile != ran else 'nothing will wake it'}")
 
 
 def test_a3_send_says_idle_where_the_bound_is_spent(two, held, capsys):
@@ -1012,6 +1015,7 @@ def test_a2_the_other_arms_are_as_they_were(tmp_path):
 
 
 def test_a2_the_real_tool_under_the_shim_says_nothing_with_the_key_off(two):
+    repo_file(two[0], "session:\n  lines: {wake: off}\n")
     r = subprocess.run([str(PLUGIN / "hooks" / "run"), "line-wait"], input=json.dumps(
         payload(two[0])), env={**os.environ, "CLAUDE_PLUGIN_ROOT": str(PLUGIN)},
         capture_output=True, text=True, timeout=60)
