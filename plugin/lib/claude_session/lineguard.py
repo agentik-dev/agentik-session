@@ -665,7 +665,7 @@ def _pushing_verb(words: list, veil: bool = True, split=None, seen=None):
     verb, rest = words[i - 1], words[i:]
     if verb not in ("publish", "land", "train"):
         return None
-    ops, push, done, j, hid = [], False, False, 0, False
+    ops, push, done, j, hid, read = [], False, False, 0, False, False
     while j < len(rest):
         w = rest[j]
         if done or not w.startswith("-") or w == "-":
@@ -673,7 +673,7 @@ def _pushing_verb(words: list, veil: bool = True, split=None, seen=None):
         elif w == "--":
             done = True
         elif w in _LAND_PUSH:
-            push = True
+            push = read = True
         if veil and not done and _veiled(w) and (
                 w.startswith("-") or (verb != "train" and len(ops) > 4)):
             push = True             # review 1 fix 2, review 2 F1: a flag, or past land's 4 operands
@@ -687,6 +687,8 @@ def _pushing_verb(words: list, veil: bool = True, split=None, seen=None):
         return ops
     if hid and (len(ops) < 4 or (len(ops) - 1) % 3 or split is None or split()):
         push = True                 # split, or not one repo and whole triples: it may hide one
+    if read and seen:               # ux1 fix F3: a `--push` it read decides; no word is named
+        seen.clear()
     return ops[:1] if push else None
 
 
@@ -1157,10 +1159,13 @@ def _judge(payload: dict, env, command: str) -> list:
             continue
         got = None
         for k, c in enumerate(cmds):
+            ctx.unread = None                   # ux1 fix F3: never a word another cell read
             got = judge(c, k, ctx, cell)
             if got:
-                hits.append((name, cell, got[0], got[1], STRICT,
-                             ctx.unread if name == "push" else None))
+                veil = ctx.unread if name == "push" else None
+                if veil and _read_push(cmds, k, ctx, cell, judge):
+                    veil = None
+                hits.append((name, cell, got[0], got[1], STRICT, veil))
                 break
         if got:
             continue
@@ -1176,6 +1181,16 @@ def _judge(payload: dict, env, command: str) -> list:
     for why in ctx.passes:
         instructionguard.log(payload, env, "pass", here, why=why)
     return hits
+
+
+def _read_push(cmds, k, ctx, cell, judge) -> bool:
+    """ux1 fix F3: whether a command after the k-th pushes in the cell with no veiled word, so
+    the refusal names none (`git $V; git push`)."""
+    for j in range(k + 1, len(cmds)):
+        ctx.unread = None
+        if judge(cmds[j], j, ctx, cell) and ctx.unread is None:
+            return True
+    return False
 
 
 def check(payload: dict, env) -> dict:

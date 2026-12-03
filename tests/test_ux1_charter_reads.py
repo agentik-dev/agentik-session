@@ -133,3 +133,20 @@ def test_ux1_f1_a_text_run_from_input_is_refused(cmd):
 @pytest.mark.parametrize("cmd", F2)
 def test_ux1_f2_a_text_another_runner_runs_is_refused(cmd):
     assert hooks._helper_charter(_helper(cmd)) is True, cmd
+
+
+# ---- F3: a push the rule read names no unread word
+
+@pytest.mark.parametrize("cmd", ["agentik session gate land r b s m $P --push",
+                                 "agentik session gate land r b s m --push $P",
+                                 "git $V; git push"])
+def test_ux1_f3_a_read_push_names_no_word(armed, cmd):
+    a, env = armed
+    r = _push_reason(a, env, cmd)
+    assert "cannot read" not in r and "It may be no push" not in r, r
+
+
+def test_ux1_f3_the_loop_still_names_its_word(armed):
+    a, env = armed
+    r = _push_reason(a, env, 'for v in "gate status" report; do agentik session $v; done')
+    assert "the verb is $v, which it cannot read; name it" in r, r
