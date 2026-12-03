@@ -231,7 +231,7 @@ def payload(sid=SID, source="startup", **over):
 
 
 def record(sid=SID):
-    return resolver.session_dir(_state(), sid) / "process.json"
+    return resolver.session_dir(_state(), sid) / "processes" / f"{os.getpid()}.json"
 
 
 def env(**over):
@@ -262,14 +262,11 @@ def test_a3_a_helper_and_a_print_mode_child_write_none_and_remove_none(fake, ove
     assert record().exists()
 
 
-def test_a3_another_live_process_s_record_stays_and_a_gone_one_s_goes(fake, monkeypatch):   # noqa: F811
+def test_a3_another_process_s_record_stays(fake, monkeypatch):                 # noqa: F811
     hooks.session_start(payload(), env())
     monkeypatch.setattr(harness, "claude_process", lambda *a, **kw: os.getppid())
     hooks.session_end({"session_id": SID, "cwd": os.getcwd()}, env())
     assert record().exists()
-    record().write_text(json.dumps({"pid": os.getpid(), "started": 5.0}))      # a pid reused
-    hooks.session_end({"session_id": SID, "cwd": os.getcwd()}, env())
-    assert not record().exists()
 
 
 def test_a3_a_start_time_not_said_keeps_the_session_s_own_record(fake, monkeypatch):   # noqa: F811
@@ -282,19 +279,23 @@ def test_a3_a_start_time_not_said_keeps_the_session_s_own_record(fake, monkeypat
     assert not record().exists()
 
 
-def test_a3_no_process_found_leaves_no_old_record_and_breaks_nothing(fake, monkeypatch):   # noqa: F811
+def test_a3_no_process_found_writes_none_and_breaks_nothing(fake, monkeypatch):   # noqa: F811
     hooks.session_start(payload(), env())
     was = hooks.session_start(payload(), env())
+    hooks.session_end({"session_id": SID, "cwd": os.getcwd()}, env())
     monkeypatch.setattr(harness, "claude_process", lambda *a, **kw: None)
-    record().write_text(json.dumps({"pid": os.getpid(), "started": 5.0}))
     assert hooks.session_start(payload(), env()) == was and not record().exists()
-    for bad in ("", "[]", '{"pid": true}', "x" * 70000):
-        record().write_text(bad)
-        hooks.session_end({"session_id": SID, "cwd": os.getcwd()}, env())
-        assert not record().exists(), bad
     for sid in (None, "../up", 7):
         hooks.session_start(payload(sid=sid), env())
         hooks.session_end({"session_id": sid, "cwd": os.getcwd()}, env())
+
+
+def test_a3_a_record_that_holds_no_process_goes_with_its_own(fake):            # noqa: F811
+    for bad in ("", "[]", '{"pid": true}', "x" * 70000):
+        hooks.session_start(payload(), env())
+        record().write_text(bad)
+        hooks.session_end({"session_id": SID, "cwd": os.getcwd()}, env())
+        assert not record().exists(), bad
 
 
 def test_a3_f2_the_process_tree_is_read_once_in_a_hook_s_run(two, monkeypatch):   # noqa: F811
@@ -309,11 +310,11 @@ def test_a3_f2_the_process_tree_is_read_once_in_a_hook_s_run(two, monkeypatch): 
     (two[0] / "t.jsonl").write_text("")
     hooks.session_start(p, env(CLAUDE_PROJECT_DIR=alpha))
     assert (walks, starts) == ([os.getppid()], [os.getppid()])
-    assert json.loads(record().read_text())["pid"] == os.getppid()
+    assert json.loads((record().parent / f"{os.getppid()}.json").read_text())["pid"] == os.getppid()
     assert len(list(_state().glob("lines/*/sessions/*.json"))) == 1           # lr3's record too
     del walks[:], starts[:]
     hooks.session_end({**p, "reason": "other"}, env(CLAUDE_PROJECT_DIR=alpha))
-    assert len(walks) == 1 and not record().exists()
+    assert len(walks) == 1 and not record().parent.exists()
     assert harness._WALK is None                                              # this run's alone
     harness.claude_process()
     harness.claude_process()
@@ -338,7 +339,7 @@ def test_a3_f2_the_record_is_written_after_the_start_and_where_it_raised(fake, m
         hooks.session_start(payload(), env())
     assert seen == [False] and record().exists()
     hooks.session_end({"session_id": SID, "cwd": os.getcwd()}, env())
-    assert not record().parent.exists()                                       # O3: nothing else there
+    assert not record().parent.parent.exists()                                # O3: nothing else there
 
 
 # ---- A4: the line ----------------------------------------------------------------------------

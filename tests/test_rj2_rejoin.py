@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from claude_session import chain, harness, hooks, ledger, meter, models, resolver
+from claude_session import chain, gate, harness, hooks, ledger, meter, models, resolver
 
 from test_chain import (RESPAWN_TEXT, T0, _cli, _lines, _state, end, fake,  # noqa: F401
                         respawn_seq)
@@ -47,6 +47,16 @@ def edit(name, where="c1", **over):
 
 def sdir(sid) -> Path:
     return resolver.session_dir(_state(), sid)
+
+
+def opener(sid, pid=None) -> Path:
+    """The record of the process `pid`, this one by default, that has `sid` open."""
+    return sdir(sid) / "processes" / f"{os.getpid() if pid is None else pid}.json"
+
+
+def opened(sid, doc, pid=None):
+    opener(sid, pid).parent.mkdir(exist_ok=True)
+    opener(sid, pid).write_text(doc if isinstance(doc, str) else json.dumps(doc))
 
 
 def hup(desk):                                                                 # noqa: F811
@@ -290,7 +300,7 @@ ORDER = [                               # (the fault, the refusal's words); each
      fcntl.flock(l.held, fcntl.LOCK_EX | fcntl.LOCK_NB), "already runs"),
     (lambda l, s: (l.desk.work / f"{s}.jsonl").unlink(), "transcript is not where"),
     (lambda l, s: closed(s, l.desk, T0 + 50), "the sitting had closed"),
-    (lambda l, s: (sdir(s) / hooks.PROCESS).write_text(json.dumps(_alive())), "has the sitting open"),
+    (lambda l, s: opened(s, _alive()), "has the sitting open"),
     (lambda l, s: None, "names the sitting on its command line"),
 ]
 
@@ -369,6 +379,38 @@ def test_a3_the_cap_is_read_at_the_stop(line):
     assert line.rejoin(sid, at=T0 + 10 * 3600, plans=[[end(1)]])[2].procs
 
 
+@pytest.mark.parametrize("cap", ["1", "2"])
+def test_a3_a_sitting_the_launcher_had_restarted_is_closed(line, cap):
+    """Review 1, F2: the restart line is written and a signal stops the launcher in the close's
+    pass, before the successor: at the cap's last restart too."""
+    fx = line.plans(respawn_seq(line.desk.charter) + [end(7200)], [end(3)])
+    real = fx.append
+
+    def append(state, entry):
+        got = real(state, entry)
+        if entry["kind"] == "restart":
+            line.desk.chains[-1].got.append(signal.SIGHUP)
+        return got
+    fx.append = append
+    _cli("run", "--chain", "c1", "--floor", "0", "--cap", cap, "--", *ARGS)
+    (home() / "launcher.json").write_text(json.dumps(DEAD))
+    line.mp.setattr(time, "time", REAL)
+    assert [r["kind"] for r in ledger.read_chains(_state())] == ["restart", "stop"]
+    (p,) = fx.procs
+    line.sitting(p.sid)
+    assert chain.rejoinable(_state(), "c1", p.sid, dict(os.environ)) is False
+    refused(line.rejoin(p.sid, at=T0 + 9000), "the sitting had closed", "agentik session run --chain c1")
+
+
+def test_a3_another_sitting_s_restart_at_the_cap_still_holds(line):
+    """The successor of the cap's last restart closed too: the launcher held it, so it is rejoined."""
+    c = line.desk.charter
+    sid = line.lost(plan=[respawn_seq(c) + [end(7200)], [hup(line.desk), end(9)]],
+                    flags=["--floor", "0", "--cap", "1"])
+    closed(sid, line.desk, T0 + 7300)
+    assert line.rejoin(sid, plans=[[end(1)]], at=T0 + 9000)[2].procs
+
+
 def test_a3_with_no_stop_line_the_floor_is_read_now(line):
     sid = line.lost(flags=["--floor", "600"])
     closed(sid, line.desk, T0 + 50)
@@ -377,18 +419,22 @@ def test_a3_with_no_stop_line_the_floor_is_read_now(line):
     assert line.rejoin(sid, at=T0 + 500, plans=[[end(1)]])[2].procs
 
 
-def test_a3_the_record_and_the_list(line):
+@pytest.mark.parametrize("where", [opener, lambda sid: sdir(sid) / "process.json"],
+                         ids=["processes", "process.json"])
+def test_a3_the_record_and_the_list(line, where):
     sid = line.lost()
-    rec = sdir(sid) / hooks.PROCESS
+    opener(sid).parent.mkdir()
+    rec = where(sid)
     me = _alive()
     rec.write_text(json.dumps(me))
     refused(line.rejoin(sid), f"process {os.getpid()} has the sitting open")
+    assert rec.exists()
     for gone in (DEAD, {**me, "started": 5.0}, {"pid": True}, [], {}):
         rec.write_text(json.dumps(gone))
         assert line.rejoin(sid, plans=[[end(1)]])[2].procs, gone
         (home() / "launcher.json").write_text(json.dumps(DEAD))
         ledger.path(_state()).unlink()
-    rec.unlink()
+    rec.unlink(missing_ok=True)
     refused(line.rejoin(sid, ps=[(1, 0, "init"), (77, 1, f"claude --session-id {sid} x")]),
             "process 77 names the sitting")
     fx = line.plans([end(1)])
@@ -396,19 +442,56 @@ def test_a3_the_record_and_the_list(line):
     refused(line.rejoin(sid, fx=fx), "the process list cannot be read")
 
 
+def test_a3_any_live_opener_refuses_and_a_dead_one_is_dropped(line):
+    """Review 1, F1: each opener counts, an older install's record as one more."""
+    sid = line.lost()
+    old = sdir(sid) / "process.json"
+    opened(sid, DEAD, DEAD["pid"])
+    opened(sid, {"pid": os.getppid(), "started": 5.0}, os.getppid())            # a pid reused
+    opened(sid, "{", 7)                                     # unreadable: no opener, and left
+    opened(sid, _alive(), 9)                                # a temporary's name is not read
+    opener(sid, 9).rename(opener(sid).parent / f".{os.getpid()}.json.x1")
+    old.write_text(json.dumps(_alive()))
+    refused(line.rejoin(sid), f"process {os.getpid()} has the sitting open")
+    assert sorted(n for n in os.listdir(opener(sid).parent) if n[0] != ".") == ["7.json"]
+    assert old.exists()
+    old.write_text(json.dumps(DEAD))
+    opened(sid, DEAD, 1)
+    opened(sid, _alive())
+    refused(line.rejoin(sid), f"process {os.getpid()} has the sitting open")
+    assert opener(sid).exists()
+    opener(sid).unlink()
+    assert line.rejoin(sid)[0] == 0
+    assert old.exists()                                     # its own process's alone to remove
+
+
+def test_a3_openers_that_cannot_be_listed_refuse(line):
+    sid = line.lost()
+    opener(sid).parent.write_text("")
+    refused(line.rejoin(sid), "Not a directory")
+
+
 def test_a3_this_verb_s_own_line_is_passed_over_and_no_other(line):
     sid, me = line.lost(), os.getpid()
     own = f"agentik session run --rejoin {sid}"
     tree = [(1, 0, "init"), (50, 1, f"sh -c {own}"), (me, 50, f"python {own}")]
     refused(line.rejoin(sid, ps=[*tree, (60, 1, own)]), "process 60 names")       # another's rejoin
-    refused(line.rejoin(sid, ps=[*tree[:1], (50, 1, f"claude --resume {sid}"), tree[2]]),
-            "process 50 names")                                                   # an ancestor with it open
     assert line.rejoin(sid, ps=[(1, 1, "init"), *tree[1:]])[0] == 0
+
+
+@pytest.mark.parametrize("flag", ["--rej", "--rejoi", "--rejoin"])
+def test_a3_this_process_is_passed_over_by_its_id_and_never_by_words(line, flag):
+    """Review 1, F4: argparse takes a shortened flag, and the test reads no words."""
+    sid = line.lost()
+    fx = line.plans([end(5)], at=T0 + 3600)
+    fx.ps = [(1, 0, "init"), (50, 1, f"a wrapper of {sid}"),
+             (os.getpid(), 50, f"python agentik-session run {flag} {sid}")]
+    assert _cli("run", flag, sid)[0] == 0 and fx.procs[0].argv[2] == sid, fx.said
 
 
 def test_a3_a_start_time_not_said_is_an_open_record(line, monkeypatch):
     sid = line.lost()
-    (sdir(sid) / hooks.PROCESS).write_text(json.dumps(_alive()))
+    opened(sid, _alive())
     monkeypatch.setattr(chain, "proc_started", lambda pid: None)
     refused(line.rejoin(sid), "has the sitting open")
 
@@ -444,21 +527,65 @@ def start(sid, **over):
                          **over}, dict(os.environ))
 
 
-def test_a3_a_live_process_s_record_outlives_another_s_start_and_end(fake, monkeypatch):   # noqa: F811
-    rec = sdir(SID) / hooks.PROCESS
+def ends(sid):
+    hooks.session_end({"session_id": sid, "cwd": os.getcwd(), "reason": "other"}, dict(os.environ))
+
+
+def test_a3_a_second_opener_by_the_picker_is_still_seen_when_the_first_ends(line, monkeypatch):
+    """Review 1, F1: A opens, B opens from the resume list (no id on its line), A ends."""
+    sid, b = line.lost(), os.getppid()
+    request = (sdir(sid) / "request.json").read_text()
+    start(sid)                                                                  # A, this process
+    monkeypatch.setattr(harness, "claude_process", lambda *a, **kw: b)
+    start(sid)                                                                  # B, alive throughout
+    monkeypatch.setattr(harness, "claude_process", lambda *a, **kw: os.getpid())
+    ends(sid)
+    (sdir(sid) / "request.json").write_text(request)
+    refused(line.rejoin(sid, ps=[(1, 0, "init"), (b, 1, "claude --resume")]),
+            f"process {b} has the sitting open")
+    monkeypatch.setattr(harness, "claude_process", lambda *a, **kw: b)
+    ends(sid)
+    assert line.rejoin(sid, ps=[(1, 0, "init")])[0] == 0
+
+
+def test_a3_each_process_writes_and_removes_its_own_alone(fake, monkeypatch):   # noqa: F811
     start(SID)
-    was = rec.read_bytes()
-    monkeypatch.setattr(harness, "claude_process", lambda *a, **kw: os.getppid())
-    start(SID)                                          # a second resume while the first is open
-    assert rec.read_bytes() == was
-    hooks.session_end({"session_id": SID, "cwd": os.getcwd(), "reason": "other"}, dict(os.environ))
-    assert rec.read_bytes() == was
-    rec.write_text(json.dumps(DEAD))                    # a gone one's is taken over
+    mine, was = opener(SID), opener(SID).read_bytes()
+    old = sdir(SID) / "process.json"
+    for there in (_alive(), DEAD, {"pid": 7, "started": None}, "x"):
+        old.write_text(json.dumps(there))
+        monkeypatch.setattr(harness, "claude_process", lambda *a, **kw: os.getppid())
+        start(SID)                                          # a second resume while the first is open
+        start(SID)                                          # and its compaction
+        assert mine.read_bytes() == was and json.loads(opener(SID, os.getppid()).read_text()) == {
+            "pid": os.getppid(), "started": chain.proc_started(os.getppid())}
+        ends(SID)
+        assert mine.read_bytes() == was and not opener(SID, os.getppid()).exists()
+        assert json.loads(old.read_text()) == there
+        monkeypatch.setattr(harness, "claude_process", lambda *a, **kw: None)
+        start(SID)
+        ends(SID)                                           # no process found: nothing is touched
+        assert mine.read_bytes() == was and json.loads(old.read_text()) == there
+    monkeypatch.setattr(harness, "claude_process", lambda *a, **kw: os.getpid())
+    old.write_text(json.dumps(_alive()))                    # an older install's, by this process
     start(SID)
-    assert json.loads(rec.read_text())["pid"] == os.getppid()
-    rec.write_text(json.dumps({"pid": os.getpid(), "started": 5.0}))             # a pid reused
+    assert old.exists()
+    ends(SID)
+    assert not old.exists() and not mine.parent.exists()
+
+
+def test_a3_a_write_whose_folder_an_ending_process_took_is_made_again(fake, monkeypatch):   # noqa: F811
+    real, calls = hooks.store._write_private, []
+
+    def gone(path, text):
+        if path == opener(SID):
+            calls.append(1)
+            if len(calls) == 1:
+                raise FileNotFoundError(2, "gone")
+        return real(path, text)
+    monkeypatch.setattr(hooks.store, "_write_private", gone)
     start(SID)
-    assert json.loads(rec.read_text())["pid"] == os.getppid()
+    assert opener(SID).exists() and len(calls) == 2
 
 
 def test_a3_a_start_that_is_killed_writes_none(fake, monkeypatch):             # noqa: F811
@@ -467,7 +594,7 @@ def test_a3_a_start_that_is_killed_writes_none(fake, monkeypatch):             #
     monkeypatch.setattr(hooks, "_start", killed)
     with pytest.raises(SystemExit):
         start(SID)
-    assert not (sdir(SID) / hooks.PROCESS).exists()
+    assert not opener(SID).parent.exists()
 
 
 # ---- A4: the start ---------------------------------------------------------------------------
@@ -576,6 +703,38 @@ def test_a4_the_sitting_is_the_same_and_keeps_the_one_it_follows(line):
     d = doc("sitting.json")
     assert (d["session"], d["from"], d["at"]) == (sid, prev, T0 + 3600)
     assert was == {f: (home() / f).read_bytes() for f in was}                    # nothing handed
+
+
+def test_a4_a_rejoin_that_dies_at_its_first_word_can_be_made_again(line):
+    """Review 1, F3: sitting.json is written beside start.json, before anything is said."""
+    sid = line.lost()
+    fx = line.plans([end(5)], at=T0 + 3600)
+
+    def say(l):
+        raise OSError(5, "Input/output error")
+    fx.say = say
+    with pytest.raises(OSError):
+        line.rejoin(sid, fx=fx)
+    assert fx.procs == []
+    assert doc("sitting.json")["launched"] == doc("start.json")["launched"] == T0 + 3600
+    (home() / "launcher.json").write_text(json.dumps(DEAD))
+    assert line.rejoin(sid, at=T0 + 4000)[0] == 0
+
+
+def test_a4_a_rejoin_whose_sitting_json_is_not_written_can_be_made_again(line, monkeypatch):
+    sid = line.lost()
+    was = (home() / "start.json").read_bytes()
+    real = gate.write_sitting
+
+    def full(*a, **kw):
+        raise OSError("disk full")
+    monkeypatch.setattr(gate, "write_sitting", full)
+    rc, said, fx = line.rejoin(sid)
+    assert rc == 0 and len(fx.procs) == 1 and said.count("sitting.json was not written") == 1
+    assert (home() / "start.json").read_bytes() == was
+    monkeypatch.setattr(gate, "write_sitting", real)
+    (home() / "launcher.json").write_text(json.dumps(DEAD))
+    assert line.rejoin(sid, at=T0 + 8000)[0] == 0
 
 
 def test_a4_calls_and_dead_jobs_are_cleared(line):

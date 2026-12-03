@@ -456,12 +456,34 @@ def _age(seconds) -> str:
 
 
 def record_open(d) -> bool:
-    """rj2 A3: a process record (hooks.PROCESS) names a process that is alive: one of its id,
+    """rj2 A3: a process record (hooks.PROCESSES) names a process that is alive: one of its id,
     whose start time is the record's or cannot be said."""
     if not isinstance(d, dict) or not gate._alive(d.get("pid")):
         return False
     now = proc_started(d["pid"])
     return now is None or (_num(d.get("started")) and abs(now - d["started"]) <= 1)
+
+
+def openers(sdir: Path) -> list:
+    """Review 1, F1: the ids of the live processes that have the session open, by the records
+    of processes/, where a gone process's is dropped, and an older install's one record, which
+    its own process alone removes. Raises OSError where they cannot be listed."""
+    live, d = [], Path(sdir) / hooks.PROCESSES
+    try:
+        names = sorted(n for n in os.listdir(d) if re.match(r"[0-9]+\.json\Z", n))
+    except FileNotFoundError:
+        names = []
+    for n in names:
+        rec = hooks._small_json(d / n)
+        if record_open(rec):
+            live.append(rec["pid"])
+        elif rec is not None:
+            try:
+                os.unlink(d / n)
+            except OSError:
+                pass
+    old = hooks._small_json(Path(sdir) / hooks.PROCESS)
+    return live + ([old["pid"]] if record_open(old) else [])
 
 
 class Rejoin:
@@ -579,12 +601,11 @@ class Rejoin:
         return count < g["cap"] and (ran if _num(ran) else at - self.sit["at"]) >= g["floor"]
 
     def open_in(self, effects) -> str | None:
-        """No process has the sitting open: its record (hooks.PROCESS), then the process list,
+        """No process has the sitting open: the live processes' records, then the process list,
         where this process and its ancestors are passed over in a line that says `--rejoin`.
         Claude Code refuses no second resume, so a list that cannot be read refuses."""
-        d = hooks._small_json(self.sdir / hooks.PROCESS)
-        if record_open(d):
-            return f"process {d['pid']} has the sitting open; exit it first"
+        for pid in openers(self.sdir):
+            return f"process {pid} has the sitting open; exit it first"
         rows = self.processes = effects.processes()
         if rows is None:
             return "the process list cannot be read, so nothing says that the sitting is not open"
