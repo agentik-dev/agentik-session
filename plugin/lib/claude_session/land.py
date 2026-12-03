@@ -1464,7 +1464,7 @@ def held_digest():
     """`env_digest` of what `bare_env` withholds from this process's environment, for
     `env_differs` alone; no file is given it."""
     from . import gate
-    return env_digest({k: v for k, v in os.environ.items() if gate.withheld(k, v)})
+    return env_digest({k: os.environ[k] for k in gate.split_env(os.environ)[1]})
 
 
 def env_differs(was, now, held=None):

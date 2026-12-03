@@ -178,6 +178,8 @@ SECRET_VALUE = re.compile(
     r"|sk-ant-[A-Za-z0-9_-]{16}|xox[A-Za-z]-[A-Za-z0-9-]{10}|AKIA[A-Z0-9]{16}"
     r"|AGE-SECRET-KEY-1)|-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY"
     r"|://[^\s/?#@:]*:[^\s/?#]+@")
+# One group to git, which refuses to start where a counted name is missing.
+GIT_GROUP = re.compile(r"GIT_CONFIG_(?:COUNT|(?:KEY|VALUE)_[0-9]+)")
 
 
 class GateError(Exception):
@@ -843,8 +845,11 @@ def withheld(name, value=None) -> bool:
 
 
 def split_env(env) -> tuple[dict, list[str]]:
-    """(`env` less what `withheld` names, the names it took out, sorted)."""
+    """(`env` less what `withheld` names, the names it took out, sorted). Where one of git's
+    counted config names goes, its group goes (`GIT_GROUP`; review 1, F1)."""
     kept = {k: v for k, v in env.items() if not withheld(k, v)}
+    if any(GIT_GROUP.fullmatch(str(k)) for k in env if k not in kept):
+        kept = {k: v for k, v in kept.items() if not GIT_GROUP.fullmatch(str(k))}
     return kept, sorted(str(k) for k in env if k not in kept)
 
 
