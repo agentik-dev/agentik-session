@@ -964,7 +964,8 @@ agentik session gate show <id>                    # one entry as JSON, its envir
   `SECRET`, `PASSWORD`, `PASSWD`, `PASSPHRASE`, `CREDENTIAL`, `CREDENTIALS`,
   `APIKEY`, the pairs `API_KEY`, `ACCESS_KEY`, `PRIVATE_KEY`, `SECRET_KEY`, the
   ends `_PASS` and `MYSQL_PWD`, any case; never a name that ends in `_FILE`,
-  `_PATH`, `_DIR` or `_SOCK`) and a value of a known shape, whatever its name (a
+  `_PATH`, `_DIR` or `_SOCK`) and a value of a known shape, whatever its name but
+  `PATH`, `MANPATH`, `INFOPATH` and `FPATH` (a
   GitHub, Anthropic, Slack or AWS token, an age or PEM private key, a URL with a
   password). The job runs without them, so a command that needs `GH_TOKEN` fails
   in its own tool's words. Where git's `GIT_CONFIG_KEY_<n>` or `GIT_CONFIG_VALUE_<n>` is

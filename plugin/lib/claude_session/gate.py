@@ -172,12 +172,14 @@ SECRET_PAIRS = frozenset((a, "KEY") for a in ("API", "ACCESS", "PRIVATE", "SECRE
 SECRET_ENDS = ("_PASS", "MYSQL_PWD")
 PLACE_ENDS = ("_FILE", "_PATH", "_DIR", "_SOCK")    # it names a place, not a secret
 # A value's known shapes, whatever its name: GitHub's, Anthropic's, Slack's and AWS's tokens, an
-# age or PEM private key, a URL with a password in it.
+# age or PEM private key, a URL with a password in it. A token stands after no letter or digit
+# but an escape's (review 1, F9).
 SECRET_VALUE = re.compile(
-    r"(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9_.-]{16}|github_pat_[A-Za-z0-9_]{16}"
+    r"(?:(?<![A-Za-z0-9])|(?<=\\[nrt])|(?<=%[0-9A-Fa-f]{2}))(?:gh[pousr]_[A-Za-z0-9_.-]{16}|github_pat_[A-Za-z0-9_]{16}"
     r"|sk-ant-[A-Za-z0-9_-]{16}|xox[A-Za-z]-[A-Za-z0-9-]{10}|AKIA[A-Z0-9]{16}"
-    r"|AGE-SECRET-KEY-1)|-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY"
-    r"|://[^\s/?#@:]*:[^\s/?#]+@")
+    r"|AGE-SECRET-KEY-(?:PQ-)?1)|-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY"
+    r"|://[^\s/?#:]*:[^\s/?#]+@")
+LISTS = frozenset(("PATH", "MANPATH", "INFOPATH", "FPATH"))     # F5: places, not read by value
 # One group to git, which refuses to start where a counted name is missing.
 GIT_GROUP = re.compile(r"GIT_CONFIG_(?:COUNT|(?:KEY|VALUE)_[0-9]+)")
 
@@ -834,14 +836,14 @@ def withheld(name, value=None) -> bool:
     """gs1-gate-env, G1: whether a name and its value are withheld from an entry: a name that
     reads as a secret's (`SECRET_SEGMENTS`, `SECRET_PAIRS`, `SECRET_ENDS`; never one that
     ends as a place's, `PLACE_ENDS`), or, whatever the name, a value of `SECRET_VALUE`'s
-    shapes. With no value the name alone is read."""
+    shapes (never one of `LISTS`). With no value the name alone is read."""
     up = str(name).upper()
     segs = up.split("_")
     if not up.endswith(PLACE_ENDS) and (
             not SECRET_SEGMENTS.isdisjoint(segs) or up.endswith(SECRET_ENDS)
             or not SECRET_PAIRS.isdisjoint(zip(segs, segs[1:]))):
         return True
-    return isinstance(value, str) and SECRET_VALUE.search(value) is not None
+    return name not in LISTS and isinstance(value, str) and SECRET_VALUE.search(value) is not None
 
 
 def split_env(env) -> tuple[dict, list[str]]:
