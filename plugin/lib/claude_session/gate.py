@@ -160,6 +160,20 @@ FLAKE, NOT_RERUN = "load", "load, not rerun"
 RECLAIM_WORDS = ("machine", "reclaim", "--run")     # hw10 R1: the reclaim job's last words
 RECLAIM_EVERY = 3600.0                  # hw10 R6: the gate queues no reclaim within this of one
 RECLAIM_READ = 200                      # the newest results R6 reads for the last reclaim
+# gs1-gate-env: what reads as a secret's name, in whole segments between underscores, any case.
+# DB_PASS's and MYSQL_PWD's are there since both are in use; PWD and OLDPWD name a folder.
+SECRET_SEGMENTS = frozenset(("TOKEN", "SECRET", "PASSWORD", "PASSWD", "PASSPHRASE", "CREDENTIAL",
+                             "CREDENTIALS", "APIKEY"))
+SECRET_PAIRS = frozenset((a, "KEY") for a in ("API", "ACCESS", "PRIVATE", "SECRET"))
+SECRET_ENDS = ("_PASS", "MYSQL_PWD")
+PLACE_ENDS = ("_FILE", "_PATH", "_DIR", "_SOCK")    # it names a place, not a secret
+# A value's known shapes, whatever its name: GitHub's, Anthropic's, Slack's and AWS's tokens, an
+# age or PEM private key, a URL with a password in it.
+SECRET_VALUE = re.compile(
+    r"(?<![A-Za-z0-9])(?:gh[pousr]_[A-Za-z0-9_.-]{16}|github_pat_[A-Za-z0-9_]{16}"
+    r"|sk-ant-[A-Za-z0-9_-]{16}|xox[A-Za-z]-[A-Za-z0-9-]{10}|AKIA[A-Z0-9]{16}"
+    r"|AGE-SECRET-KEY-1)|-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY"
+    r"|://[^\s/?#@:]*:[^\s/?#]+@")
 
 
 class GateError(Exception):
@@ -808,6 +822,26 @@ def chain_status_lines(root, name: str, now, alive=_alive) -> list[str]:
             continue
         out.append(wait_line(r) + ("; waiting" if (box / f"{n}.json").exists() else "; taken"))
     return out
+
+
+def withheld(name, value=None) -> bool:
+    """gs1-gate-env, G1: whether a name and its value are withheld from an entry: a name that
+    reads as a secret's (`SECRET_SEGMENTS`, `SECRET_PAIRS`, `SECRET_ENDS`; never one that
+    ends as a place's, `PLACE_ENDS`), or, whatever the name, a value of `SECRET_VALUE`'s
+    shapes. With no value the name alone is read."""
+    up = str(name).upper()
+    segs = up.split("_")
+    if not up.endswith(PLACE_ENDS) and (
+            not SECRET_SEGMENTS.isdisjoint(segs) or up.endswith(SECRET_ENDS)
+            or not SECRET_PAIRS.isdisjoint(zip(segs, segs[1:]))):
+        return True
+    return isinstance(value, str) and SECRET_VALUE.search(value) is not None
+
+
+def split_env(env) -> tuple[dict, list[str]]:
+    """(`env` less what `withheld` names, the names it took out, sorted)."""
+    kept = {k: v for k, v in env.items() if not withheld(k, v)}
+    return kept, sorted(str(k) for k in env if k not in kept)
 
 
 def _write_entry(root, now, build, unless=None) -> dict:

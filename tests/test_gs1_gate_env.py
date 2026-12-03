@@ -1,0 +1,329 @@
+"""gs1-gate-env: a gate entry holds no secret. A name that reads as a secret's and a value of a
+known token shape are withheld from the entry and the job, the check's proof reads the caller
+the same way, and `gate show` prints an entry with no value. Every value here is made up, put
+together from parts so that no scan reads one as real, and every queue, runner and repo is
+under the test's temp roots."""
+import hashlib
+import json
+import os
+
+import pytest
+
+from claude_session import cli, gate, land, resolver
+
+from test_gate import World
+from test_nw5_check_proof import box, git, run                  # noqa: F401  (box: the fixture)
+from test_sq4_tree_proof import forward, pub, publish_, pushed   # noqa: F401  (pub: the fixture)
+
+A40 = "Aa1" * 13 + "Z"
+GHP = "gh" + "p_" + A40
+MADE = {"GH_TOKEN": "made-up-one-7181", "CLAUDE_CODE_MESSAGING_TOKEN": "made-up-two-7182",
+        "X_API_KEY": "made-up-three-7183", "INNOCENT": GHP}
+STAY = {"SOPS_AGE_KEY_FILE": "/made/up/keys.txt", "SSH_AUTH_SOCK": "/made/up/agent.sock",
+        "TOKENIZERS_PARALLELISM": "false"}
+NAMES = sorted(MADE)
+
+
+def digest(v):
+    return hashlib.sha256(v.encode()).hexdigest()[:16]
+
+
+def held_nowhere(root, values=tuple(MADE.values())):
+    """No file under the state root, dot files and locks counted, holds a value or its digest;
+    the number of files read."""
+    n = 0
+    for d, _, files in os.walk(root):
+        for f in files:
+            data = open(os.path.join(d, f), "rb").read()
+            n += 1
+            for v in values:
+                assert v.encode() not in data, f
+                assert digest(v).encode() not in data, f
+    return n
+
+
+def entry(root, gid):
+    return json.loads((gate._queue(root) / f"{gid}.json").read_text())
+
+
+def put(w, env, **kw):
+    return gate.enqueue(w.root, str(w.repo), ["a", "x"], env, [], 5400, "", None, w.t, **kw)
+
+
+# ---- G1: the one function ------------------------------------------------------------------
+
+@pytest.mark.parametrize("name", [
+    "GH_TOKEN", "gh_token", "CLAUDE_CODE_OAUTH_TOKEN", "TOKEN", "TOKEN_A", "APP_SECRET",
+    "SECRET_B", "SMTP_PASSWORD", "A_PASSWD", "KEY_PASSPHRASE", "A_CREDENTIAL", "A_CREDENTIALS",
+    "A_APIKEY", "X_API_KEY", "API_KEY", "AWS_ACCESS_KEY_ID", "DEPLOY_PRIVATE_KEY",
+    "SECRET_KEY_BASE", "AWS_SECRET_ACCESS_KEY", "Anthropic_Api_Key",
+    "DB_PASS", "db_pass", "MYSQL_PWD"])                 # the last three: found in use
+def test_g1_a_name_that_reads_as_a_secrets(name):
+    assert gate.withheld(name, "x") is True and gate.withheld(name) is True
+    for end in ("_FILE", "_PATH", "_DIR", "_SOCK", "_file"):
+        assert gate.withheld(name + end, "/made/up") is False
+
+
+@pytest.mark.parametrize("name", [
+    "SOPS_AGE_KEY_FILE", "SSH_AUTH_SOCK", "PATH", "TOKENIZERS_PARALLELISM", "SOPS_AGE_KEY",
+    "SIGN_KEY", "MAX_THINKING_TOKENS", "PWD", "OLDPWD", "PASS", "PASS_A", "COMPASS", "KEYBOARD",
+    "MY_TOKENISER", "KEY_API", "API_B_KEY", "SECRETARY", "CLAUDE_CODE_SESSION_ID",
+    gate.JOB_MARK, gate.CHAIN_VAR, land.FRESH, *gate.MAKE_ENV, *gate.GRANT_ENV, "HOME", ""])
+def test_g1_a_name_that_stays(name):
+    assert gate.withheld(name, "/usr/bin:/bin") is False and gate.withheld(name) is False
+
+
+URL = "://made"                     # a URL's middle, so no line of this file holds a login
+
+
+@pytest.mark.parametrize("value", [
+    *("gh" + c + "_" + A40 for c in "pousr"), "github" + "_pat_" + A40 + "_" + A40,
+    "gh" + "s_12345_eyJ0.eyJp.c2ln" + A40, "sk-" + "ant-api03-" + A40, "xox" + "b-123456789012-x",
+    "AK" + "IA" + "Z" * 16, "-----BEGIN " + "OPENSSH PRIVATE KEY-----\nx",
+    "-----BEGIN " + "PRIVATE KEY-----", "-----BEGIN " + "PGP PRIVATE KEY BLOCK-----",
+    "https" + URL + ":pw@example.invalid/x", "redis" + "://:pw@example.invalid",
+    "a,postgres" + URL + ":p@w@db.invalid/x b", "Bearer gh" + "p_" + A40,
+    "AGE-SECRET-" + "KEY-1" + "Q" * 20])
+def test_g1_a_value_of_a_known_shape(value):
+    for name in ("INNOCENT", "A_FILE", "PATH", "SOPS_AGE_KEY"):
+        assert gate.withheld(name, value) is True
+
+
+@pytest.mark.parametrize("value", [
+    "", "/usr/bin:/bin", "ghp_", "ghp_short", "ghostly_" + A40, "task-" + "ant-farm-of-things",
+    "https://example.invalid:8080/a@b", "https://example.invalid/a:b@c", "git@example.invalid:x/y",
+    "ssh://git@example.invalid:22/x", "https://user@example.invalid", "-----BEGIN CERTIFICATE-----",
+    "AKIA", "xoxo-hugs", 7, None])
+def test_g1_a_value_that_stays(value):
+    assert gate.withheld("INNOCENT", value) is False
+
+
+def test_g1_the_split_keeps_order_and_sorts_the_names():
+    env = {"Z": "1", **MADE, **STAY, "A": "2"}
+    assert gate.split_env(env) == ({"Z": "1", **STAY, "A": "2"}, NAMES)
+    assert gate.split_env({}) == ({}, [])
+
+
+# ---- G2: the entry, the requeue, the job ---------------------------------------------------
+
+def test_g2_an_entry_and_its_requeue_hold_no_value(tmp_path):
+    w = World(tmp_path)
+    e = put(w, {"PATH": "/bin", **MADE, **STAY})
+    on = entry(w.root, e["id"])
+    assert on["env"] == {"PATH": "/bin", **STAY} and on["withheld"] == NAMES and on == e
+    r = gate._requeue(w.root, on, 50.0)
+    on2 = entry(w.root, r["id"])
+    assert on2["env"] == on["env"] and on2["withheld"] == NAMES
+    assert held_nowhere(tmp_path) >= 3
+    assert set(gate.grant_env(on)) == {"PATH", *STAY, gate.JOB_MARK, *gate.GRANT_ENV}
+
+
+def test_g2_an_entry_with_nothing_withheld_keeps_the_pins_keys(tmp_path):
+    w = World(tmp_path)
+    e = put(w, {"PATH": "/bin", **STAY})
+    assert list(e) == [*gate.ENTRY_KEYS, *gate.CLASS_KEYS]
+    assert "withheld" not in gate._requeue(w.root, e, 50.0)
+
+
+def test_g2_an_older_entrys_rerun_holds_no_value(tmp_path):
+    w = World(tmp_path)
+    e = put(w, {"PATH": "/bin"})
+    e["env"].update(MADE)                                       # as an older plugin wrote it
+    e["withheld"] = ["B_TOKEN", 7]
+    r = gate._requeue(w.root, e, 50.0)
+    assert r["env"] == {"PATH": "/bin"} and r["withheld"] == sorted([*MADE, "B_TOKEN"])
+    held_nowhere(tmp_path)
+    for odd in (None, ["x"]):                                   # no mapping: carried as it was
+        assert gate._requeue(w.root, {**e, "env": odd}, 50.0)["env"] == odd
+
+
+def test_g2_the_job_runs_without_them_and_the_rest_reach_it(box, monkeypatch):
+    for k, v in {**MADE, **STAY}.items():
+        monkeypatch.setenv(k, v)
+    rc, out, err = run("gate", "run", str(box.path), "--", "/usr/bin/env")
+    assert rc == 0, err
+    gid = out.split()[1]
+    log = (gate.entry_dir(box.root, gid) / "log").read_text()
+    names = {ln.split("=", 1)[0] for ln in log.splitlines()} & {*STAY, "PATH", *MADE}
+    assert names == {*STAY, "PATH"}
+    assert json.loads(gate.result_path(box.root, gid).read_text())["exit"] == 0
+    assert held_nowhere(box.root) >= 3
+
+
+def test_g2_a_check_and_a_landing_leave_no_value(box, monkeypatch):
+    for k, v in {**MADE, **STAY}.items():
+        monkeypatch.setenv(k, v)
+    seen = []
+    real = gate._write_private
+    monkeypatch.setattr(gate, "_write_private", lambda p, text: (seen.append(text),
+                                                                 real(p, text))[1])
+    gid = box.check()
+    assert box.record(gid)["exit"] == 0 and not set(box.record(gid)["env"]) & set(MADE)
+    assert "SOPS_AGE_KEY_FILE" in box.record(gid)["env"]
+    rc, out, err = box.land("--fresh")
+    assert rc == 0, err
+    assert held_nowhere(box.root) >= 4 and len(seen) > 4
+    assert not any(v in t or digest(v) in t for t in seen for v in MADE.values())
+
+
+# ---- G3: the proof -------------------------------------------------------------------------
+
+def test_g3_a_publish_with_a_token_in_the_caller_takes_the_record(pub, monkeypatch):
+    for k, v in MADE.items():
+        monkeypatch.setenv(k, v)
+    pub.check()
+    s = forward(pub)
+    rc, out, err = publish_(pub)
+    assert rc == 0 and pushed(pub, s, out, err), err
+
+
+def test_g3_a_token_gone_or_new_since_the_check_voids_nothing(pub, monkeypatch):
+    monkeypatch.setenv("GH_TOKEN", MADE["GH_TOKEN"])
+    pub.check()
+    s = forward(pub)
+    monkeypatch.delenv("GH_TOKEN")
+    monkeypatch.setenv("X_API_KEY", MADE["X_API_KEY"])
+    rc, out, err = publish_(pub)
+    assert rc == 0 and pushed(pub, s, out, err), err
+
+
+def test_g3_a_landing_takes_the_check_queued_with_a_token(box, monkeypatch):
+    for k, v in MADE.items():
+        monkeypatch.setenv(k, v)
+    gid = box.check()
+    rc, out, err = box.land()
+    assert rc == 0 and out.endswith(", check %s\n" % gid), err
+    assert box.count() == 1
+
+
+def test_g3_a_record_from_before_the_change_is_not_voided_by_it(pub, monkeypatch):
+    """Such a record digests the withheld names: one withheld by its name is not compared; one
+    withheld by its value alone is compared with the caller's own value, as before."""
+    monkeypatch.setenv("INNOCENT", MADE["INNOCENT"])
+    gid = pub.check()
+    old = {**pub.record(gid)["env"], "GH_TOKEN": digest("gone"), "INNOCENT": digest(GHP)}
+    pub.rewrite(gid, env=old)
+    assert land.kept_for_run(pub.root, str(pub.tree)) == (gid, "")
+    pub.rewrite(gid, env={**old, "INNOCENT": digest("another")})
+    got, why = land.kept_for_run(pub.root, str(pub.tree))
+    assert got is None and why == "environment: INNOCENT differs"
+    pub.rewrite(gid, env=old)
+    s = forward(pub)
+    rc, out, err = publish_(pub)
+    assert rc == 0 and pushed(pub, s, out, err), err
+
+
+def test_g3_a_name_that_is_not_withheld_still_voids(box, monkeypatch):
+    monkeypatch.setenv("SIGN_KEY", "one")
+    gid = box.check()
+    monkeypatch.setenv("SIGN_KEY", "two")
+    assert land.kept_for_run(box.root, str(box.tree)) == (None, "environment: SIGN_KEY differs")
+    monkeypatch.setenv("SIGN_KEY", GHP)                 # plain at the check, a token now
+    assert land.kept_for_run(box.root, str(box.tree)) == (None, "environment: SIGN_KEY differs")
+    monkeypatch.setenv("SIGN_KEY", "one")
+    assert land.kept_for_run(box.root, str(box.tree)) == (gid, "")
+
+
+# ---- G4, G5: `gate show` -------------------------------------------------------------------
+
+@pytest.fixture
+def still(box, monkeypatch):
+    """The box with no runner; a start of one by `show` is a failure."""
+    monkeypatch.setattr(gate, "spawn_serve", lambda root, popen=None: False)
+    for k, v in {**MADE, **STAY}.items():
+        monkeypatch.setenv(k, v)
+    return box
+
+
+def tree_of(root):
+    return {os.path.join(d, f): open(os.path.join(d, f), "rb").read()
+            for d, _, fs in os.walk(root) for f in fs}
+
+
+def show(box, gid, monkeypatch):
+    before = tree_of(box.root)
+    monkeypatch.setattr(gate, "spawn_serve", lambda root, popen=None: 1 / 0)
+    rc, out, err = run("gate", "show", gid)
+    same = tree_of(box.root) == before                          # read-only; no diff is printed
+    assert same
+    return rc, out, err
+
+
+def test_g4_a_queued_entry_by_its_names(still, monkeypatch):
+    gid = run("gate", "run", str(still.tree), "--label", "row", "--", "true")[1].split()[1]
+    on = entry(still.root, gid)
+    rc, out, err = show(still, gid, monkeypatch)
+    doc = json.loads(out)
+    assert (rc, err) == (0, "")
+    names = doc.pop("env_names")
+    assert names == sorted(on["env"]) and {*STAY, "PATH"} <= set(names)
+    assert doc.pop("withheld") == NAMES and doc.pop("head") == still.sha
+    assert doc == {k: v for k, v in on.items() if k not in ("env", "withheld")}
+    assert not any(v in out for v in (*MADE.values(), *STAY.values(), os.environ["PATH"]))
+    new = still.commit("more.txt", "x\n")                       # the head is read now
+    assert json.loads(show(still, gid, monkeypatch)[1])["head"] == new
+
+
+def test_g4_a_folder_that_is_gone_or_unreadable_has_no_head(still, monkeypatch):
+    gone = still.tmp / "gone"
+    gone.mkdir()
+    gid = run("gate", "run", str(gone), "--", "true")[1].split()[1]
+    gone.rmdir()
+    assert json.loads(show(still, gid, monkeypatch)[1])["head"] is None
+    p = gate._queue(still.root) / f"{gid}.json"
+    monkeypatch.chdir(still.path)                               # never the cwd's head
+    for odd in (None, "", 7):
+        p.write_text(json.dumps({**json.loads(p.read_text()), "repo": odd}))
+        assert json.loads(show(still, gid, monkeypatch)[1])["head"] is None
+
+
+def test_g5_an_older_entry_is_shown_without_values_and_runs_as_before(box, monkeypatch):
+    stub = gate.spawn_serve
+    monkeypatch.setattr(gate, "spawn_serve", lambda root, popen=None: False)
+    gid = run("gate", "run", str(box.path), "--", "/usr/bin/env")[1].split()[1]
+    p = gate._queue(box.root) / f"{gid}.json"
+    old = entry(box.root, gid)
+    old["env"].update(MADE)
+    old.pop("withheld", None)
+    p.write_text(json.dumps(old))
+    rc, out, _ = show(box, gid, monkeypatch)
+    doc = json.loads(out)
+    assert rc == 0 and set(doc["env_names"]) & set(MADE) == set(MADE) and doc["withheld"] == []
+    assert "env" not in doc and not any(v in out for v in MADE.values())
+    for odd in (None, ["x"]):                                   # an env that is no mapping
+        p.write_text(json.dumps({**old, "env": odd}))
+        assert json.loads(show(box, gid, monkeypatch)[1])["env_names"] == []
+    p.write_text(json.dumps(old))
+    stub(box.root)
+    log = (gate.entry_dir(box.root, gid) / "log").read_text()
+    assert {ln.split("=", 1)[0] for ln in log.splitlines()} & set(MADE) == set(MADE)
+
+
+def test_g4_a_done_job_prints_its_result(box, monkeypatch):
+    gid = run("gate", "run", str(box.path), "--", "true")[1].split()[1]
+    want = json.loads(gate.result_path(box.root, gid).read_text())
+    rc, out, err = show(box, gid, monkeypatch)
+    assert (rc, err) == (0, "") and json.loads(out) == want
+    # its result wins over an entry not yet dropped, and holds no `env` whoever wrote it
+    (gate._queue(box.root) / f"{gid}.json").write_text(json.dumps({"id": gid, "env": MADE}))
+    gate.result_path(box.root, gid).write_text(json.dumps({**want, "env": MADE}))
+    assert json.loads(show(box, gid, monkeypatch)[1]) == want
+
+
+def test_g4_an_id_or_a_root_it_does_not_know_exits_2_and_writes_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(gate, "spawn_serve", lambda root, popen=None: 1 / 0)
+    root = resolver.state_dir(os.environ)
+    (tmp_path / "x.json").write_text(json.dumps({"env": MADE}))
+    for gid in ("20991231-000000-1", "x", "", "../../x", str(tmp_path / "x")):
+        rc, out, err = run("gate", "show", gid)
+        assert (rc, out) == (2, "") and "gate show: no gate " in err, gid
+    assert not gate.gate_dir(root).exists()
+
+
+def test_g4_the_verb_is_named_where_the_gates_verbs_are():
+    from pathlib import Path
+    top = Path(__file__).resolve().parents[1]
+    for rel in ("RUNBOOK.md", "plugin/commands/gate.md", "plugin/skills/session/SKILL.md"):
+        assert "gate show <id>" in (top / rel).read_text(), rel
+    rc, out, _ = run("gate", "--help")
+    assert rc == 0 and "|show|" in out and "    show " in out
