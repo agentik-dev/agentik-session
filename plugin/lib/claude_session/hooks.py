@@ -76,137 +76,30 @@ CHARTER_HELP = ("-h", "--help")     # ux1 R1: `charter --help` prints and writes
 CHARTER_READ_BOUND = 64 * 1024      # ux1 R1: a longer line is judged by the pin's text rule
 _LAUNCHER_NAMES = frozenset({"agentik-session", "claude-session", "claude_session"})
 _TOOL_MODULES = ("claude_session", "claude_session.cli", "claude_session.__main__")
-# ux1 fix of review 2, the coordinator's ruling: the parse lets through a line the pin's text
-# rule refuses only when every command in it is one of these reads, or the launcher's `charter`
-# with a verb of CHARTER_READS or CHARTER_HELP (`_HelperCharter._reads`); the list is closed.
-READ_COMMANDS = frozenset({"grep", "egrep", "fgrep", "rg", "sed", "cat", "head", "tail", "wc",
-                           "ls", "find", "du", "file", "stat", "sort", "uniq", "cut", "tr",
-                           "echo", "printf", "git"})
-READ_GIT = frozenset({"grep", "log", "show", "diff", "status"})
-_HIDDEN = re.compile(r"`|\$[({]|[<>=]\(|<<")     # a substitution, `<(`, zsh's `=(`, a heredoc
-# Fix of review 3, F2: the flags each listed command may take, a closed table; a flag it does not
-# know, a writer flag or an output path keeps the pin's text rule. Each row: the short flags
-# alone, the short flags that take a value (the rest of the word, else the next word), the short
-# flags that take a value only glued, the long flags alone (an `=value` allowed), and the long
-# flags that take the next word when not glued with `=`. Off it on purpose: `sort -o`, `-T`,
-# `--output`, `--compress-program`; `printf -v`; `git grep -O`, `--open-files-in-pager`; `rg
-# --pre`, `--pre-glob`, `-z`, `--hostname-bin`; `git --output`, `--ext-diff`, `--textconv`;
-# `file -C`; `find -exec`, `-ok`, `-delete`, `-fprint`, `-fls`.
-_DIGITS = "0123456789"
-_GREP_FLAGS = ("abcEFGHhIiLlnOopqRrSsUVvwxZz" + _DIGITS, "ABCDdefm", "",
-               frozenset({"--count", "--files-with-matches", "--files-without-match",
-                          "--fixed-strings", "--extended-regexp", "--basic-regexp",
-                          "--perl-regexp", "--ignore-case", "--no-ignore-case", "--invert-match",
-                          "--word-regexp", "--line-regexp", "--no-filename", "--with-filename",
-                          "--line-number", "--only-matching", "--quiet", "--silent",
-                          "--recursive", "--dereference-recursive", "--null", "--null-data",
-                          "--text", "--byte-offset", "--line-buffered", "--no-messages",
-                          "--initial-tab", "--color", "--colour"}),
-               frozenset({"--regexp", "--file", "--max-count", "--context", "--after-context",
-                          "--before-context", "--include", "--exclude", "--exclude-dir",
-                          "--binary-files", "--label", "--devices", "--directories"}))
-_DIFF_LONG = frozenset({
-    "--patch", "--no-patch", "--stat", "--shortstat", "--numstat", "--name-only", "--name-status",
-    "--summary", "--raw", "--oneline", "--graph", "--decorate", "--no-decorate", "--all",
-    "--reverse", "--no-merges", "--merges", "--first-parent", "--abbrev-commit",
-    "--no-abbrev-commit", "--abbrev", "--color", "--no-color", "--word-diff", "--color-words",
-    "--ignore-all-space", "--ignore-space-change", "--ignore-blank-lines", "--ignore-cr-at-eol",
-    "--no-renames", "--find-renames", "--find-copies", "--cached", "--staged", "--exit-code",
-    "--quiet", "--check", "--relative", "--no-ext-diff", "--no-textconv", "--follow",
-    "--full-history", "--date-order", "--topo-order", "--left-right", "--cherry-pick",
-    "--boundary", "--source", "--regexp-ignore-case", "--all-match", "--invert-grep",
-    "--pickaxe-all", "--pickaxe-regex", "--no-prefix", "--minimal", "--patience", "--histogram",
-    "--full-index", "--dirstat", "--compact-summary", "--mailmap", "--no-mailmap", "--no-notes",
-    "--function-context", "--no-walk", "--simplify-by-decoration", "--ancestry-path", "--cc",
-    "--extended-regexp", "--fixed-strings", "--perl-regexp", "--name-rev"})
-_DIFF_VAL = frozenset({"--max-count", "--unified", "--format", "--pretty", "--since", "--until",
-                       "--after", "--before", "--author", "--committer", "--grep", "--date",
-                       "--diff-filter", "--skip", "--diff-algorithm", "--word-diff-regex",
-                       "--encoding", "--diff-merges"})
-_GIT_FLAGS = {
-    "log": ("pusRabwqWtcmiEFP" + _DIGITS, "nSGUL", "MCB", _DIFF_LONG, _DIFF_VAL),
-    "show": ("pusRabwqWtcmiEFP", "SGU", "MCB", _DIFF_LONG, _DIFF_VAL),
-    "diff": ("pusRabwqWzt", "SGU", "MCB", _DIFF_LONG, _DIFF_VAL),
-    "status": ("sbvz", "", "u", frozenset({
-        "--short", "--branch", "--porcelain", "--long", "--verbose", "--ignored", "--no-renames",
-        "--renames", "--show-stash", "--ahead-behind", "--no-ahead-behind", "--untracked-files",
-        "--ignore-submodules", "--column", "--no-column"}), frozenset()),
-    "grep": ("nlLciwvEFGPhHIoqazWp" + _DIGITS, "efABCm", "", frozenset({
-        "--and", "--or", "--not", "--all-match", "--name-only", "--files-with-matches",
-        "--files-without-match", "--count", "--line-number", "--column", "--cached",
-        "--untracked", "--no-index", "--heading", "--break", "--full-name", "--ignore-case",
-        "--word-regexp", "--invert-match", "--extended-regexp", "--fixed-strings",
-        "--basic-regexp", "--perl-regexp", "--only-matching", "--quiet", "--text", "--null",
-        "--show-function", "--function-context", "--recursive", "--no-recursive",
-        "--exclude-standard", "--no-exclude-standard", "--color", "--no-color"}),
-        frozenset({"--max-depth", "--threads", "--context", "--after-context",
-                   "--before-context", "--max-count"})),
+# Fix of review 4, the coordinator's ruling S1: the list names what passes, word by word. A line
+# the pin's text rule refuses passes only as one or more simple commands joined by `|`, `;` or
+# `&&`, each word the command's name, an operand that does not start with `-`, or a flag of that
+# command's exact list below, none of which takes the word after it (a value is glued, as `-A3`).
+# No `{ } $ ` * ? [ ~ #` and no newline in the line, no unquoted `^`, paren or `<`, and no
+# redirect but `>/dev/null` and `2>/dev/null`. Each row: the letters that stand alone or cluster
+# (`-rn`), the exact words, a pattern of glued values.
+_READ_OFF = frozenset("{}$`*?[~#\n\r")
+_GREP_WORDS = ("nilrRwvFEhHosq", frozenset({"--"}), re.compile(r"-[ABC][0-9]+|--max-count=[0-9]+"))
+_GIT_WORDS = ("", frozenset({"--oneline", "--stat", "--name-only", "--name-status", "-p",
+                             "--no-color", "--no-patch"}),
+              re.compile(r"-[0-9]+|-U[0-9]+|--unified=[0-9]+"))
+_READ_WORDS = {
+    "grep": _GREP_WORDS, "rg": _GREP_WORDS,
+    "git grep": ("nilwvFEhHosq",) + _GREP_WORDS[1:],
+    "git log": _GIT_WORDS, "git show": _GIT_WORDS, "git diff": _GIT_WORDS,
+    "wc": ("lwm", frozenset(), None),
+    "head": ("", frozenset(), re.compile(r"-n[0-9]+|-[0-9]+|-c[0-9]+")),
+    "cat": ("", frozenset(), None),
+    "ls": ("lad1hR", frozenset(), None),
 }
-_FLAGS = {
-    "grep": _GREP_FLAGS, "egrep": _GREP_FLAGS, "fgrep": _GREP_FLAGS,
-    "rg": ("abcFHhIiLlnNopPqsSuUvwx0.", "ABCdEefgjmMrtT", "", frozenset({
-        "--count", "--count-matches", "--files", "--files-with-matches", "--files-without-match",
-        "--fixed-strings", "--hidden", "--no-ignore", "--no-ignore-vcs", "--no-ignore-parent",
-        "--no-ignore-dot", "--no-ignore-global", "--ignore-case", "--smart-case",
-        "--case-sensitive", "--invert-match", "--word-regexp", "--line-regexp", "--line-number",
-        "--no-line-number", "--no-filename", "--with-filename", "--heading", "--no-heading",
-        "--only-matching", "--quiet", "--json", "--vimgrep", "--stats", "--multiline", "--pcre2",
-        "--follow", "--null", "--text", "--trim", "--unrestricted", "--column", "--no-messages",
-        "--no-config", "--one-file-system", "--byte-offset", "--passthru", "--pretty",
-        "--type-list", "--color"}), frozenset({
-        "--regexp", "--file", "--glob", "--iglob", "--type", "--type-not", "--max-count",
-        "--max-columns", "--replace", "--max-depth", "--threads", "--context", "--after-context",
-        "--before-context", "--sort", "--sortr", "--encoding", "--max-filesize"})),
-    "cat": ("benstuvAET", "", "", frozenset({
-        "--number", "--number-nonblank", "--squeeze-blank", "--show-all", "--show-ends",
-        "--show-tabs", "--show-nonprinting"}), frozenset()),
-    "head": ("qv" + _DIGITS, "nc", "", frozenset({"--quiet", "--silent", "--verbose"}),
-             frozenset({"--lines", "--bytes"})),
-    "tail": ("fFqrv" + _DIGITS, "ncb", "", frozenset({"--quiet", "--silent", "--verbose",
-                                                     "--follow"}),
-             frozenset({"--lines", "--bytes"})),
-    "wc": ("lwcmL", "", "", frozenset({"--lines", "--words", "--bytes", "--chars",
-                                       "--max-line-length"}), frozenset()),
-    "ls": ("1aAbBcCdeFfgGhHiklLmnOopqrRsStTuUvwx@%,", "", "", frozenset({
-        "--all", "--almost-all", "--color", "--human-readable", "--classify", "--directory",
-        "--recursive", "--reverse", "--size", "--inode"}), frozenset()),
-    "du": ("AacghHkLlmnPrsx0", "dIt", "", frozenset({
-        "--summarize", "--human-readable", "--all", "--apparent-size", "--total",
-        "--one-file-system", "--dereference", "--bytes", "--si"}), frozenset({"--max-depth"})),
-    "file": ("bcdhiIkLlnNprsSzZ0", "eFmMP", "", frozenset({
-        "--brief", "--mime", "--mime-type", "--mime-encoding", "--dereference",
-        "--no-dereference", "--keep-going", "--raw", "--special-files", "--uncompress",
-        "--no-pad", "--print0"}), frozenset({"--magic-file", "--separator", "--exclude",
-                                             "--parameter"})),
-    "stat": ("FHLlnqrsx", "cft", "", frozenset({"--dereference", "--terse", "--file-system"}),
-             frozenset({"--format", "--printf"})),
-    "sort": ("bdfghiMnrRsucCmVz", "ktS", "", frozenset({
-        "--reverse", "--numeric-sort", "--general-numeric-sort", "--human-numeric-sort",
-        "--month-sort", "--version-sort", "--unique", "--ignore-case", "--ignore-leading-blanks",
-        "--dictionary-order", "--ignore-nonprinting", "--stable", "--check", "--merge",
-        "--random-sort", "--zero-terminated"}),
-             frozenset({"--key", "--field-separator", "--buffer-size", "--sort"})),
-    "uniq": ("cdDuiz", "fs", "", frozenset({
-        "--count", "--repeated", "--all-repeated", "--unique", "--ignore-case",
-        "--zero-terminated"}), frozenset({"--skip-fields", "--skip-chars", "--check-chars"})),
-    "cut": ("nsw", "bcfd", "", frozenset({"--complement", "--only-delimited"}),
-            frozenset({"--bytes", "--characters", "--fields", "--delimiter"})),
-    "tr": ("cCdsu", "", "", frozenset({"--complement", "--delete", "--squeeze-repeats",
-                                      "--truncate-set1"}), frozenset()),
-}
-_FIND_ALONE = frozenset({"-print", "-print0", "-prune", "-not", "-o", "-a", "-and", "-or",
-                         "-empty", "-depth", "-nouser", "-nogroup", "-follow", "-xdev", "-mount",
-                         "-false", "-true", "-quit", "-readable", "-writable", "-executable",
-                         "-ls", "-L", "-H", "-P", "-E", "-X", "-x", "-s", "-d"})
-_FIND_VALUE = frozenset({"-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename",
-                         "-regex", "-iregex", "-type", "-xtype", "-maxdepth", "-mindepth",
-                         "-newer", "-newermt", "-mtime", "-mmin", "-atime", "-amin", "-ctime",
-                         "-cmin", "-Btime", "-Bmin", "-size", "-perm", "-user", "-group",
-                         "-samefile", "-links", "-inum", "-lname", "-ilname", "-f"})
-_SED_LONG = frozenset({"--quiet", "--silent", "--expression", "--regexp-extended", "--posix",
-                       "--sandbox", "--debug", "--null-data", "--separate", "--unbuffered"})
-_SED_ADDR = re.compile(r"/(?:[^/\\\n]|\\.)*/|\\([^\n])(?:(?!\1)[^\\\n]|\\.)*\1")
-_SED_SAFE = re.compile(r"[\d\s,$;!pP=lnNdDgGhHxqQ{}+~IM]*\Z")   # no `s`, `y`, `e`, `w`, `r`
+_READ_WORDS["tail"] = _READ_WORDS["head"]
+_SED_PRINT = re.compile(r"[0-9]+(?:,[0-9$]+)?p\Z|\$p\Z")
+_CHARTER_DOORS = {"agentik": ["session", "charter"], "agentik-session": ["charter"]}
 
 
 class _HelperCharter:
@@ -261,169 +154,123 @@ class _HelperCharter:
 
     @staticmethod
     def _reads(cmd: str) -> bool:
-        """Fix of review 2: whether every command of the line is a read of the closed list, with
-        nothing the parse cannot see: no substitution, `<(...)`, heredoc or here-string, paren,
-        unread part, word before the command (an assignment, a wrapper), or write but to
-        /dev/null; each command at level 0, its word as written, and its words read (`_read`).
-        Fix of review 3, F1: no `$` and no backtick anywhere, since the shell expands a `$_`, a
-        `$X` or a `$'...'` past every flag test of `_read`."""
-        if "$" in cmd or "`" in cmd:
-            return False
-        if _HIDDEN.search(cmd) or any(ch in "()" for ch in shellreader._mask(cmd)):
-            return False
-        try:
-            text, bodies, quoted, opers, other = shellreader._parse(cmd, False, True)
-            steps = list(shellreader._walk(text, bodies, quoted, opers, [(None, ())], 0, {}, 0,
-                                           False, True, {}, 0, True))
-        except Exception:                               # noqa: BLE001 - not read: the text rule
-            return False
-        if other or not steps:
-            return False
-        return all(not (s.why or s.level or s.pre or s.name is None)
-                   and all(o == "/dev/null" for o in s.outs or ())
-                   and _HelperCharter._read(s.name, s.word, list(s.args)) for s in steps)
+        """Fix of review 4, S1: whether the line is one or more commands of the word table
+        (`_READ_WORDS`, `sed -n '<n>[,<n>]p'`, the launcher's `charter` read), joined by `|`, `;`
+        or `&&`, with no write but to /dev/null and no character the shell expands."""
+        cmds = _HelperCharter._simple(cmd)
+        return bool(cmds) and all(_HelperCharter._read(words) for words in cmds)
 
     @staticmethod
-    def _read(name: str, word, args: list) -> bool:
-        """One command of the list: the launcher's `charter` read, or a read command run by its
-        own name (never a path, `./grep`) whose words run and write nothing."""
-        if _HelperCharter._charter_read(name, args):
-            return True
-        if word != name or name not in READ_COMMANDS:
-            return False
-        if name == "git":
-            globs, sub, rest = shellreader.git_words(args)
-            return (sub in READ_GIT and all(o in ("-C", "--no-pager", "-P") for o, _ in globs)
-                    and _HelperCharter._flags(rest, _GIT_FLAGS[sub]) is not None)
-        if name == "sed":
-            return _HelperCharter._sed_read(args)
-        if name == "find":                              # each primary known; a value skipped
-            i = 0
-            while i < len(args):
-                a, i = args[i], i + 1
-                if a.startswith("-"):
-                    if a in _FIND_VALUE:
-                        i += 1
-                    elif a not in _FIND_ALONE:
-                        return False
-            return True
-        if name == "echo":                              # its leading -n, -e, -E alone
-            for a in args:
-                if not a.startswith("-") or a == "-":
-                    break
-                if set(a[1:]) - set("neE"):
-                    return False
-            return True
-        if name == "printf":                            # no flag: no -v (F2)
-            return not args or not args[0].startswith("-") or args[0] == "--"
-        ops = _HelperCharter._flags(args, _FLAGS[name], name == "uniq")
-        if name == "uniq":                              # one operand, its input: a second is
-            return ops is not None and ops <= 1         # the file it writes (F2)
-        return ops is not None
-
-    @staticmethod
-    def _flags(args: list, spec: tuple, first_ends: bool = False):
-        """Fix of review 3, F2: the count of operands when every flag of `args` is one `spec`
-        knows (`_FLAGS`), else None. Options are read up to `--` (and, with `first_ends`, up to
-        the first operand, as BSD getopt reads: every word after it is an operand)."""
-        short, value, glued, long, long_value = spec
-        i, ops, n = 0, 0, len(args)
+    def _simple(cmd: str):
+        """The line's simple commands as word lists, or None where it holds anything but words,
+        the joins `|`, `;` and `&&`, and a `>/dev/null` or `2>/dev/null`. The shell's quoting is
+        read here (a `'...'`, a `"..."`, a backslash), so a quoted `|` stays a word."""
+        if any(ch in _READ_OFF for ch in cmd):
+            return None
+        cmds, words, word, n, i, last = [], [], None, len(cmd), 0, ""
         while i < n:
-            a, i = args[i], i + 1
-            if a == "--":
-                return ops + n - i
-            if a == "-" or not a.startswith("-"):
-                if first_ends:
-                    return ops + n - i + 1
-                ops += 1
-                continue
-            if a.startswith("--"):
-                key, eq, _ = a.partition("=")
-                if key in long_value:
-                    i += 0 if eq else 1
-                elif key not in long:
-                    return None
-                continue
-            for j, ch in enumerate(a[1:], 2):
-                if ch in glued:
-                    break
-                if ch in value:
-                    i += 0 if a[j:] else 1
-                    break
-                if ch not in short:
-                    return None
-        return ops
-
-    @staticmethod
-    def _sed_read(args: list) -> bool:
-        """`sed -n` whose scripts hold no command but prints, moves and quits (no `s`, `y`, `e`,
-        `w`, `r`, `a`, `i`, `c`), no in-place edit and no script file."""
-        quiet, scripts, ops, i = False, [], [], 0
-        while i < len(args):
-            a = args[i]
-            if a == "--":
-                ops += args[i + 1:]
-                break
-            if a.startswith("--"):
-                key, eq, val = a.partition("=")
-                if key not in _SED_LONG:
-                    return False
-                quiet = quiet or key in ("--quiet", "--silent")
-                if key == "--expression":
-                    if not eq:
+            ch = cmd[i]
+            if ch in " \t|;&<>()":
+                start = word is None                    # no word glued before this character
+                if word is not None:
+                    words.append(word)
+                word = None
+                if ch in " \t":
+                    i += 1
+                    continue
+                j = i
+                while j < n and cmd[j] in "|;&<>()":
+                    j += 1
+                op, i = cmd[i:j], j
+                if op == ">":                           # `>/dev/null`, or `2>` glued
+                    if not start and words and words[-1].isdigit():
+                        if words[-1] != "2" or glued2 is False:
+                            return None
+                        words.pop()
+                    while i < n and cmd[i] in " \t":
                         i += 1
-                        if i >= len(args):
-                            return False
-                        val = args[i]
-                    scripts.append(val)
-            elif a.startswith("-") and a != "-":
-                for j, ch in enumerate(a[1:], 2):
-                    if ch == "e":
-                        if a[j:]:
-                            scripts.append(a[j:])
-                        elif i + 1 < len(args):
-                            i += 1
-                            scripts.append(args[i])
-                        else:
-                            return False
-                        break
-                    if ch not in "nErsuz":
-                        return False
-                    quiet = quiet or ch == "n"
+                    k = i
+                    while k < n and cmd[k] not in " \t|;&<>()":
+                        k += 1
+                    if cmd[i:k] != "/dev/null":
+                        return None
+                    i = k
+                    continue
+                if op not in ("|", ";", "&&") or not words:
+                    return None
+                cmds.append(words)
+                words, last = [], op
+                continue
+            if word is None:                            # a word starts: is it a bare `2`?
+                word, glued2 = "", cmd[i:i + 2] == "2>"
+            last = ""
+            if ch == "'":
+                k = cmd.find("'", i + 1)
+                if k < 0:
+                    return None
+                word, i = word + cmd[i + 1:k], k + 1
+                glued2 = False
+            elif ch == '"':
+                i += 1
+                while i < n and cmd[i] != '"':
+                    if cmd[i] == "\\" and i + 1 < n and cmd[i + 1] in '"\\':
+                        i += 1
+                    word, i = word + cmd[i], i + 1
+                if i >= n:
+                    return None
+                i, glued2 = i + 1, False
+            elif ch == "\\":
+                if i + 1 >= n:
+                    return None
+                word, i, glued2 = word + cmd[i + 1], i + 2, False
+            elif ch == "^":                             # zsh's EXTENDED_GLOB reads it bare
+                return None
             else:
-                ops.append(a)
-            i += 1
-        if not scripts and ops:
-            scripts = ops[:1]
-        return quiet and bool(scripts) and all(
-            _SED_SAFE.match(_SED_ADDR.sub(" ", t)) for t in scripts)
+                word, i = word + ch, i + 1
+        if word is not None:
+            words.append(word)
+        if words:
+            cmds.append(words)
+        elif last in ("|", "&&"):
+            return None
+        return cmds
 
     @staticmethod
-    def _charter_read(name: str, args: list) -> bool:
-        """The launcher (each form R1 names, a path to it too) running `charter` with a verb of
-        CHARTER_READS or CHARTER_HELP, flags before `charter` read past."""
-        nm = name.lower()
-        if lineguard._PY_NAME.match(nm):
-            if args[:1] == ["-m"]:
-                if args[1:2] not in [[m] for m in _TOOL_MODULES]:
-                    return False
-                words = args[2:]
-            else:
-                got = lineguard._py_script(args)
-                if got is None or os.path.basename(got[0]).lower() not in _LAUNCHER_NAMES:
-                    return False
-                words = got[1]
-        elif nm in _LAUNCHER_NAMES:
-            words = args
-        elif nm == "agentik" and args[:1] == ["session"]:
-            words = args[1:]
-        else:
+    def _read(words: list) -> bool:
+        """One command of the word table: its name as written (never a path), then each word an
+        operand that does not start with `-` or a flag of its row; `sed -n` with one print
+        script first; the launcher's door, a read verb, then operands."""
+        name, args = words[0], words[1:]
+        if name in _CHARTER_DOORS:
+            door = _CHARTER_DOORS[name]
+            k = len(door)
+            return (args[:k] == door and len(args) > k
+                    and args[k] in CHARTER_READS + CHARTER_HELP
+                    and not any(a.startswith("-") for a in args[k + 1:]))
+        if name == "sed":
+            return (len(args) >= 2 and args[0] == "-n" and _SED_PRINT.match(args[1]) is not None
+                    and not any(a.startswith("-") for a in args[2:]))
+        if name == "git":
+            if not args:
+                return False
+            name, args = f"git {args[0]}", args[1:]
+        row = _READ_WORDS.get(name)
+        if row is None:
             return False
+        letters, exact, glued = row
         i = 0
-        while i < len(words) and words[i].startswith("-") and not lineguard._veiled(words[i]):
-            i += 1
-        return words[i:i + 1] == ["charter"] and i + 1 < len(words) and \
-            words[i + 1] in CHARTER_READS + CHARTER_HELP
+        while i < len(args):
+            a, i = args[i], i + 1
+            if not a.startswith("-"):
+                continue
+            if a in exact or glued is not None and glued.fullmatch(a):
+                continue
+            if name in ("head", "tail") and a == "-n" and i < len(args) and args[i].isdigit():
+                i += 1                                  # `-n 5`: the one two-word form
+                continue
+            if len(a) < 2 or not letters or any(ch not in letters for ch in a[1:]):
+                return False
+        return True
 
     def _command(self, c, mentions) -> bool:
         """Whether one command is the launcher's `charter` with a writing verb."""

@@ -189,19 +189,22 @@ def test_ux1_r2f1_to_f5_a_line_off_the_list_keeps_the_text_rule(cmd):
 
 
 R2F6 = [f"git grep -n '{L}' .", f"git grep '{L}' .", f"git grep -n '{L}' -- .",
-        f"git -C . grep -n '{L}'", f"find . -name x; grep -n '{L}' RUNBOOK.md",
-        f"find . -name '*.md' | head; grep -n '{L}' RUNBOOK.md",
-        f"git diff --stat .; grep -n '{L}' RUNBOOK.md", f"du -sh .; grep -n '{L}' RUNBOOK.md",
-        f"find . -name '{L}'", f"du -sh . '{L}'"]
+        f"git diff --stat .; grep -n '{L}' RUNBOOK.md"]
 READS = [f"grep -rn '{L}' plugin/ 2>/dev/null | head -5", f"rg -n '{L}' .",
-         f"egrep '{L}' f && fgrep '{L}' f", f"sed -n '/{L}/p' f", f"sed -n 1,5p f; echo '{L}'",
-         f"sed -n -e '/{L}/,+3p' f", f"cat f | grep '{L}' | wc -l", f"tail -n 3 f; ls '{L}'",
-         f"git log --oneline --grep '{L}'", f"git show HEAD | grep '{L}'",
-         f"git status --short; printf '%s\\n' '{L}'", f"stat f; file f; echo '{L}'",
-         f"grep '{L}' f | sort | uniq -c | cut -c1-9 | tr a b",
+         f"cat f | grep '{L}' | wc -l", f"tail -n 3 f; ls '{L}'", f"git show HEAD | grep '{L}'",
          f"agentik session {WORD} --help; grep '{L}' f", f"agentik-session {WORD} -h | grep close",
-         f"python3 -m claude_session.cli {WORD} --help && grep '{L}' f",
-         f"agentik session {WORD} show x; grep '{L}' f"]
+         f"agentik session {WORD} show x; grep '{L}' f",
+         f"sed -n '/{L}/p' f", f"sed -n -e '/{L}/,+3p' f"]   # the text rule reads no launcher
+# Fix of review 4, S1: these reads of the earlier list name a command, a flag or a character
+# the word table does not name (`git -C`, `find`, `du`, `egrep`, a sed regex, `echo`, `printf`,
+# `stat`, `sort`, `--grep`, a python's `-m`), so the pin's text rule judges them: the price S1 sets
+R2F6_LOST = [f"git -C . grep -n '{L}'", f"find . -name x; grep -n '{L}' RUNBOOK.md",
+             f"find . -name '*.md' | head; grep -n '{L}' RUNBOOK.md",
+             f"du -sh .; grep -n '{L}' RUNBOOK.md", f"find . -name '{L}'", f"du -sh . '{L}'"]
+READS_LOST = [f"egrep '{L}' f && fgrep '{L}' f", f"sed -n 1,5p f; echo '{L}'", f"git log --oneline --grep '{L}'",
+              f"git status --short; printf '%s\\n' '{L}'", f"stat f; file f; echo '{L}'",
+              f"grep '{L}' f | sort | uniq -c | cut -c1-9 | tr a b",
+              f"python3 -m claude_session.cli {WORD} --help && grep '{L}' f"]
 
 
 @pytest.mark.parametrize("cmd", R2F6 + READS)
@@ -259,7 +262,7 @@ def test_ux1_r3f2_a_writer_or_unknown_flag_keeps_the_text_rule(cmd):
     assert hooks._helper_charter(_helper(cmd)) is True, cmd
 
 
-R3READS = [f"grep -n -A 3 -B2 -C1 -i -w -v -e '{L}' -E -F f", f"grep -rln --include='*.md' '{L}' .",
+R3_LOST = [f"grep -n -A 3 -B2 -C1 -i -w -v -e '{L}' -E -F f", f"grep -rln --include='*.md' '{L}' .",
            f"grep -c '{L}' f | sort -rn -k1,1 -t, | uniq -c", f"grep '{L}' f | sort -u | uniq",
            f"grep '{L}' f | uniq -d -i - ", f"grep '{L}' f | head -5 | tail -n +2 | wc -lw",
            f"grep '{L}' f | cut -d, -f1,2 | tr -d x | tr -s ' '", f"rg -n -i -g '*.md' -t md '{L}' .",
@@ -272,6 +275,76 @@ R3READS = [f"grep -n -A 3 -B2 -C1 -i -w -v -e '{L}' -E -F f", f"grep -rln --incl
            f"echo -e '{L}'", f"head -n 5 f; tail -20 f; echo '{L}'"]
 
 
-@pytest.mark.parametrize("cmd", R3READS)
-def test_ux1_r3_a_known_read_still_passes(cmd):
+# Fix of review 4, S1: review 3's table of reads is replaced by the word table; each of these
+# lines names a flag that takes a value, a command or a character the table does not name, so
+# the pin's text rule judges it (`test_ux1_r3_a_known_read_still_passes` is replaced by these)
+
+
+@pytest.mark.parametrize("cmd", R2F6_LOST + READS_LOST + R3_LOST)
+def test_ux1_s1_a_read_off_the_word_table_keeps_the_text_rule(cmd):
+    assert hooks._helper_charter(_helper(cmd)) is True, cmd
+
+
+# ---- fix of review 4, the coordinator's ruling S1: the list names what passes, word by word: one
+# or more simple commands joined by `|`, `;` or `&&`, each word the command's name, an operand
+# that does not start with `-`, or a flag of that command's exact list, none of which takes the
+# next word; no `{ } $ ` * ? [ ~` in the line, no redirect but `>/dev/null` and `2>/dev/null`
+
+S1_PASSES = [f"grep -rn '{L}' lib/", f"grep -nwiv -A3 -B2 -C1 --max-count=3 -- '{L}' f",
+             f"grep -l -r -R -F -E -h -H -o -s -q '{L}' f", f"rg -n -i -l -F -H '{L}' .",
+             f"rg -o -w -s -q '{L}' f", f"git grep -n -i -w -F -A2 '{L}' -- f",
+             f"cat f | grep '{L}' | wc -l", f"wc -lwm f && wc -l -w -m f; grep '{L}' f",
+             f"head -n5 f; head -5 f; head -c100 f; head -n 5 f; tail -n 3 f; tail -2 f; "
+             f"grep '{L}' f", f"ls -l -a -1 -d -h -R .; ls -la; grep '{L}' f",
+             f"sed -n 1,5p f; sed -n 12p f && grep '{L}' f",
+             f"git log --oneline -3 --stat; grep '{L}' f",
+             f"git show --name-only -p --no-color HEAD | grep '{L}'",
+             f"git diff -U3 --unified=5 --name-status --no-patch HEAD; grep '{L}' f",
+             f"git log -1 --no-patch HEAD; grep -n '^x' f; grep '{L}' f",
+             f"agentik session {WORD} --help; grep '{L}' f 2>/dev/null >/dev/null",
+             f"agentik session {WORD} check f.md; agentik session {WORD} show; grep '{L}' f",
+             f"grep -n \"{L}\" f; grep -n {L.replace(' ', chr(92) + ' ')} f"]
+S1_REFUSED = [
+    # a flag that takes a value, or one off the command's list
+    f"grep -e '{L}' f", f"grep -f p '{L}'", f"grep -c '{L}' f", f"wc -c f; grep '{L}' f",
+    f"grep -A 3 '{L}' f", f"grep --max-count 3 '{L}' f", f"grep -m3 '{L}' f",
+    f"grep --include=x '{L}' f", f"grep -rnc '{L}' f", f"rg --pre=sh '{L}' f", f"rg -O '{L}' f",
+    f"git grep -O '{L}' f", f"git grep -r '{L}'", f"git grep -Osh '{L}'",
+    f"git log --format=%h; grep '{L}' f", f"git log --pretty; grep '{L}' f",
+    f"git log -U; grep '{L}' f", f"git log --unified; grep '{L}' f",
+    f"git log --output=x; grep '{L}' f", f"git log -1 --stat=9; grep '{L}' f",
+    f"git -C . grep '{L}'", f"git -c x=y grep '{L}'", f"git status; grep '{L}' f",
+    f"head -n +5 f; grep '{L}' f", f"head -n x f; grep '{L}' f", f"tail -f f; grep '{L}' f",
+    f"cat -n f; grep '{L}' f", f"ls -lt; grep '{L}' f", f"grep '{L}' -- -O", f"cat - f; grep '{L}' f",
+    # sed: only `sed -n '<n>[,<n>]p'`
+    f"sed -n '/x/p' f; grep '{L}' f", f"sed -n 1p -e p f; grep '{L}' f", f"sed 1p f; grep '{L}' f",
+    f"sed -n -e 1p f; grep '{L}' f", f"sed -n '$p' f; grep '{L}' f", f"sed -n 1w f; grep '{L}' f",
+    f"sed -n 1p -i f; grep '{L}' f", f"sed -nE 1p f; grep '{L}' f",
+    # a command off the list
+    f"echo '{L}'", f"printf '{L}'", f"find . -name '{L}'", f"awk 1 f; grep '{L}' f",
+    f"xargs grep '{L}'", f"env grep '{L}' f", f"sort f; grep '{L}' f", f"grep '{L}' f | uniq",
+    f"./grep '{L}' f", f"/usr/bin/grep '{L}' f", f"X=1 grep '{L}' f", f"! grep '{L}' f",
+    # a join, a redirect or a character off the list
+    f"grep '{L}' f || true", f"grep '{L}' f &", f"grep '{L}' f &| cat", f"grep '{L}' f\ngrep x f",
+    f"grep '{L}' f |& cat", f"grep '{L}' f ;; grep x f", f"grep '{L}' f > out",
+    f"grep '{L}' f 2>err", f"grep '{L}' f >&3", f"grep '{L}' f 3>/dev/null",
+    f"grep '{L}' f &>/dev/null", f"grep '{L}' f >>/dev/null", f"grep '{L}' f >|/dev/null",
+    f"grep '{L}' < f", f"grep '{L}' f <<< x", f"grep '{L}' *", f"grep '{L}' f?",
+    f"grep '{L}' [f]", f"grep '{L}' ~/f", f"grep '{L}' f # x", f"grep '{L}' f; (grep x f)",
+    f"grep ^x f; grep '{L}' f", f"grep '{L}' f |", f"| grep '{L}' f", f"grep '{L}' f; ; grep x f",
+    f"grep '{L}' 'f", f"grep \"{L}\\\" f",
+    # the launcher's words: `charter`, then a read verb, then operands only
+    f"agentik session {WORD} show --json; grep '{L}' f", f"agentik-session --x {WORD} --help",
+    f"agentik session --x {WORD} -h; grep '{L}' f", f"agentik session {WORD} -h -o; grep '{L}' f",
+    f"claude-session {WORD} -h; grep '{L}' f"]
+
+
+@pytest.mark.parametrize("cmd", S1_PASSES)
+def test_ux1_s1_a_read_of_the_word_table_passes(cmd):
     assert hooks._helper_charter(_helper(cmd)) is False, cmd
+
+
+@pytest.mark.parametrize("cmd", S1_REFUSED)
+def test_ux1_s1_a_line_off_the_word_table_keeps_the_text_rule(cmd):
+    assert hooks._helper_charter(_helper(cmd)) is True, cmd
+

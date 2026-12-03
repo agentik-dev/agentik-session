@@ -745,14 +745,17 @@ prompt cache's lifetime.
   Bash that runs `agentik-session charter` (any launcher name, quotes and continuations
   read through, a first-level `bash -c` too) with any word but `check`, `show`, `-h` or
   `--help` right after `charter`, flags included, whatever the posture. It reads the line's
-  commands (packet ux1-charter-reads): a line its text rule refuses passes only when every
-  command in it is a read of a closed list (`grep`, `egrep`, `fgrep`, `rg`, `git` `grep`, `log`,
-  `show`, `diff` or `status`, `sed -n` printing only, `cat`, `head`, `tail`, `wc`, `ls`, `find`
-  with no `-exec`, `-ok` or `-delete`, `du`, `file`, `stat`, `sort`, `uniq`, `cut`, `tr`, `echo`,
-  `printf`, and `charter check`, `show`, `-h` or `--help`), run by its own name with only the
-  flags the list knows for it (no output path or writer flag: `uniq` one operand, no `sort -o`,
-  `printf -v`, `git grep -O` or `rg --pre`), with no `$` and no backtick anywhere, no `<(...)`, heredoc, here-string, paren, assignment or wrapper
-  before a command, and no write but to /dev/null. Any other line, and one past 64 KB, is judged by its
+  commands (packet ux1-charter-reads): a line its text rule refuses passes only as one or more
+  simple commands joined by `|`, `;` or `&&`, each word the command's name, an operand that
+  does not start with `-`, or a flag of that command's exact list, none of which takes the next
+  word: `grep` and `rg` (`-n -i -l -r -R -w -v -F -E -h -H -o -s -q --`, clustered too, and
+  `-A<n> -B<n> -C<n> --max-count=<n>`), `git grep` (the same but `-r -R`), `git log`, `show`
+  and `diff` (`--oneline --stat --name-only --name-status -p --no-color --no-patch -<n> -U<n>
+  --unified=<n>`), `wc` (`-l -w -m`), `head` and `tail` (`-n<n> -<n> -c<n>`, `-n <n>`), `cat`,
+  `ls` (`-l -a -1 -d -h -R`), `sed -n '<n>[,<n>]p'`, and `agentik session` or `agentik-session`
+  `charter check`, `show`, `-h` or `--help` with operands. No word holds `` { } $ ` * ? [ ~ # ``,
+  a newline or a bare `^`, paren or `<`, and no redirect but `>/dev/null` and `2>/dev/null`.
+  Any other line, and one past 64 KB, is judged by its
   text: write the charter by hand (a helper's charter calls are
   `charter check <file>` and `charter show`, the verb first), and put a probe's own call in a script file. With hooks off, `charter open` refuses, exit 2 and
   nothing written, to move the record off a charter still open in the same directory: close

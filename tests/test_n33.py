@@ -337,9 +337,15 @@ def test_n33_t17_a_flag_before_the_verb_is_denied(repo, name):
         out = hooks.pre_tool_use(_bash(cmd))
         assert _denied(out), cmd
         assert VERB_FIRST in out["hookSpecificOutput"]["permissionDecisionReason"], cmd
+    helps = (f"{name} charter --help", f"{name} charter -h")
     for cmd in (f"{name} charter check open.md", f"{name} charter check a.md b.md",
-                f"{name} -x charter check f", f"{name} charter --help", f"{name} charter -h"):
+                f"{name} -x charter check f") + helps * (name in ("agentik-session",
+                                                                  "agentik session")):
         assert not _denied(hooks.pre_tool_use(_bash(cmd))), cmd
+    # ux1 fix of review 4, S1: the word table names the launcher's `charter -h` and `--help`
+    # by `agentik session` and `agentik-session` alone; another form keeps the pin's text rule
+    for cmd in helps * (name not in ("agentik-session", "agentik session")):
+        assert _denied(hooks.pre_tool_use(_bash(cmd))), cmd
 
 
 def test_n33_t18_the_rules_edges(repo):
@@ -353,10 +359,7 @@ def test_n33_t18_the_rules_edges(repo):
               'agentik-session charter "check" f', "agentik-session charter \\check f",
               "agentik-session status; cat notes-charter", "agentik-session status; cat charters",
               "agentik-session status; cat charter.md charter-open.md",
-              "echo charter open; agentik-session status",
-              # ux1 R1: the reader splits at a carriage return; the shell reads one word,
-              # `charter\rcheck`, no verb, so either reading writes nothing
-              "agentik-session charter\rcheck f")
+              "echo charter open; agentik-session status")
     for cmd in passes:
         assert not _denied(hooks.pre_tool_use(_bash(cmd))), cmd
     denied = ("agentik-session charter check.md", "agentik-session charter checkout x",
@@ -364,7 +367,10 @@ def test_n33_t18_the_rules_edges(repo):
               "agentik-session charter close.md",
               "agentik-session charter check a.md && agentik-session charter close",
               "agentik-session charter check a.md; charter open g",
-              "agentik-session charter\ncheck f")
+              "agentik-session charter\ncheck f",
+              # ux1 fix of review 4, S1: a carriage return is off the word table, so the pin's
+              # text rule judges `charter\rcheck` (one word to the shell, which writes nothing)
+              "agentik-session charter\rcheck f")
     for cmd in denied:
         assert _denied(hooks.pre_tool_use(_bash(cmd))), cmd
 
