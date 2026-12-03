@@ -513,10 +513,15 @@ class Rejoin:
                      and r["launched"] == self.sit.get("launched")), None)
 
     @property
+    def restart(self) -> dict:
+        """The chain's newest restart line, or {}."""
+        return next((r for r in reversed(self.rows) if r.get("kind") == "restart"), {})
+
+    @property
     def restarts(self) -> int:
         """The count the chain goes on from: its newest restart line's, where that line names
         this sitting; an older launch's names another, and is no count of this one's."""
-        new = next((r for r in reversed(self.rows) if r.get("kind") == "restart"), {})
+        new = self.restart
         seq = new.get("seq")
         mine = self.sid in (new.get("to_session"), new.get("from_session"))
         return seq if mine and isinstance(seq, int) and not isinstance(seq, bool) else 0
@@ -586,7 +591,10 @@ class Rejoin:
     def closed(self, env, now) -> bool:
         """The launcher's checks (a) to (e) would have restarted the sitting: (a) to (c) as the
         files stand, (d) and (e) at its stop line's moment, else now, under the saved profile,
-        folder and flags. Raises resolver.ResolveError."""
+        folder and flags. It did restart it where the newest restart line is from it, its
+        successor never started (review 1, F2). Raises resolver.ResolveError."""
+        if self.restart.get("from_session") == self.sid:
+            return True
         if (file_checks(self.sdir, self.sid, self.began(), "ab")
                 or stop_file(self.state, self.name, self.sit["launched"])):
             return False
