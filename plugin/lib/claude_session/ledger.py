@@ -5,7 +5,7 @@ nothing else: the writer refuses any key outside LEDGER_KEYS, so message content
 can never reach the file. A respawn chain adds two closed line kinds, `restart` and
 `stop` (respawn-r1 §3.6); session lines carry no `kind`, and `read` returns only them, each
 session's last (packet S54: a resumed session ends twice under one id). The file stays
-append-only.
+append-only. Packet rj2-rejoin adds a third chain kind, `rejoin`, written before the resume.
 """
 
 from __future__ import annotations
@@ -37,7 +37,9 @@ RESTART_KEYS = ("kind", "chain", "seq", "at", "from_session", "to_session", "pro
 STOP_KEYS = ("kind", "chain", "at", "session", "profile", "repo", "reason", "exit_status",
              "sitting_seconds", "restarts",
              "launched")                          # rj1: the launch time, as start.json has it
-CHAIN_KEYS = {"restart": RESTART_KEYS, "stop": STOP_KEYS}
+# rj2 A4: a rejoin, the reason and time of the stop it follows (null for none), its launch time.
+REJOIN_KEYS = ("kind", "chain", "at", "session", "profile", "repo", "stop", "stop_at", "launched")
+CHAIN_KEYS = {"restart": RESTART_KEYS, "stop": STOP_KEYS, "rejoin": REJOIN_KEYS}
 
 
 class LedgerError(ValueError):
@@ -67,7 +69,7 @@ def _kind(d: dict) -> str | None:
 
 
 def append_chain(state: Path, entry: dict) -> Path:
-    """Append one restart or stop line with exactly its kind's keys (absent ones null);
+    """Append one restart, stop or rejoin line with exactly its kind's keys (absent ones null);
     `at`, when the entry has none, is written as `ended` is. Refuses an unknown kind or
     key (LedgerError), and then writes nothing."""
     kind = _kind(entry)
@@ -158,7 +160,7 @@ def read(state: Path, since: str | None = None) -> list[dict]:
 
 
 def read_chains(state: Path, since: str | None = None) -> list[dict]:
-    """The chain's restart and stop lines, those at or after `since` (YYYY-MM-DD), for
+    """The chain's restart, stop and rejoin lines, those at or after `since` (YYYY-MM-DD), for
     `report --chains`; lenient as `read` is. The cap reads `restarts_in`, never this."""
     out = []
     try:
@@ -265,12 +267,18 @@ def table(rows: list[dict]) -> str:
 
 
 def chain_table(rows: list[dict]) -> str:
-    """`report --chains`: one row per restart or stop line; `why` is a restart's
-    `ended_by` or a stop's `reason`, `restarts` a restart's `restarts_24h/cap`."""
+    """`report --chains`: one row per restart, stop or rejoin line; `why` is a restart's
+    `ended_by`, a stop's `reason` or the reason a rejoin follows, `restarts` a restart's
+    `restarts_24h/cap`."""
     head = ("at", "kind", "chain", "seq", "session", "why", "secs", "restarts")
     body = []
     for r in rows:
         re_ = r.get("kind") == "restart"
+        if r.get("kind") == "rejoin":
+            body.append((str(r.get("at") or "")[:16], "rejoin", str(r.get("chain") or "")[:24],
+                         "-", str(r.get("session") or "")[:8],
+                         f"after {r.get('stop') or 'no stop line'}", "-", "-"))
+            continue
         body.append((str(r.get("at") or "")[:16], str(r.get("kind")),
                      str(r.get("chain") or "")[:24], str(r.get("seq")) if re_ else "-",
                      str((r.get("from_session") if re_ else r.get("session")) or "")[:8],

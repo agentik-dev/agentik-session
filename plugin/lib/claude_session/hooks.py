@@ -2203,7 +2203,8 @@ def _with_watcher(out: dict, share: str) -> dict:
 
 # Packet rj1-start-saved (design/43 items 3 and 10): the sitting's process in its own folder, and
 # the line a sitting resumed outside its chain is told.
-PROCESS = "process.json"                # `{pid, started}`: the session's live claude process
+PROCESSES = "processes"                 # `<pid>.json`, `{pid, started}`: each claude process
+PROCESS = "process.json"                # an older install's one record of them, read and not written
 LEFT = ("this sitting belongs to the chain {}, and its launcher is gone: nothing restarts it and "
         "its gate results wait. ")
 LEFT_REJOIN = LEFT + "To rejoin: exit, then agentik session run --rejoin {}"
@@ -2219,27 +2220,32 @@ def main_thread(payload: dict, env) -> bool:
 
 
 def _process(payload: dict, env, end: bool = False) -> None:
-    """rj1 A3: a main thread's process.json, written at SessionStart and removed at SessionEnd,
-    or where no process is found. A record another live process wrote, with the same session
-    open, stays. Never raises."""
+    """rj1 A3: a main thread's record in processes/, written at SessionStart and removed at
+    SessionEnd: each process its own alone (rj2's review 1, F1), an older install's record of
+    it too. Never raises."""
     try:
         sdir = _session_dir(payload.get("session_id"), env, fallback=False)
-        if sdir is None or not main_thread(payload, env):
+        pid = None
+        if sdir is not None and main_thread(payload, env):
+            pid = harness.claude_process()
+        if pid is None:
             return
         from . import chain
-        path, pid = sdir / PROCESS, harness.claude_process()
-        started = None if end or pid is None else chain.proc_started(pid)
-        if started is not None:
-            store._write_private(path, json.dumps({"pid": pid, "started": started}))
+        path = sdir / PROCESSES / f"{pid}.json"
+        if not end:
+            started = chain.proc_started(pid)
+            for _ in range(0 if started is None else 2):
+                try:
+                    store._write_private(path, json.dumps({"pid": pid, "started": started}))
+                    break
+                except FileNotFoundError:   # an ending process took the empty folder away
+                    continue
             return
-        d = _small_json(path) or {}
-        was, at = d.get("pid"), d.get("started")
-        if gate._alive(was) and not (end and was == pid):
-            now = chain.proc_started(was)
-            if now is None or (chain._num(at) and abs(now - at) <= 1):
-                return
         path.unlink(missing_ok=True)
-        sdir.rmdir()                    # review 1, O3: refused unless the folder is now empty
+        if (_small_json(sdir / PROCESS) or {}).get("pid") == pid:
+            (sdir / PROCESS).unlink(missing_ok=True)
+        for d in (path.parent, sdir):       # review 1, O3: refused unless the folder is now empty
+            d.rmdir()
     except Exception:                                   # noqa: BLE001 - never a failed hook
         pass
 
@@ -2259,7 +2265,7 @@ def _left_line(payload: dict, env) -> str | None:
         name = chain.left(root, sid)
         if name is None:
             return None
-        return (LEFT_REJOIN.format(name, sid) if chain.rejoinable(root, name, sid)
+        return (LEFT_REJOIN.format(name, sid) if chain.rejoinable(root, name, sid, env)
                 else LEFT_OWN.format(name))
     except Exception:                                   # noqa: BLE001 - never a failed hook
         return None

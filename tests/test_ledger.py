@@ -89,6 +89,8 @@ S19_KEYS = {
                 "stale_calls"),                      # u1 R1
     "stop": ("kind", "chain", "at", "session", "profile", "repo", "reason", "exit_status",
              "sitting_seconds", "restarts", "launched"),    # rj1 A2
+    "rejoin": ("kind", "chain", "at", "session", "profile", "repo", "stop", "stop_at",
+               "launched"),                                 # rj2 A4
 }
 
 
@@ -96,9 +98,9 @@ def _ago(hours, now):
     return datetime.fromtimestamp(now - hours * 3600, timezone.utc).isoformat(timespec="seconds")
 
 
-@pytest.mark.parametrize("kind", ["restart", "stop"])
+@pytest.mark.parametrize("kind", ["restart", "stop", "rejoin"])
 def test_s19_chain_lines_have_exactly_their_keys(tmp_path, kind):
-    assert {"restart": ledger.RESTART_KEYS, "stop": ledger.STOP_KEYS}[kind] == S19_KEYS[kind]
+    assert ledger.CHAIN_KEYS[kind] == S19_KEYS[kind] and set(ledger.CHAIN_KEYS) == set(S19_KEYS)
     p = ledger.append_chain(tmp_path, {"kind": kind, "chain": "orient"})
     assert stat.S_IMODE(p.stat().st_mode) == 0o600
     line = json.loads(p.read_text())

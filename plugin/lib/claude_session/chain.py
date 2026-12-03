@@ -7,7 +7,8 @@ follows the model the sitting ended on (its `meter.json`; OPEN-QUESTIONS 7, pack
 with the launcher's own environment minus `launch.scrub`'s list plus `CLAUDE_SESSION_CHAIN`. It restarts a
 sitting only on a RESPAWN close the main thread confirmed, after the turn has ended
 and stood `settle` seconds, under the cap, the floor and the stop files; it never
-compacts, resumes, detaches or reads a transcript. Under `start`, each restart sends
+compacts, detaches or reads a transcript, and resumes only as `run --rejoin`'s one first
+start (the last paragraph). Under `start`, each restart sends
 `run.prompt` in place of the person's first prompt, and each start has the profile's names.
 
 A gate job's result follows the chain (packet nw2-chain-inbox, design/31 items 9, 11 and 13):
@@ -21,6 +22,10 @@ and the guards resolved the launcher writes `launcher.json`, its own process, an
 how it was started, in the chain's home, both the user's alone; its launch time goes into
 `start.json`, `sitting.json` and the stop line. No verb prints a value of `start.json` but the
 launcher's own words.
+
+`run --rejoin` (packet rj2-rejoin, design/43 items 4 to 9) reads what was saved, takes the
+chain's lock and makes one first start `claude --resume <the sitting's id>`, with no prompt,
+under the saved profile, names and options; from the next restart on the chain runs as above.
 """
 
 from __future__ import annotations
@@ -70,6 +75,9 @@ LAUNCHER_GUARDS = "guards.json"      # nw6b H4: the launcher's resolved settle a
 LAUNCHER = "launcher.json"           # rj1 A1: the launcher's process, `{pid, started}`
 START = "start.json"                 # rj1 A1: how the chain was started (saved_start)
 START_FORMAT = 1
+REJOIN_STOPS = ("hangup", "terminated", "crash")    # rj2 A2: the stops a bare --rejoin takes
+REJOIN_AGE = 86400                                  # and how old one may be
+AT_ONCE = 10                         # rj2 A4: a resume that ends inside this is said
 HELD = "held.json"                   # the chain home's word on a hold (S37 ruling 2)
 # sd1-draft-hold D2: the mod's word on the prompt box, `{at, length, text}` in the session's
 # folder; a draft with text written inside `draft_quiet` seconds holds the signal.
@@ -406,15 +414,20 @@ def saved_start(state, name: str) -> dict | None:
     return d if ok else None
 
 
+def chain_names(state) -> list:
+    """The names of the chains' homes under the state root."""
+    try:
+        return sorted(n for n in os.listdir(Path(state) / "respawn") if hooks.CHAIN_RE.match(n))
+    except OSError:
+        return []
+
+
 def left(state, sid: str) -> str | None:
     """rj1 A4: the chain whose sitting.json names the session `sid` and the launch it belongs to
-    (an older install's names none: review 1, F1), and whose launcher is gone, or None. A read of each chain's home; a home that cannot be read names none."""
+    (an older install's names none: review 1, F1), and whose launcher is gone, or None. A read
+    of each chain's home; a home that cannot be read names none."""
     root = Path(state) / "respawn"
-    try:
-        names = sorted(n for n in os.listdir(root) if hooks.CHAIN_RE.match(n))
-    except OSError:
-        return None
-    for name in names:
+    for name in chain_names(state):
         d = hooks._small_json(root / name / gate.SITTING)
         if (d is not None and d.get("session") == sid and _num(d.get("launched"))
                 and launcher_gone(state, name)):
@@ -422,28 +435,323 @@ def left(state, sid: str) -> str | None:
     return None
 
 
-def rejoinable(state, name: str, sid: str) -> bool:
-    """rj1 A4: the file tests of design/43 item 6: start.json is readable and of the launch
-    sitting.json names; the transcript is where request.json says; and the launcher's checks
-    (a), (b) and (c) hold the sitting, so the launcher would not have restarted it. The
-    charter's time is read against the sitting's own start, its meter's (item 9), else
-    sitting.json's. Any fault is False."""
+class Refused(ValueError):
+    """Why a rejoin starts nothing, as the line `run` ends on (rj2)."""
+
+
+def stop_words(stop, now) -> str:
+    """rj2 A2, A5: a stop line's reason and age, or that there is none."""
+    if stop is None:
+        return "no stop line"
+    at = ledger._epoch(stop.get("at"))
+    return (f"stopped by {_clean(str(stop.get('reason')))[:40]} "
+            + ("at no time it says" if at is None else _age(now - at)))
+
+
+def _age(seconds) -> str:
+    m = max(0, int(seconds)) // 60
+    if m < 60:
+        return f"{m} min ago" if m else "under a minute ago"
+    return f"{m // 60} h {m % 60} min ago" if m < 2880 else f"{m // 1440} days ago"
+
+
+def record_open(d) -> bool:
+    """rj2 A3: a process record (hooks.PROCESSES) names a process that is alive: one of its id,
+    whose start time is the record's or cannot be said."""
+    if not isinstance(d, dict) or not gate._alive(d.get("pid")):
+        return False
+    now = proc_started(d["pid"])
+    return now is None or (_num(d.get("started")) and abs(now - d["started"]) <= 1)
+
+
+def openers(sdir: Path) -> list:
+    """Review 1, F1: the ids of the live processes that have the session open, by the records
+    of processes/, where a gone process's is dropped, and an older install's one record, which
+    its own process alone removes. Raises OSError where they cannot be listed."""
+    live, d = [], Path(sdir) / hooks.PROCESSES
     try:
-        sit = hooks._small_json(Path(state) / "respawn" / name / gate.SITTING) or {}
-        start = saved_start(state, name)
-        if (start is None or sit.get("session") != sid or not _num(sit.get("launched"))
-                or start["launched"] != sit["launched"]):
-            return False
-        sdir = resolver.session_dir(Path(state), sid)
-        tp = (resolver.load_request(sdir) or {}).get("transcript_path")
+        names = sorted(n for n in os.listdir(d) if re.match(r"[0-9]+\.json\Z", n))
+    except FileNotFoundError:
+        names = []
+    for n in names:
+        rec = hooks._small_json(d / n)
+        if record_open(rec):
+            live.append(rec["pid"])
+        elif rec is not None:
+            try:
+                os.unlink(d / n)
+            except OSError:
+                pass
+    old = hooks._small_json(Path(sdir) / hooks.PROCESS)
+    return live + ([old["pid"]] if record_open(old) else [])
+
+
+class Rejoin:
+    """Packet rj2-rejoin (design/43 items 5 to 7): the chain `name` as its home's files stand,
+    for one resume of the sitting they name. Each test returns the refusal's words or None;
+    `Chain._begin` reads a new one under the lock."""
+
+    def __init__(self, state, name: str, rows=None):
+        self.state, self.name = Path(state), name
+        self.sit = hooks._small_json(self.state / "respawn" / name / gate.SITTING) or {}
+        self.sid = self.sit.get("session")
+        self.start = saved_start(self.state, name)
+        self._rows, self.processes = rows, None
+
+    @property
+    def rows(self) -> list:
+        """The chain's lines of the ledger, read once."""
+        if self._rows is None:
+            self._rows = ledger.read_chains(self.state)
+        return [r for r in self._rows if r.get("chain") == self.name]
+
+    @property
+    def stop(self):
+        """The newest stop line of this sitting by the launcher that wrote sitting.json."""
+        return next((r for r in reversed(self.rows) if r.get("kind") == "stop"
+                     and r.get("session") == self.sid and _num(r.get("launched"))
+                     and r["launched"] == self.sit.get("launched")), None)
+
+    @property
+    def restart(self) -> dict:
+        """The chain's newest restart line, or {}."""
+        return next((r for r in reversed(self.rows) if r.get("kind") == "restart"), {})
+
+    @property
+    def restarts(self) -> int:
+        """The count the chain goes on from: its newest restart line's, where that line names
+        this sitting; an older launch's names another, and is no count of this one's."""
+        new = self.restart
+        seq = new.get("seq")
+        mine = self.sid in (new.get("to_session"), new.get("from_session"))
+        return seq if mine and isinstance(seq, int) and not isinstance(seq, bool) else 0
+
+    @property
+    def prev(self):
+        return gate.predecessor(self.state, self.name, self.sid)
+
+    @property
+    def sdir(self) -> Path:
+        return resolver.session_dir(self.state, self.sid)
+
+    def env(self, env) -> dict:
+        """`env` with the saved profile, or with none where none was saved."""
+        out = {k: v for k, v in env.items() if k != "CLAUDE_SESSION_PROFILE"}
+        if self.start["profile"] is not None:
+            out["CLAUDE_SESSION_PROFILE"] = self.start["profile"]
+        return out
+
+    def began(self) -> float:
+        """Item 9: the sitting's own first start, its meter's, else sitting.json's."""
+        at = (meter.load(self.sdir) or {}).get("started")   # a transcript's time, its Z read here
+        t = ledger._epoch(re.sub(r"Z\Z", "+00:00", at) if isinstance(at, str) else None)
+        return self.sit["at"] if t is None else t
+
+    def tied(self) -> str | None:
+        """start.json is readable by this install and of sitting.json's launch."""
+        if self.start is None:
+            return "how it was started is not saved, or not in a form this install reads"
+        if (not isinstance(self.sid, str) or not hooks._SID.match(self.sid)
+                or not all(_num(self.sit.get(k)) and 0 <= self.sit[k] <= 1e11
+                           for k in ("at", "launched"))
+                or self.start["launched"] != self.sit["launched"]):
+            return "the start it saved is another launch's"
+        return None
+
+    def here(self, cwd, env) -> str | None:
+        """Item 4: the saved folder and CLAUDE_CONFIG_DIR. Neither's value is printed."""
+        if self.start["cwd"] != str(cwd):
+            return "it was started in another folder; run the rejoin there"
+        if self.start["config_dir"] != env.get("CLAUDE_CONFIG_DIR"):
+            return "it was started under another CLAUDE_CONFIG_DIR"
+        return None
+
+    def launcher(self) -> str | None:
+        """No launcher is alive: launcher.json's process; where that cannot be said the lock
+        decides."""
+        d = hooks._small_json(self.state / "respawn" / self.name / LAUNCHER) or {}
+        at = d.get("started")
+        now = proc_started(d.get("pid")) if gate._alive(d.get("pid")) and _num(at) else None
+        if now is not None and abs(now - at) <= 1:
+            return f"its launcher is running (process {d['pid']})"
+        return None
+
+    def files(self, env, now) -> str | None:
+        """The transcript, then the launcher's own checks (item 6): the tests the hook's line
+        reads too (rj2 A6)."""
+        tp = (resolver.load_request(self.sdir) or {}).get("transcript_path")
         if not (isinstance(tp, str) and os.path.isfile(tp)):
+            return "the sitting's transcript is not where its request.json says"
+        if self.closed(env, now):
+            argv = self.start["argv_again" if self.restarts else "argv"]
+            return ("the sitting had closed, so the chain goes on with a fresh start: "
+                    + start_line(argv, self.env(env)))
+        return None
+
+    def closed(self, env, now) -> bool:
+        """The launcher's checks (a) to (e) would have restarted the sitting: (a) to (c) as the
+        files stand, (d) and (e) at its stop line's moment, else now, under the saved profile,
+        folder and flags. It did restart it where the newest restart line is from it, its
+        successor never started (review 1, F2). Raises resolver.ResolveError."""
+        if self.restart.get("from_session") == self.sid:
+            return True
+        if (file_checks(self.sdir, self.sid, self.began(), "ab")
+                or stop_file(self.state, self.name, self.sit["launched"])):
             return False
-        at = (meter.load(sdir) or {}).get("started")    # a transcript's time, its Z read below
-        began = ledger._epoch(re.sub(r"Z\Z", "+00:00", at) if isinstance(at, str) else None)
-        if began is None:
-            began = sit["at"]
-        return bool(file_checks(sdir, sid, began, "ab")
-                    or stop_file(state, name, sit["launched"]))
+        g = run_guards(self.start["cwd"], self.env(env), self.start["flags"])
+        stop = self.stop or {}
+        at, ran = ledger._epoch(stop.get("at")), stop.get("sitting_seconds")
+        at = now if at is None else at
+        try:
+            count = ledger.restarts_in(self.state, self.name, at)
+        except ledger.LedgerError:
+            return False                                    # the launcher's `cap`
+        return count < g["cap"] and (ran if _num(ran) else at - self.sit["at"]) >= g["floor"]
+
+    def open_in(self, effects) -> str | None:
+        """No process has the sitting open: the live processes' records, then the process list,
+        where this process and its ancestors are passed over by their ids.
+        Claude Code refuses no second resume, so a list that cannot be read refuses."""
+        for pid in openers(self.sdir):
+            return f"process {pid} has the sitting open; exit it first"
+        rows = self.processes = effects.processes()
+        if rows is None:
+            return "the process list cannot be read, so nothing says that the sitting is not open"
+        up, parent = os.getpid(), {pid: ppid for pid, ppid, _ in rows}
+        mine = set()
+        while up is not None and up not in mine:
+            mine.add(up)
+            up = parent.get(up)
+        for pid, _, line in rows:
+            if self.sid in line and pid not in mine:
+                return f"process {pid} names the sitting on its command line; exit it first"
+        return None
+
+    def early(self, cwd, env) -> str | None:
+        """The tests before the lock, in their order, the first that fails."""
+        return self.tied() or self.here(cwd, env) or self.launcher()
+
+    def late(self, env, effects) -> str | None:
+        """The tests after the lock."""
+        try:
+            return self.files(env, effects.now()) or self.open_in(effects)
+        except (resolver.ResolveError, OSError) as e:
+            return str(e)
+
+    def under_lock(self, cwd, env, effects):
+        """(the chain as its files stand now that the lock is held, the refusal or None)."""
+        new = Rejoin(self.state, self.name)
+        if new.sid != self.sid or new.start != self.start:
+            return new, "the chain has started again since"
+        return new, new.tied() or new.here(cwd, env) or new.late(env, effects)
+
+    def args(self, table) -> list:
+        """Item 7: the saved first start's options less their positional words, behind the
+        model the sitting last ran on: never the start line's, and none where neither the
+        meter nor model.json names one of the table."""
+        model = rejoin_model(self.sdir, table)
+        return (["--model", model] if model else []) + [
+            a for a, part, flag in _scan(self.start["args"])
+            if part != "word" and flag != "--model"]
+
+    def clear(self) -> None:
+        """What the closed window left: the calls/ files, and each jobs/ record whose task no
+        line of the process list names (a record holds no process, and the sitting's is gone).
+        A fault leaves the file."""
+        gone = []
+        try:
+            gone = list((self.sdir / hooks.CALLS).iterdir())
+        except OSError:
+            pass
+        lines = [line for _, _, line in self.processes or ()]
+        try:
+            gone += [p for p, rec in hooks._jobs_open(self.sdir)
+                     if not (isinstance(rec.get("task"), str) and rec["task"]
+                             and any(rec["task"] in line for line in lines))]
+        except OSError:
+            pass
+        for p in gone:
+            try:
+                p.unlink()
+            except OSError:
+                pass
+
+    def line(self, now) -> str:
+        """Item 8: what is said before the resume."""
+        n = (meter.load(self.sdir) or {}).get("context")
+        size = f"{n:,} tokens" if isinstance(n, int) and not isinstance(n, bool) else "not known"
+        return (f"{self.name}: rejoining the sitting {self.sid} ({stop_words(self.stop, now)}); "
+                f"the context the resume reads: {size}")
+
+
+def rejoin_model(sdir: Path, table) -> str | None:
+    """Item 7's `--model`: the meter's, else model.json's, the first the table knows. `[1m]` is
+    put on where the meter's window is 1M and the table has the family's, as in `carry`: a
+    transcript names a model without its mark."""
+    m = meter.load(sdir) or {}
+    for doc in (m, hooks._small_json(Path(sdir) / hooks.MODEL_REC) or {}):
+        v = doc.get("model")
+        fam = models.family(v, table) if isinstance(v, str) and v != meter.SYNTHETIC else None
+        if fam is not None:
+            one_m = _num(m.get("window")) and m["window"] >= models.ONE_M
+            return (f"{v}[1m]" if one_m and f"{fam}{models.SUFFIX}" in table
+                    and not models.marked(v) else v)
+    return None
+
+
+def rejoin_find(state, sid, cwd, env, effects) -> Rejoin:
+    """Item 5: the chain to rejoin, its tests before the lock passed; `Chain._begin` makes the
+    rest under it. With `sid`, the one whose sitting.json names it. With None, of the chains
+    saved from `cwd` that every test but the lock passes, the one whose newest line is a stop by
+    a closed window, a signal or a crash under 24 hours old, the newest of those. Raises
+    Refused."""
+    state = Path(state)
+    rows = ledger.read_chains(state)
+    every = [Rejoin(state, n, rows) for n in chain_names(state)]
+    if sid is not None:
+        if not hooks._SID.match(sid):
+            raise Refused(f"{sid[:80]!r} is not a session id")
+        got = next((r for r in every if r.sid == sid), None)
+        if got is None:
+            past = next((r for r in reversed(rows) if r.get("kind") == "stop"
+                         and r.get("session") == sid), None)
+            if past is None:
+                raise Refused(f"no chain's sitting is {sid}")
+            now = next((r.sid for r in every if r.name == past.get("chain")), None)
+            raise Refused(f"the chain {past.get('chain')} has started again since {sid}; its "
+                          f"sitting now is {now if isinstance(now, str) else 'not known'}")
+        why = got.early(cwd, env)
+        if why:
+            raise Refused(f"the chain {got.name} cannot be rejoined: {why}")
+        return got
+    can = [r for r in every if (r.early(cwd, env) or r.late(env, effects)) is None]
+    now, stopped = effects.now(), []
+    for r in can:
+        last = r.rows[-1] if r.rows else None
+        at = ledger._epoch(last.get("at")) if last is not None and last is r.stop else None
+        if at is not None and last.get("reason") in REJOIN_STOPS and now - at < REJOIN_AGE:
+            stopped.append((at, r.name, r))
+    if stopped:
+        return max(stopped, key=lambda s: s[:2])[2]
+    if not can:
+        raise Refused("no chain started in this folder can be rejoined; with a session id the "
+                      "reason is said: agentik session run --rejoin <session id>")
+    raise Refused("\n  ".join(
+        ["no chain started in this folder stopped by hangup, terminated or crash in the last 24 "
+         "hours; these can be rejoined:"]
+        + [f"{r.name}: {stop_words(r.stop, now)}: agentik session run --rejoin {r.sid}"
+           for r in can]))
+
+
+def rejoinable(state, name: str, sid: str, env=None, now=None) -> bool:
+    """rj1 A4, rj2 A6: the file tests of design/43 item 6, the verb's own (`Rejoin.tied` and
+    `Rejoin.files`): start.json is of sitting.json's launch, the transcript is there, and the
+    launcher's checks would not have restarted the sitting. Any fault is False."""
+    try:
+        r = Rejoin(state, name)
+        return (r.sid == sid and r.tied() is None
+                and r.files(os.environ if env is None else env,
+                            time.time() if now is None else now) is None)
     except Exception:                                   # noqa: BLE001 - a read
         return False
 
@@ -866,6 +1174,21 @@ class Effects:
     def restarts(self, state: Path, chain: str, now: float) -> int:
         return ledger.restarts_in(state, chain, now)
 
+    def processes(self) -> list | None:
+        """rj2 A3: every process as (id, its parent's, its command line); None where `ps`
+        cannot say."""
+        try:
+            r = subprocess.run([harness.PS, "-axww", "-o", "pid=", "-o", "ppid=", "-o", "args="],
+                               capture_output=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        rows = []
+        for raw in r.stdout.decode("utf-8", "replace").split("\n"):
+            part = raw.split(None, 2)
+            if len(part) > 1 and part[0].isdigit() and part[1].isdigit():
+                rows.append((int(part[0]), int(part[1]), part[2] if len(part) > 2 else ""))
+        return rows if r.returncode == 0 and rows else None
+
 
 class Chain:
     """One chain: start, watch, end on a confirmed RESPAWN, restart (respawn-r1 §3.3 to
@@ -876,11 +1199,13 @@ class Chain:
     launcher's argv once one was made), in place of `args` and `argv`; `unheld` answers a
     failure before the first spawn (Z1): it takes the reason and returns `run`'s code.
     Packet rj1 A1, for start.json alone: `flags`, the respawn flags given on the line, and
-    `added`, the names the caller put in the launcher's own environment for the start."""
+    `added`, the names the caller put in the launcher's own environment for the start.
+    Packet rj2-rejoin: `rejoin`, the chain's `Rejoin`, makes the first start its resume."""
 
     def __init__(self, name, args, state, effects, guards, *, poll=2, grace=10,
                  kill_grace=30, argv=None, warnings=(), stale_call=STALE_CALL,
-                 names=None, again=None, unheld=None, flags=None, added=None):
+                 names=None, again=None, unheld=None, flags=None, added=None,
+                 rejoin=None):
         self.name, self.args, self.state, self.fx = name, list(args), Path(state), effects
         self.warnings = list(warnings)  # said once, after the lock and the guards hold
         self._guards = guards
@@ -893,6 +1218,8 @@ class Chain:
                                              "--", *self.args]
         self.names, self.unheld = dict(names or {}), unheld
         self.flags, self.added = dict(flags or {}), dict(added or {})
+        self.rejoin = rejoin
+        self._first_start: dict[str, float] = {}    # rj2 A5: the rejoined sitting's first start
         self.again, self.argv_again = map(list, again or (self.args, self.argv))
         self.home = self.state / "respawn" / name
         self.got: list[int] = []        # the signals the launcher took, in order
@@ -928,10 +1255,15 @@ class Chain:
 
     def _save_start(self, env) -> None:
         """launcher.json, this process, and start.json, how the chain was started: a restart's
-        words beside the first's, an absent profile or configuration folder as null."""
+        words beside the first's, an absent profile or configuration folder as null. A rejoin's
+        sitting.json goes with it, before anything is said: where it is not written, both stay
+        the old launch's (review 1, F3)."""
         if self._pid_started is None:
             self._pid_started = proc_started(os.getpid()) or 0
         self._save(LAUNCHER, lambda: {"pid": os.getpid(), "started": self._pid_started or None})
+        back = self.rejoin
+        if back is not None and not self._write_sitting(back.sid, back.prev):
+            return
         self._save(START, lambda: {
             "format": START_FORMAT, "launched": self.started, "cwd": os.getcwd(),
             "argv": [str(a) for a in self.argv],
@@ -1010,6 +1342,13 @@ class Chain:
         except OSError:
             return (f"the chain {self.name} already runs "
                     f"(its lock {self.home / 'lock'} is held)")
+        if self.rejoin is not None:             # rj2 A3: the tests after the lock, under it
+            try:
+                self.rejoin, why = self.rejoin.under_lock(os.getcwd(), self.fx.environ(), self.fx)
+            except OSError as e:
+                why = str(e)
+            if why:
+                return f"the chain {self.name} cannot be rejoined: {why}"
         try:
             self.g = self.guards()
         except resolver.ResolveError as e:
@@ -1042,20 +1381,31 @@ class Chain:
         child_env.update(self.names)                       # rs2 R1: the scrub would take some
         child_env[hooks.CHAIN_VAR] = self.name
         self.started = self.fx.now()
+        back = self.rejoin                       # rj2: the first start resumes, and no other
+        if back is not None:
+            why = self._rejoined(back, env)
+            if why is not None:
+                return self._cannot(why)
         self._save_start(env)
         attrs = self.fx.tty_save()
         sid, n, args = self.fx.uuid(), 0, list(self.args)
         prev = None                              # the session that just ended, if any
+        if back is not None:
+            sid, prev, args = back.sid, back.prev, self._resume_args(back, env)
+            back.clear()
+            self.fx.say(back.line(self.started))
         while True:
             n += 1
             start = self.fx.now()
             self._began = start
-            self._hand_state(prev, sid)
-            self._hand_fill(prev, sid)
-            self._hand_cap(prev, sid)
-            self._sitting(sid, prev)
+            if back is None:                     # rj2 A4: a resume is handed nothing
+                self._hand_state(prev, sid)
+                self._hand_fill(prev, sid)
+                self._hand_cap(prev, sid)
+            self._sitting(sid, prev, again=back is not None)
+            how = "--session-id" if back is None else "--resume"
             try:
-                proc = self.fx.spawn([program, "--session-id", sid, *args], child_env)
+                proc = self.fx.spawn([program, how, sid, *args], child_env)
             except OSError as e:                 # A-F6: a stop line, never a traceback
                 self.fx.tty_restore(attrs)
                 self.fx.say(f"{self.name}: claude did not start ({e})")
@@ -1073,6 +1423,11 @@ class Chain:
                         f"{s['id']} open {'?' if s['age'] is None else s['age'] // 60} min"
                         for s in past))
             seconds = round(self.fx.now() - start)
+            if (back is not None and not ended_by and seconds < AT_ONCE
+                    and not self._stopping()):   # rj2 A4: said, and never made again
+                self.fx.say(f"{self.name}: the resume ended after {seconds} s, exit "
+                            f"{_status(rc)}: claude may have refused it or a saved option; it "
+                            "is not made again")
             reason, code, marker, count = self._decide(sid, start, rc, ended_by, held)
             if reason is None:
                 reason = self._grace(n, marker["charter"], count + 1, cut)
@@ -1104,10 +1459,33 @@ class Chain:
                     self._reconcile()             # R2: after the restart line, before the successor
                     reason = self._halted()       # R2's review fold, F1: a stop in the pass
                     if reason is None:
-                        prev, sid, args = sid, nxt, succ
+                        prev, sid, args, back = sid, nxt, succ, None
                         continue
             self._stop(sid, reason, code, seconds)
             return code
+
+    def _rejoined(self, back, env) -> str | None:
+        """rj2 A4: the ledger's `rejoin` line, before anything is written or started: why it
+        was not, or None. The count goes on, and check (b) counts from the sitting's own first
+        start (A5)."""
+        stop = back.stop or {}
+        try:
+            self.fx.append(self.state, {
+                "kind": "rejoin", "chain": self.name, "session": back.sid,
+                "profile": env.get("CLAUDE_SESSION_PROFILE") or None, "repo": Path.cwd().name,
+                "stop": stop.get("reason"), "stop_at": stop.get("at"),
+                "launched": self.started})
+        except (OSError, ledger.LedgerError) as e:
+            return f"the rejoin line was not written ({e}); nothing starts"
+        self.restarts, self._first_start = back.restarts, {back.sid: back.began()}
+        return None
+
+    def _resume_args(self, back, env) -> list:
+        try:
+            table = model_table(Path.cwd(), env)
+        except (resolver.ResolveError, OSError):
+            table = {}
+        return back.args(table)
 
     def _reconcile(self) -> None:
         """Packet R2, the close: the reconciler's pass when the repo sets `session.reconcile`
@@ -1320,15 +1698,21 @@ class Chain:
             self._by, self._since, self._ids = by, now, self._want
             self._until_said = until
 
-    def _sitting(self, sid: str, prev: str | None = None) -> None:
-        """nw2 R2, R4: `sitting.json` names the sitting about to start, and (sd1 D3) the one
-        it follows, then the runner's start; a fault in either is no stop (the chain's lines
-        then wait in its inbox)."""
+    def _write_sitting(self, sid: str, prev: str | None) -> bool:
         try:
             gate.write_sitting(self.state, self.name, sid, self.fx.now(), prev=prev,
                                launched=self.started)
         except OSError as e:
             self.fx.say(f"{self.name}: sitting.json was not written ({e})")
+            return False
+        return True
+
+    def _sitting(self, sid: str, prev: str | None = None, again: bool = False) -> None:
+        """nw2 R2, R4: `sitting.json` names the sitting about to start, and (sd1 D3) the one
+        it follows, then the runner's start; a fault in either is no stop (the chain's lines
+        then wait in its inbox). A rejoin's was written beside start.json."""
+        if not again:
+            self._write_sitting(sid, prev)
         self._sid, self._guards_said = sid, None
         self._say_guards()
         start = getattr(self.fx, "gate_start", None)
@@ -1393,7 +1777,7 @@ class Chain:
     def _checks(self, sdir: Path, sid: str, start: float, now: float,
                 which: str = "abcde") -> str | None:
         """The first of checks (a) to (e) that holds the sitting, by its reason."""
-        why = file_checks(sdir, sid, start, which)
+        why = file_checks(sdir, sid, self._first_start.get(sid, start), which)
         if why is not None:
             return why
         if "c" in which and self._stop_file():
