@@ -750,8 +750,8 @@ prompt cache's lifetime.
   `show`, `diff` or `status`, `sed -n` printing only, `cat`, `head`, `tail`, `wc`, `ls`, `find`
   with no `-exec`, `-ok` or `-delete`, `du`, `file`, `stat`, `sort`, `uniq`, `cut`, `tr`, `echo`,
   `printf`, and `charter check`, `show`, `-h` or `--help`), run by its own name, with no
-  substitution, backtick, `<(...)`, heredoc, here-string, paren, assignment or wrapper before a
-  command, and no write but to /dev/null. Any other line, and one past 64 KB, is judged by its
+  `$` and no backtick anywhere, no `<(...)`, heredoc, here-string, paren, assignment or wrapper
+  before a command, and no write but to /dev/null. Any other line, and one past 64 KB, is judged by its
   text: write the charter by hand (a helper's charter calls are
   `charter check <file>` and `charter show`, the verb first), and put a probe's own call in a script file. With hooks off, `charter open` refuses, exit 2 and
   nothing written, to move the record off a charter still open in the same directory: close

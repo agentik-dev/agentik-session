@@ -207,3 +207,28 @@ READS = [f"grep -rn '{L}' plugin/ 2>/dev/null | head -5", f"rg -n '{L}' .",
 @pytest.mark.parametrize("cmd", R2F6 + READS)
 def test_ux1_r2f6_a_read_on_the_list_passes(cmd):
     assert hooks._helper_charter(_helper(cmd)) is False, cmd
+
+
+# ---- fix of review 3, the coordinator's ruling: a line the list passes holds no `$` and no
+# backtick anywhere (F1), and no listed command takes an output path, a writer flag or a flag
+# the list does not know (F2); each such line keeps the pin's text rule
+
+R3F1 = [f"echo '{L}' | uniq - -z.sh; echo --pre=sh >/dev/null; rg $_ {WORD} ./-z.sh",
+        f"echo --pre=sh >/dev/null; rg $_ '{L}' ./-z.sh",
+        f"printf -v P %s --pre=sh; rg $P '{L}' ./-z.sh",
+        f"echo -exec >/dev/null; find . -name x.sh $_ sh {{}} + ; echo '{L}'",
+        f"echo -delete >/dev/null; find . -name '{L}' $_",
+        f"echo -Osh >/dev/null; git grep $_ -l '{L}'",
+        f"echo -o >/dev/null; echo '{L}' | sort $_ -y.sh",
+        f"echo --compress-program=sh >/dev/null; echo '{L}' | sort $_ -S 1 -",
+        f"echo --output=x.sh >/dev/null; git log -1 $_ ; echo '{L}'",
+        f"echo -C >/dev/null; file $_ -m '{L}'",
+        f"find $_ -exec sh {{}} + ; grep '{L}' f", f"git grep $_ -O '{L}' x",
+        f"grep '{L}' f | sort $X", f"grep '{L}' \"$F\"", f"grep '{L}$' f",
+        f"echo $'\\x2d\\x6f' >/dev/null; grep '{L}' f", f"grep '{L}' f; echo ${{#X}}"]
+
+
+@pytest.mark.parametrize("cmd", R3F1)
+def test_ux1_r3f1_a_dollar_or_backtick_keeps_the_text_rule(cmd):
+    assert hooks._helper_charter(_helper(cmd)) is True, cmd
+

@@ -147,7 +147,11 @@ class _HelperCharter:
         """Fix of review 2: whether every command of the line is a read of the closed list, with
         nothing the parse cannot see: no substitution, `<(...)`, heredoc or here-string, paren,
         unread part, word before the command (an assignment, a wrapper), or write but to
-        /dev/null; each command at level 0, its word as written, and its words read (`_read`)."""
+        /dev/null; each command at level 0, its word as written, and its words read (`_read`).
+        Fix of review 3, F1: no `$` and no backtick anywhere, since the shell expands a `$_`, a
+        `$X` or a `$'...'` past every flag test of `_read`."""
+        if "$" in cmd or "`" in cmd:
+            return False
         if _HIDDEN.search(cmd) or any(ch in "()" for ch in shellreader._mask(cmd)):
             return False
         try:
