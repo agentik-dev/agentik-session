@@ -348,3 +348,50 @@ def test_ux1_s1_a_read_of_the_word_table_passes(cmd):
 def test_ux1_s1_a_line_off_the_word_table_keeps_the_text_rule(cmd):
     assert hooks._helper_charter(_helper(cmd)) is True, cmd
 
+
+# ---- fix of review 4, S2: review 4's repros (F1's five, F2's seven, F3's three), through the whole
+# hook under a temp home; brief 1's brace read passes alone and keeps the text rule with a phrase
+
+R4F1 = [f"git log -1 -U --output=x.sh --format=tformat:'{L}'",
+        f"git log -1 --pretty --output=x.sh --format=tformat:'{L}'",
+        f"git log -1 -p --unified --output=x.sh; echo '{L}'", f"git show -U --output=x.sh; echo '{L}'",
+        f"git diff -U --output=x.sh; echo '{L}'"]
+R4F2 = [f"echo '{L}' | sort {{-o,x.sh}}; rg {{--pre=sh,.}} x.sh",
+        f"find . -name x.sh {{-exec,sh,{{}},+}}; echo '{L}'", f"find . -name '{L}' {{-delete,-print}}",
+        f"echo '{L}' | uniq {{-,x.sh}}", f"printf {{-v,P}} %s '{L}'", f"git grep {{-Osh,-l}} '{L}'",
+        f"git log -1 {{--output=x.sh,-p}}; echo '{L}'"]
+R4F3 = [f"echo '{L}' | sed -n 'w x.sh' -e p /dev/stdin", f"sed -n '1w x.sh' -e p a; echo '{L}'",
+        f"grep '{L}' RUNBOOK.md | sed -n 'w x.sh' -e p -"]
+BRACE = f"wc -l lib/claude_session/{{{WORD},hooks}}.py"
+
+
+@pytest.fixture
+def hook_home(tmp_path, monkeypatch):
+    home = tmp_path / "h"
+    (home / ".claude").mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    env = {"HOME": str(home), "XDG_STATE_HOME": str(tmp_path / "state"), "PATH": "/usr/bin:/bin"}
+
+    def decide(cmd):
+        p = {"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Bash",
+             "tool_input": {"command": cmd}, "tool_use_id": "toolu_1", "cwd": str(tmp_path),
+             "agent_id": "agent-1"}
+        out = (hooks.pre_tool_use(p, env) or {}).get("hookSpecificOutput") or {}
+        return out.get("permissionDecision") or "pass"
+    return decide
+
+
+@pytest.mark.parametrize("cmd", R4F1 + R4F2 + R4F3)
+def test_ux1_s2_review_4s_repros_are_refused(cmd, hook_home):
+    assert hooks._helper_charter(_helper(cmd)) is True, cmd
+    assert hook_home(cmd) == "deny", cmd
+
+
+def test_ux1_s2_brief_1s_brace_read_passes_alone_and_keeps_the_text_rule_with_a_phrase(hook_home):
+    assert hooks._helper_charter(_helper(BRACE)) is False
+    assert hook_home(BRACE) == "pass"
+    with_phrase = f"{BRACE}; grep -n '{L}' f"
+    assert hooks._helper_charter(_helper(with_phrase)) is True
+    assert hook_home(with_phrase) == "deny"
