@@ -49,6 +49,9 @@ map's fault makes a routed close-back wait (`WAIT`), and one printed is never se
 Packet lr4-stranded (design/42 items 15 and 16): `stranded.py` sweeps the boxes for a line that
 has waited too long; it reads only, and a line is closed where it is (`close`, from a shell in
 its box's checkout, with no session there).
+
+Packet lr5-wake (design/42 items 17 and 18): `waiter.py` wakes an idle session for a line that
+waits here (`line wait`, a hook's second command); it renames nothing.
 """
 from __future__ import annotations
 
@@ -1023,7 +1026,9 @@ def prune(root, now: float) -> None:
         boxes = [p for p in top_dir.iterdir() if not os.path.islink(p) and p.is_dir()]
     except OSError:
         return
+    from . import waiter
     for b in boxes:
+        waiter.prune(b, now)                # lr5 A3: the records of wakes
         for p in ([] if os.path.islink(b / CLOSED) else _oldest(b / CLOSED)):
             ptr = _load(p)
             c = ptr.get("closed") if isinstance(ptr, dict) else None

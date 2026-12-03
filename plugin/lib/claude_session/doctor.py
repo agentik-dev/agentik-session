@@ -44,6 +44,7 @@ HOOK_EVENTS = ("SessionStart", "PreToolUse", "PostToolUse", "PostToolUseFailure"
                "InstructionsLoaded",                          # g1 R1: the instruction log
                "SubagentStop",                                # h4 R1: a helper's end
                "SubagentStart")                               # hw2 H3: a helper's start
+WAITER_EVENTS = ("SessionStart", "Stop")       # lr5 A5: their second command, the waiter
 # The newest release of each supported minor, for when pyenv is absent (offline-safe).
 KNOWN_PYTHONS_OF = "2026-09-22"
 KNOWN_PYTHONS = ("3.11.16", "3.12.14", "3.13.15", "3.14.7")
@@ -343,6 +344,20 @@ def _plugin_list(env):
     return {str(p.get("id")): p for p in data if isinstance(p, dict)}, None
 
 
+def _waiter_registered(groups) -> bool:
+    """lr5 A5: one command of an event's groups is the waiter's: the shim's `line-wait`, put in
+    the background (`asyncRewake`), with a `timeout` past the 600 s the engine cuts one with none
+    at."""
+    for g in groups if isinstance(groups, list) else ():
+        hs = g.get("hooks") if isinstance(g, dict) else None
+        for h in hs if isinstance(hs, list) else ():
+            if isinstance(h, dict) and str(h.get("command")).endswith(" line-wait") \
+                    and h.get("asyncRewake") is True and isinstance(h.get("timeout"), int) \
+                    and h["timeout"] > 600:
+                return True
+    return False
+
+
 def _check_plugin(plugins, err) -> Check:
     if plugins is None:
         return Check("plugin", False, err)
@@ -357,6 +372,8 @@ def _check_plugin(plugins, err) -> Check:
     except (OSError, ValueError, AttributeError) as e:
         return Check("plugin", False, f"hooks.json unreadable: {e}")
     missing = [e for e in HOOK_EVENTS if e not in registered]
+    missing += [f"{e}'s line-wait" for e in WAITER_EVENTS if e not in missing
+                and not _waiter_registered(registered[e])]          # lr5 A5
     if missing:
         return Check("plugin", False, "hooks not registered: " + ", ".join(missing)
                      + f"; update the plugin: `claude plugin update {pid}`, then "

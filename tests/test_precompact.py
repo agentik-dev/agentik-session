@@ -111,7 +111,9 @@ def test_c1_hooks_json_keeps_the_classic_eight_and_adds_precompact():
     for event, timeout in [*CLASSIC.items(), ("PreCompact", 5)]:
         assert [(h["type"], h["command"], h["timeout"]) for g in registered[event]
                 for h in g["hooks"]] == [
-            ("command", "\"${CLAUDE_PLUGIN_ROOT}/hooks/run\" " + event, timeout)], event
+            ("command", "\"${CLAUDE_PLUGIN_ROOT}/hooks/run\" " + event, timeout),
+            *([("command", "\"${CLAUDE_PLUGIN_ROOT}/hooks/run\" line-wait", 86400)]   # lr5 A1
+              if event in ("SessionStart", "Stop") else [])], event
     assert [g.get("matcher") for g in registered["PreCompact"]] == [None]
     assert "PreCompact" in hooks.HANDLERS and "pre-compact" in hooks.HANDLERS
 
@@ -164,7 +166,8 @@ def test_c1_doctor_names_a_plugin_without_precompact(tmp_path):
     c = doctor._check_plugin(plugins, None)
     assert not c.ok and c.detail.startswith(
         "hooks not registered: PreCompact, PostModelSwitch, InstructionsLoaded, "
-        "SubagentStop, SubagentStart;")                                       # wfg R7, g1, h4, hw2
+        "SubagentStop, SubagentStart, SessionStart's line-wait, Stop's line-wait;")
+    # wfg R7, g1, h4, hw2, lr5 A5
     assert os.access(PLUGIN / "hooks/run", os.X_OK)
 
 

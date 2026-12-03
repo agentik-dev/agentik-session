@@ -69,7 +69,7 @@ def test_a1_registered_in_stops_shape():
     doc = json.loads((PLUGIN / "hooks" / "hooks.json").read_text())["hooks"]
     assert ([(h["type"], h["command"].replace("SubagentStop", "Stop"), h["timeout"])
              for g in doc["SubagentStop"] for h in g["hooks"]]
-            == [(h["type"], h["command"], h["timeout"]) for g in doc["Stop"] for h in g["hooks"]]
+            == [(h["type"], h["command"], h["timeout"]) for g in doc["Stop"] for h in g["hooks"][:1]]
             == [("command", "\"${CLAUDE_PLUGIN_ROOT}/hooks/run\" Stop", 5)])
     assert [g.get("matcher") for g in doc["SubagentStop"]] == [None]
     assert "SubagentStop" in doctor.HOOK_EVENTS

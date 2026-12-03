@@ -193,7 +193,10 @@ def test_criterion_1_hooks_json_keeps_the_classic_block_and_adds_only_modules_an
         [entry] = doc["hooks"][event]
         assert entry.get("matcher") == matcher
         assert entry["hooks"] == [{"type": "command", "timeout": timeout,
-                                   "command": f"\"${{CLAUDE_PLUGIN_ROOT}}/hooks/run\" {event}"}]
+                                   "command": f"\"${{CLAUDE_PLUGIN_ROOT}}/hooks/run\" {event}"},
+                                  *([{"type": "command", "timeout": 86400, "asyncRewake": True,
+                                      "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run\" line-wait"}]
+                                    if event in ("SessionStart", "Stop") else [])]    # lr5 A1
 
 
 def _module_lines():

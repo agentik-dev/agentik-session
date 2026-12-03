@@ -14,7 +14,7 @@ The invocation flag sits above all of them and belongs to whoever reads the
 file. The profile *name* is taken from the highest layer that names one
 (launch, then local, then repo, then the user file's `defaults.profile`: packet mt1 R3),
 else `starter` (DEFAULT_PROFILE, entry 10); its values form the base, and a named launch profile re-applies its own
-fields above the repo files.
+fields above the repo files, but `lines` (packet lr5-wake), where the repo's word stands.
 
 `tiers` (packet mt1) is layered apart, role by role, lowest first (mt1 round 1, F1 F2):
 the shipped `defaults`, the user's `defaults`, the shipped profile, the user's body of it,
@@ -93,7 +93,7 @@ SESSION_KEYS = ("profile", "description", "model", "effort", "subagents", "tools
                 "permission_mode", "posture", "ceilings", "ceilings_1m", "checkpoint_at",
                 "builders", "push", "device", "charter", "verify", "respawn", "priority",
                 "pacing", "admission", "reconcile", "tiers", "lane", "plugins", "notes", "run",
-                "helpers", "launch", "burst")
+                "helpers", "launch", "burst", "lines")
 # `reconcile` (packet R2) is resolved as `respawn` is and never validated here: its checks
 # are the `reconcile` verb's (exit 2), so a bad key never refuses a session.
 # The respawn chain's guards (respawn-r1 §4): a mapping of these, each a non-negative int.
@@ -113,6 +113,10 @@ HELPER_WAITS = ("allow", "say", "refuse")
 # Packet sr1a-review-profile A2: `model`, the full model id every helper is pinned to (the
 # `security-review` verb exports it as the engine's own variables); none where unset.
 HELPERS_KEYS += ("model",)
+# Packet lr5-wake A4: `lines` is a mapping whose one key is `wake`, one of these; the
+# waiter reads it at each look (waiter.py), and a file keeps it by hand (entry 9).
+LINES_KEYS = ("wake",)
+LINES_WAKES = ("on", "off")
 # Packet nw4-launch-room R12: `launch` is a mapping of these; `narrow` of NARROW_KEYS; `kinds`
 # maps each kind to {median, p90}, minutes, the ninth decile at least the median (room.py).
 LAUNCH_KEYS = ("back", "narrow", "kinds")
@@ -123,7 +127,7 @@ REPO_DIR = Path(".claude") / "agentik"
 # agentik-r1 §6.3 c4, c5: the repo's and the user's folders before the rename.
 OLD_REPO_DIR = Path(".claude") / "claude-code-session"
 # Packet st1-starter R3: the name used when nothing names one (entry 10), and the profile
-# that states every field (profiles.yaml's header), which `describe config` reads a
+# that states its role's fields (profiles.yaml's header), which `describe config` reads a
 # setting's default from (packet ak5 R5).
 DEFAULT_PROFILE = "starter"
 FULL_PROFILE = "frontier"
@@ -688,6 +692,11 @@ def _validate(s: dict) -> None:
     if not isinstance(hr, int) or isinstance(hr, bool) or hr < 0:
         raise ResolveError("helpers.heavy_read must be a whole number of 0 or more")
     _validate_launch(s.get("launch"))     # packet nw4-launch-room R12
+    ls = s.get("lines")                   # packet lr5-wake A4
+    if not isinstance(ls, dict) or set(ls) != set(LINES_KEYS):
+        raise ResolveError("lines must be a mapping of " + ", ".join(LINES_KEYS))
+    if ls["wake"] not in LINES_WAKES:
+        raise ResolveError(f"lines.wake must be one of {', '.join(LINES_WAKES)}")
     cp = s.get("checkpoint_at")
     if not isinstance(cp, (int, float)) or isinstance(cp, bool) or not 0 < cp <= 1:
         raise ResolveError("checkpoint_at must be in (0, 1]")
@@ -790,11 +799,16 @@ def _iso(ts: float | None) -> str | None:
     return datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec="seconds")
 
 
+def chained(env) -> bool:
+    """Whether `env` carries a launched chain's mark."""
+    return bool(CHAIN_RE.match(str(env.get(CHAIN_VAR) or "")))
+
+
 def fallback_profile(env, chain: bool | None = None) -> str:
     """The name a session runs when no layer names one: FULL_PROFILE under a launched chain
     (`chain` True, or None and `env` carrying the chain's mark), else DEFAULT_PROFILE."""
     if chain is None:
-        chain = bool(CHAIN_RE.match(str(env.get(CHAIN_VAR) or "")))
+        chain = chained(env)
     return FULL_PROFILE if chain else DEFAULT_PROFILE
 
 
@@ -882,7 +896,8 @@ def resolve(cwd, session_id: str, env, profile: str | None = None,
             ("profiles.yaml", _split(_merge(defaults, own), "profiles.yaml", unknown)),
             ("config.yaml", repo_s),
             ("config.local.yaml", local_s),
-            ("launch", _split(own, "launch", unknown) if profile else {})):
+            ("launch", _split({k: v for k, v in own.items() if k != "lines"}, "launch",
+                              unknown) if profile else {})):     # lr5 A4: `lines` is a file's
         for s, body in secs.items():
             if s == "session":
                 _respawn_keys(body, files[layer])
