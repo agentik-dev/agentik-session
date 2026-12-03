@@ -7,7 +7,8 @@ record (`forget`), and any reader removes one whose process is gone (`live`): no
 that id, or one whose start time is another. A start time `ps` cannot say is no gone process,
 since a sandboxed shell may not run `ps`. A record that cannot be read, is no regular file or
 is no record is read as gone. `send` reads the live ones and says the newest's state (`told`);
-the state is a pure function of the record (`state`). Nothing here blocks or raises in a hook.
+the state is a pure function of the record and of whether a wake is armed (`state`). Nothing
+here blocks or raises in a hook.
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ from . import gate, lines
 
 DIR = "sessions"
 LIVE = 600.0                                # a hook within ten minutes: it takes at its next
+RUNS = 3600.0                               # a turn with no hook for this long has ended unsaid
 AHEAD = 60.0                                # a stamp further ahead of now is no stamp
 NOBODY = "no session"
 _SID = re.compile(r"^[A-Za-z0-9_-]{1,128}\Z")
@@ -123,16 +125,30 @@ def _drop(p: Path, was) -> None:
         pass                                # a folder at the path stays, and reads as gone
 
 
-def _last(root, rec: dict, now: float) -> float:
-    """The session's last hook: the newest of the stamps its hooks keep in its own folder
-    (`activity.json`, `turn-ended.json`) and the record's own time."""
+def _stamps(root, rec: dict, now: float) -> list[float]:
+    """The record's own time and the stamps the session's hooks keep in its own folder,
+    `activity.json`, `turn-ended.json` and `limited.json`, in that order; one that is no stamp
+    is 0."""
     from . import hooks, resolver
     sdir = resolver.session_dir(Path(root), rec["session"])
     at = [rec["at"]]
-    for name in (hooks.ACTIVITY, hooks.TURN_ENDED):
+    for name in (hooks.ACTIVITY, hooks.TURN_ENDED, hooks.LIMITED):
         d = hooks._small_json(sdir / name)
         at.append(d.get("at") if d else None)
-    return max((v for v in at if _num(v) and v <= now + AHEAD), default=0.0)
+    return [v if _num(v) and v <= now + AHEAD else 0.0 for v in at]
+
+
+def _last(root, rec: dict, now: float) -> float:
+    """The session's last hook: the newest of its first three stamps."""
+    return max(_stamps(root, rec, now)[:3])
+
+
+def running(root, rec: dict, now: float) -> bool:
+    """lr5: whether the session's turn runs: a prompt or a tool call newer than its last turn's
+    end, by a Stop or an API error (`limited.json`), and its start. A turn that Escape ended
+    stamps nothing, so a call RUNS old with nothing after it is no running turn."""
+    began, act, ended, limited = _stamps(root, rec, now)
+    return act > max(began, ended, limited) and now - act < RUNS
 
 
 def live(root, t: str, now: float, but: str | None = None) -> list[dict]:
@@ -162,24 +178,27 @@ def live(root, t: str, now: float, but: str | None = None) -> list[dict]:
     return sorted(found, key=lambda r: -r["last"])
 
 
-def state(rec: dict | None, now: float) -> str:
-    """A2: how the session of `rec` stands, by its record alone."""
+def state(rec: dict | None, now: float, armed: bool = False) -> str:
+    """A2: how the session of `rec` stands, by its record alone; `armed`, a live waiter holds
+    its box and may wake (lr5 A3)."""
     from . import mod
     if rec is None:
         return NOBODY
     age = max(0.0, now - rec["last"])
     if age <= LIVE:
         return "live"
-    return f"idle {mod._ago(age)}, nothing will wake it"
+    return f"idle {mod._ago(age)}, {'wake armed' if armed else 'nothing will wake it'}"
 
 
 def told(root, ptr: dict, now: float, by: str | None = None) -> str:
     """A2: `send`'s one line on the pointer it wrote: the box, the answerer's rule where the
     map routed it, and the newest live record's state, with the count where there are several.
     The sender's own session (`by`) is left out: the take passes over what it sent itself."""
+    from . import waiter
     recs = live(root, ptr["to"], now, but=by)
+    wakes = waiter.armed(root, ptr["to"], now, recs, os.environ)
     routed = f", which answers for {ptr['for']} by the map" if "for" in ptr else ""
     many = f" (the newest of {len(recs)} sessions)" if len(recs) > 1 else ""
     waits = "" if recs else "; it waits for the next one started there"
     return lines._clean(f"line send: box of {ptr['to']}{routed}: "
-                        f"{state(recs[0] if recs else None, now)}{many}{waits}")
+                        f"{state(recs[0] if recs else None, now, wakes)}{many}{waits}")
