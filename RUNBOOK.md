@@ -745,10 +745,14 @@ prompt cache's lifetime.
   Bash that runs `agentik-session charter` (any launcher name, quotes and continuations
   read through, a first-level `bash -c` too) with any word but `check`, `show`, `-h` or
   `--help` right after `charter`, flags included, whatever the posture. It reads the line's
-  commands (packet ux1-charter-reads), so a grep, `sed` or `wc` that only names the words
-  passes. A line that holds a text the reader does not see run (a shell, `source` or python
-  fed its input or a file, `eval`, `<(...)`, a perl, node or osascript `-e`, `awk`, `git -c`,
-  `make`, `xargs`, `env -S`, a line past 64 KB) is judged by its text: write the charter by hand (a helper's charter calls are
+  commands (packet ux1-charter-reads): a line its text rule refuses passes only when every
+  command in it is a read of a closed list (`grep`, `egrep`, `fgrep`, `rg`, `git` `grep`, `log`,
+  `show`, `diff` or `status`, `sed -n` printing only, `cat`, `head`, `tail`, `wc`, `ls`, `find`
+  with no `-exec`, `-ok` or `-delete`, `du`, `file`, `stat`, `sort`, `uniq`, `cut`, `tr`, `echo`,
+  `printf`, and `charter check`, `show`, `-h` or `--help`), run by its own name, with no
+  substitution, backtick, `<(...)`, heredoc, here-string, paren, assignment or wrapper before a
+  command, and no write but to /dev/null. Any other line, and one past 64 KB, is judged by its
+  text: write the charter by hand (a helper's charter calls are
   `charter check <file>` and `charter show`, the verb first), and put a probe's own call in a script file. With hooks off, `charter open` refuses, exit 2 and
   nothing written, to move the record off a charter still open in the same directory: close
   it, open in a worktree, or take it on purpose with `charter open --replace`; a bare close
