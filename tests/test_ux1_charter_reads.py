@@ -16,7 +16,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugin" / "lib"))
 
-from claude_session import hooks  # noqa: E402
+from claude_session import hooks, resolver  # noqa: E402
 
 WORD = "chart" + "er"           # spelled apart, so this file's own lines never trip the rule
 
@@ -61,3 +61,47 @@ def test_ux1_r1_through_the_hook(monkeypatch, tmp_path):
     assert deny["hookSpecificOutput"]["permissionDecision"] == "deny"
     out = hooks.pre_tool_use(_helper(f"agentik session {WORD} --help"))
     assert (out or {}).get("hookSpecificOutput", {}).get("permissionDecision") != "deny"
+
+
+# ---- R2: the push rule names the word it cannot read
+
+@pytest.fixture
+def armed(tmp_path, monkeypatch):
+    h = Path(os.path.realpath(tmp_path)) / "h"
+    (h / ".claude").mkdir(parents=True)
+    env = {"HOME": str(h), "XDG_STATE_HOME": str(tmp_path / "state"), "PATH": "/usr/bin:/bin"}
+    monkeypatch.setenv("HOME", str(h))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    (h / "tree").mkdir()
+    (h / "tree" / "CLAUDE.md").write_text("# The tree\n\n5. **Pushes.** The sitting pushes.\n")
+    a = h / "tree" / "armed"
+    (a / ".git").mkdir(parents=True)
+    assert resolver.state_dir(env)
+    return a, env
+
+
+def _push_reason(a, env, cmd):
+    p = {"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Bash",
+         "tool_input": {"command": cmd}, "tool_use_id": "toolu_1", "cwd": str(a),
+         "agent_id": "agent-1"}
+    h = (hooks.pre_tool_use(p, env) or {}).get("hookSpecificOutput") or {}
+    assert h.get("permissionDecision") == "deny", cmd
+    reason = h.get("permissionDecisionReason") or ""
+    assert "the push rule" in reason, reason
+    return reason
+
+
+def test_ux1_r2_the_unread_verb_is_named(armed):
+    a, env = armed
+    r = _push_reason(a, env, 'for v in "gate status" report; do agentik session $v; done')
+    assert "the verb is $v, which it cannot read; name it" in r, r
+    assert "the verb is $V, which it cannot read; name it" in _push_reason(a, env, "git $V")
+    r = _push_reason(a, env, "agentik session gate land r b s m $P")
+    assert "the flag is $P, which it cannot read; name it" in r, r
+
+
+def test_ux1_r2_a_read_push_says_no_more(armed):
+    a, env = armed
+    assert "cannot read" not in _push_reason(a, env, "git push")
+    assert "cannot read" not in _push_reason(a, env, "agentik session gate publish x")
