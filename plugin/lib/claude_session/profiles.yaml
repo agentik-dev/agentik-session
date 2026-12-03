@@ -102,8 +102,8 @@ defaults:
   helpers: {wait: allow}
   # `lines.wake` (packet lr5-wake): `on`, a line wakes an idle session, at most four times an hour.
   # Lowest first: this, the user's `defaults`, the user's profile, the repo's file, the local one.
-  # No shipped profile states it, so the user's `defaults` turn it on and off under each.
-  lines: {wake: "off"}
+  # No shipped profile states it, so the user's `defaults` turn it off under each.
+  lines: {wake: "on"}
   # `launch` (packet nw4-launch-room) is what the PreToolUse hook counts at a main thread's
   # Agent or Task call in a session that keeps the discipline: `back`, the points of the context
   # ceiling one hand-back costs, for a kind with under ten measured in the ledger; `narrow.points`,

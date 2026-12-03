@@ -287,7 +287,7 @@ agentik session line list --stranded [--older AGE] [--all]   # requests unclosed
 
 `send` says on stderr how the addressee stands: `live`, its next hook takes it;
 `idle <age>, wake armed`: the line wakes it once, at most four wakes an hour
-(`lines.wake: on`, the repo's file or the user's); `idle <age>, nothing will wake it`: send the message below or tell the owner;
+(unless `lines.wake` is `off` in the repo's file or the user's); `idle <age>, nothing will wake it`: send the message below or tell the owner;
 `no session`: it waits for the next one there. Closing a request sends a
 close-back; that and a text line are notices: they ask nothing, uncounted.
 Once a session, at its start: `lines: <n> requests open here, ...`; close each.

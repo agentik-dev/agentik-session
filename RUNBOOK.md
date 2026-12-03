@@ -37,8 +37,8 @@ resolves to deny, even though Claude Code still reports success. Read section
    `InstructionsLoaded`, `SubagentStop`, `SubagentStart`) through `hooks/run`, which execs
    the plugin's own `bin/agentik-session hook <event>`, never one on
    PATH. `SessionStart` and `Stop` hold a second command, `hooks/run line-wait`, which
-   runs `line wait` in the background (`asyncRewake`): under `lines.wake: on` it wakes an idle
-   session, whose turn has ended, for a line that waits, and by default it ends at once.
+   runs `line wait` in the background (`asyncRewake`): under `lines.wake: on`, the default, it wakes
+   an idle session, whose turn has ended, for a line that waits; under `off` it ends at once.
    `lines.wake` is `on` or `off`, kept by hand: under `session` in a repo's
    `.claude/agentik/config.yaml`, and in the user's file under `profiles.<name>`, or under
    `defaults` for every profile. The repo's word is over the user's, and a profile's over
