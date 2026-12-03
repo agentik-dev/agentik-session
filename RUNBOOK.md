@@ -944,7 +944,8 @@ hang-up the launcher writes nothing more to the terminal).
   in one line, a start that was not saved or is another launch's, a launcher
   that is alive, a transcript that is gone, a sitting that had closed (the
   line gives the saved start line) and a sitting a process has open, by
-  `process.json` in its folder or a command line that names the id. Claude Code refuses
+  a record in its folder's `processes/` or a command line that names the id,
+  the command's own and its ancestors' passed over. Claude Code refuses
   no second resume of an open session, so exit a hand resume first. A line
   before the start says the stop and the context the resume reads. The floor
   and `sitting_seconds` count from the rejoin, the charter from the sitting's
@@ -1149,7 +1150,8 @@ under `<state>` (`${XDG_STATE_HOME:-~/.local/state}/agentik-session`, or
 | `respawn/<chain>/inbox/<id>.json` | a chain's job's message; its live sitting's hook moves it to `inbox/read/` |
 | `respawn/<chain>/sitting.json` | `{session, at, launched}`: the sitting the launcher started last, the one that takes the chain's inbox, and the launch it belongs to; `from` at a restart, the sitting it follows |
 | `respawn/<chain>/launcher.json`, `respawn/<chain>/start.json` | the launcher's process; how the chain was started (section 4) |
-| `sessions/<sid>/process.json` | `{pid, started}`: a main thread's live claude process, written at SessionStart, removed at SessionEnd |
+| `sessions/<sid>/processes/<pid>.json` | `{pid, started}`: a live claude process of the main thread, written at its SessionStart, removed at its SessionEnd, a gone one's dropped by `run --rejoin` |
+| `sessions/<sid>/process.json` | an older install's one record of them: read by `run --rejoin`, removed at its own process's SessionEnd |
 
 ## 6. Commit by path
 
