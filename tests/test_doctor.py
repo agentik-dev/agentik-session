@@ -56,6 +56,15 @@ def _installed(tmp_path, ps):
     f.write_text(json.dumps({"version": 2, "plugins": rec}))
 
 
+# lr5 A5: the second command of SessionStart and of Stop, as an installed hooks.json holds it.
+WAITER = [{"hooks": [{"type": "command", "asyncRewake": True, "timeout": 86400,
+                      "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run\" line-wait"}]}]
+
+
+def _registered(events) -> dict:
+    return {e: WAITER if e in doctor.WAITER_EVENTS else [] for e in events}
+
+
 @pytest.fixture
 def machine(tmp_path, monkeypatch):
     """A fake PATH that is green unless a test breaks one piece of it."""
@@ -64,8 +73,8 @@ def machine(tmp_path, monkeypatch):
     install = tmp_path / "install"
     (install / "hooks").mkdir(parents=True)
     (install / "hooks" / "hooks.json").write_text(json.dumps({"hooks": {
-        "SessionStart": [], "PreToolUse": [], "PostToolUse": [], "PostToolUseFailure": [],
-        "PostToolBatch": [], "UserPromptSubmit": [], "Stop": [], "StopFailure": [], "SessionEnd": [],
+        "SessionStart": WAITER, "PreToolUse": [], "PostToolUse": [], "PostToolUseFailure": [],
+        "PostToolBatch": [], "UserPromptSubmit": [], "Stop": WAITER, "StopFailure": [], "SessionEnd": [],
         "PreCompact": [], "PostModelSwitch": [], "InstructionsLoaded": [],   # wfg R7; g1 R1
         "SubagentStop": [], "SubagentStart": []}}))                             # h4 R1; hw2 H3
     plugins = [
@@ -451,9 +460,10 @@ def test_every_hook_command_has_its_events_timeout():
         for group in groups:
             for h in group["hooks"]:
                 assert h.get("type") == "command"
-                assert h.get("timeout") == HOOK_TIMEOUTS[event], (event, h)
+                waits = h["command"].endswith(" line-wait")             # lr5 A1
+                assert h.get("timeout") == (86400 if waits else HOOK_TIMEOUTS[event]), (event, h)
                 seen += 1
-    assert seen == len(doctor.HOOK_EVENTS)
+    assert seen == len(doctor.HOOK_EVENTS) + len(doctor.WAITER_EVENTS) == 16
 
 
 # ---- S19: Stop and PreToolUse on every tool (respawn-r1 §3.3, criterion 18) ----
@@ -471,16 +481,17 @@ def test_s19_hooks_register_stop_and_every_tool():
     assert list(registered) == list(doctor.HOOK_EVENTS) == S19_EVENTS
     stop = [h for g in registered["Stop"] for h in g["hooks"]]
     assert [(h["command"], h["timeout"]) for h in stop] == [
-        ("\"${CLAUDE_PLUGIN_ROOT}/hooks/run\" Stop", 5)]
+        ("\"${CLAUDE_PLUGIN_ROOT}/hooks/run\" Stop", 5),
+        ("\"${CLAUDE_PLUGIN_ROOT}/hooks/run\" line-wait", 86400)]                # lr5 A1
     assert [g.get("matcher") for g in registered["PreToolUse"]] == ["*"]
     assert "Stop" in hooks.HANDLERS
 
 
 def test_s19_doctor_red_without_stop(machine):
     path = machine.tmp / "install" / "hooks" / "hooks.json"
-    path.write_text(json.dumps({"hooks": {e: [] for e in S19_EVENTS}}))
+    path.write_text(json.dumps({"hooks": _registered(S19_EVENTS)}))
     assert failing(doctor.run(machine.env, machine.repo)) == []        # the positive control
-    path.write_text(json.dumps({"hooks": {e: [] for e in S19_EVENTS if e != "Stop"}}))
+    path.write_text(json.dumps({"hooks": _registered(e for e in S19_EVENTS if e != "Stop")}))
     rep = doctor.run(machine.env, machine.repo)
     assert failing(rep) == ["plugin"]
     assert "Stop" in next(c for c in rep.checks if c.name == "plugin").detail
@@ -531,8 +542,8 @@ def test_s20b_shim_drops_post_tool_use_failure(tmp_path):
 
 def test_s20b_doctor_names_the_plugin_update_when_a_hook_is_missing(machine):
     path = machine.tmp / "install" / "hooks" / "hooks.json"
-    path.write_text(json.dumps({"hooks": {e: [] for e in S19_EVENTS
-                                          if e != "PostToolUseFailure"}}))
+    path.write_text(json.dumps({"hooks": _registered(e for e in S19_EVENTS
+                                                     if e != "PostToolUseFailure")}))
     rep = doctor.run(machine.env, machine.repo)
     assert failing(rep) == ["plugin"]
     detail = next(c for c in rep.checks if c.name == "plugin").detail

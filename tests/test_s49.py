@@ -93,8 +93,9 @@ def test_s49_the_shim_is_mains_flow_and_one_variable():
     assert text.endswith(MAIN_FLOW)
     assert "hooks.jsonl" not in text
     code = [ln for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
-    assert code[3] == f'export {T0}="$(date +%s%N 2>/dev/null)"'
-    assert code[:3] + code[4:] == [
+    assert code[3] == 'if [ "$1" = line-wait ]; then' and code[6] == "fi"      # lr5 A2: its own
+    assert code[7] == f'export {T0}="$(date +%s%N 2>/dev/null)"'
+    assert code[:3] + code[8:] == [
         "tool=${CLAUDE_PLUGIN_ROOT}/bin/agentik-session; o=$HOME/.local/bin/agentik-session; "
         "f=$HOME/.config/agentik/hooks-follow-launcher",
         'if [ -e "$f" ] && [ -f "$o" ] && [ -x "$o" ] && [ -n "$(/usr/bin/find "$f" -type f '

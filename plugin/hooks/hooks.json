@@ -1,9 +1,10 @@
 {
-  "description": "These hooks set up, meter, advise and record the session and its helpers; before each tool call they run the guards, which may refuse the call or ask first, and they may hold an automatic compaction, the end of a turn or a helper's stop.",
+  "description": "These hooks set up, meter, advise and record the session and its helpers; before each tool call they run the guards, which may refuse the call or ask first, and they may hold an automatic compaction, the end of a turn or a helper's stop, and in the background one may wake an idle session for a line.",
   "modules": ["./session.ts"],
   "hooks": {
     "SessionStart": [
-      {"matcher": "", "hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run\" SessionStart", "timeout": 10}]}
+      {"matcher": "", "hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run\" SessionStart", "timeout": 10},
+      {"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run\" line-wait", "asyncRewake": true, "timeout": 86400}]}
     ],
     "PreToolUse": [
       {"matcher": "*", "hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run\" PreToolUse", "timeout": 5}]}
@@ -21,7 +22,8 @@
       {"hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run\" UserPromptSubmit", "timeout": 5}]}
     ],
     "Stop": [
-      {"hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run\" Stop", "timeout": 5}]}
+      {"hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run\" Stop", "timeout": 5},
+      {"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run\" line-wait", "asyncRewake": true, "timeout": 86400}]}
     ],
     "StopFailure": [
       {"hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/run\" StopFailure", "timeout": 5}]}

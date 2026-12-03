@@ -36,7 +36,13 @@ resolves to deny, even though Claude Code still reports success. Read section
    `Stop`, `StopFailure`, `SessionEnd`, `PreCompact`, `PostModelSwitch`,
    `InstructionsLoaded`, `SubagentStop`, `SubagentStart`) through `hooks/run`, which execs
    the plugin's own `bin/agentik-session hook <event>`, never one on
-   PATH. Nothing is merged into `~/.claude/settings.json`. To upgrade, the plugin
+   PATH. `SessionStart` and `Stop` hold a second command, `hooks/run line-wait`, which
+   runs `line wait` in the background (`asyncRewake`): under `lines.wake: on` it wakes an idle
+   session, whose turn has ended, for a line that waits, and by default it ends at once.
+   `lines.wake` is `on` or `off`, kept by hand: under `session` in a repo's
+   `.claude/agentik/config.yaml`, and in the user's file under `profiles.<name>`, or under
+   `defaults` for every profile. The repo's word is over the user's, and a profile's over
+   `defaults`. Nothing is merged into `~/.claude/settings.json`. To upgrade, the plugin
    first: `claude plugin update session@agentik`, which new sessions pick up and
    live ones when they respawn or run `/reload-plugins`; a new session moves the launcher. With
    the switch on, or under an older shim, hooks run that CLI. A CLI older than its
