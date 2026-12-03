@@ -4014,7 +4014,7 @@ def dispatch(event: str) -> int:
     tool call it was inspecting, and a budget advisor is never worth breaking a
     session over. Stop (SILENT) exits 0 with nothing on stdout but its block, even when it fails;
     PreCompact (QUIET_PASS) prints only a block, and nothing when it passes or fails.
-    Every call first bounds hooks.jsonl: one lstat (S49).
+    Every call first bounds hooks.jsonl: one lstat (S49), and notes its row's ids (hk1-hook-log).
     """
     try:
         harness.rotate(resolver.state_dir(os.environ))
@@ -4028,6 +4028,7 @@ def dispatch(event: str) -> int:
             payload = {}
     except Exception:            # a bad encoding, bad JSON, a payload too deep to parse
         payload = {}
+    harness.note_call(event, payload)   # hk1-hook-log: the row's sid, agent, trigger
     if event in CAPTURE_EVENTS:  # hw4 P6: never raises, changes nothing printed
         _capture(event, raw, payload, os.environ)
     if event not in ("subagent-stop", "SubagentStop"):
@@ -4040,4 +4041,6 @@ def dispatch(event: str) -> int:
             and out.get("decision") == "block")) or (event in QUIET_PASS and not out):  # hw4b K1, bs4a L5
         return 0
     print(json.dumps(out or {}))
+    if isinstance(out, dict) and out.get("decision") == "block":
+        harness.note_blocked()          # hk1-hook-log: a PreCompact's row reads blocked
     return 0
