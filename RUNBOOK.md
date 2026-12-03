@@ -765,9 +765,11 @@ prompt cache's lifetime.
   command; a sleep under a minute, an unread duration (`sleep "$N"`) and a reader's fault
   pass, and `gate run --within` always passes. The value is the session's resolved one,
   read at each call, so a helper is judged by its coordinator's session; its first waits are
-  kept in `helper-waits.json` under that session's folder (at most 256). The main thread is
-  never denied or told. Under `say` or `refuse` the SubagentStart hook gives each helper the
-  rule once, at its start. `helpers.heavy`, a list of patterns (none ship), matched with
+  kept in `helper-waits.json` under that session's folder (at most 256). The main thread's
+  foreground call (not `run_in_background`) is judged for three clauses alone: `gate run
+  --wait`, a `gate wait` with no bound of 100 s or less, and sleeps adding to a minute; denied
+  under `refuse`, told under `say` (mw1). Under `say` or `refuse` the SubagentStart hook gives
+  each helper the rule once, at its start. `helpers.heavy`, a list of patterns (none ship), matched with
   `fnmatch` on a command's words joined by one space, tells a helper's run of one to queue it
   through the gate; that run is told, never denied.
 - A sitting is told its room at each launch. In a session that keeps the sitting discipline

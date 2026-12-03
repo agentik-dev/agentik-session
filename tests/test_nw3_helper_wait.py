@@ -1,7 +1,7 @@
 """Packet nw3-helper-wait (design/packets/nw3-helper-wait.md): under the profile key
 `helpers.wait`, the PreToolUse hook refuses (`refuse`) or says (`say`) a helper's second
 `gate wait` on one job and its `sleep` of 60 seconds or more; `allow`, the shipped default,
-keeps the pin's output byte for byte and writes nothing. The main thread is never refused.
+keeps the pin's output byte for byte and writes nothing. The main thread's foreground wait is mw1's.
 
 Every state is under the per-test temp roots (conftest); no test starts a `claude` or a `make`.
 """
@@ -287,7 +287,7 @@ def test_5_no_resolved_file_is_allow():
 
 def test_6_the_main_thread_sleeps():
     _session("refuse")
-    assert call("sleep 90", agent=None)[1] == {}
+    assert call("sleep 59", agent=None)[1] == {}    # mw1: a foreground 90 is judged (test_mw1)
     assert call("sleep 90", agent=None, background=True)[1] == {}
 
 

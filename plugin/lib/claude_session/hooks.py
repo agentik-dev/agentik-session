@@ -1073,6 +1073,38 @@ def _helper_wait(payload: dict, env) -> dict | None:
     return None
 
 
+MAIN_WAIT = ("agentik-session: a foreground wait holds this session's turn, so the owner's "
+             "messages and lines wait behind it ({}). Run the same command with "
+             "run_in_background: true and end the turn: its end wakes you.")
+
+
+def _main_wait(payload: dict, env) -> dict | None:
+    """mw1: the main thread's foreground Bash under `say` or `refuse`, judged by three of
+    `_helper_wait`'s clauses: denied, or told as context; None otherwise and on a fault."""
+    ti = payload.get("tool_input")
+    try:
+        if payload.get("agent_id") or ti.get("run_in_background") is True:
+            return None
+        value, cwd = _helper_wait_value(payload, env), payload.get("cwd")
+        if value == "allow" or not isinstance(ti["command"], str):
+            return None
+        here = cwd if isinstance(cwd, str) and os.path.isabs(cwd) and "\0" not in cwd else None
+        cmds = shellreader.commands(ti["command"], here, env)[0]
+        ws = [w for w in map(_tool_args, cmds) if w]
+        slept = sum(_sleep_seconds(c.args) or 0.0 for c in cmds if c.name == "sleep")
+        clause = (any(w[:2] == ["gate", "run"] and _run_waits(w[2:]) for w in ws)
+                  and "gate run --wait"
+                  or any(w[:2] == ["gate", "wait"] and _wait_unbounded(w[2:]) for w in ws)
+                  and f"a wait with no bound of {WAIT_BOUND} s or less"
+                  or slept >= LONG_SLEEP and f"sleeps of {_seconds_word(slept)} s")
+        if clause and value == "refuse":
+            return _deny(MAIN_WAIT.format(clause), None)
+        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext":
+                                       MAIN_WAIT.format(clause)}} if clause else None
+    except Exception:                                   # noqa: BLE001  (a fault passes)
+        return None
+
+
 MODEL_REC = "model.json"    # the session's model: SessionStart's, then each PostModelSwitch's
 MODEL_UNKNOWN = ("the session's model is not known (no record yet, or a switch its records "
                  "have not both seen: retry after one tool call)")
@@ -1594,8 +1626,10 @@ def pre_tool_use(payload: dict, env=None) -> dict:
     a gated file's write (g2b), the main thread's close while a job is out (rc2), and, under
     the session's `helpers.wait` (nw3), a helper's second wait on one gate job or its sleep of
     a minute or more, and (hw2) its background shell, `gate run --wait`, an unbounded
-    `gate wait`, sleeps adding to a minute and a sleep in a loop: denied under `refuse`, said as
-    context on a passing call under `say`, untouched under `allow`, the shipped default; and
+    `gate wait`, sleeps adding to a minute and a sleep in a loop, and (mw1) the main thread's
+    foreground `gate run --wait`, unbounded `gate wait` or sleeps adding to a minute: denied
+    under `refuse`, said as context on a passing call under `say`, untouched under `allow`,
+    the shipped default; and
     (hw9) under `refuse` a helper's run of a `helpers.heavy` command, once its tree's log is
     judged (`heavy_judged`), each telling logged in that log.
     A spawn goes through the family rule (wfd, wfg, h6), then the role check (mt1 R6), then, at
@@ -1664,8 +1698,9 @@ def pre_tool_use(payload: dict, env=None) -> dict:
             return _deny(line, "agentik-session: asked once before a RESPAWN close while a "
                                "background job is not known to have ended.")
     said = None
-    if tool == "Bash":               # nw3: under helpers.wait, a helper's alone; never raises
-        said = _helper_wait(payload, os.environ if env is None else env)
+    if tool == "Bash":               # nw3: under helpers.wait, a helper's, mw1 the main thread's
+        said = (_helper_wait(payload, os.environ if env is None else env)
+                or _main_wait(payload, os.environ if env is None else env))
         if said and "permissionDecision" in said["hookSpecificOutput"]:
             return said              # refuse: a refused call opens none
     _open_call(payload, os.environ if env is None else env)

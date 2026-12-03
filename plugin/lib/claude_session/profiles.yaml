@@ -19,9 +19,9 @@
 # second `gate wait` on one job and its `sleep` of 60 seconds or more: `allow` (the shipped
 # default, entry 10: nothing asked of a first session), `say` (the rule is said, the call
 # passes) or `refuse`; the three coordinator profiles, frontier, orchestrator and
-# orchestrator-opus, state `refuse`. The main thread is never refused. Packet hw2 adds a
-# helper's background shell, `gate run --wait`, a `gate wait` with no bound of 100 s or less,
-# sleeps adding to a minute and a sleep in a loop, and the rule said at SubagentStart.
+# orchestrator-opus, state `refuse`; mw1 adds the main thread's foreground `gate run --wait`,
+# unbounded `gate wait` and long sleeps. Packet hw2 adds a helper's background shell, `gate run
+# --wait`, a `gate wait` over 100 s, sleeps of a minute, a loop's sleep, the rule at SubagentStart.
 # `helpers.heavy` (hw2), command patterns, told and logged; refused at `helpers.heavy_read` 20+ (hw9).
 # Strict YAML subset (D12): mappings, scalars, flat lists, one-level flow maps.
 
