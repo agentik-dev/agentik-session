@@ -38,6 +38,10 @@ This file holds the decisions that bind agentik-session and no other repo. A dec
 
 18. **A held respawn has a ceiling.** The launcher restarts a marked sitting once its helpers are quiet, and thirty minutes after the sitting's first confirmed mark whatever helper is still out (respawn.hold_max, 1800 seconds; 0 means none). A helper still working then loses the item it had not committed, and the successor reads its branch. (2026-11-26; the owner's answer to decision 18, the owner's answer to hq question 83, given in hq sitting 2026-11-25-1's one batch)
 
+### The lines
+
+24. **Whether a line wakes an idle session.** A request or a text line that has waited a minute at a checkout wakes one idle session there, with no one typing: each line wakes a session once, lines that came together are one wake, and a session is woken at most four times in an hour. A close-back, the tool's own report and a line the session sent wake nobody. `lines.wake`, `on` or `off` in a repo's file or the user's, turns it off; the shipped profiles hold `off` until the wake is seen to work installed. (2026-12-02; the owner's answer to decision 24, sitting 2026-12-02-3 of agentik-hq; hq question 98, 2026-12-01)
+
 ## Proposed
 
 ## Superseded
