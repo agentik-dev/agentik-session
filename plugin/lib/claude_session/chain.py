@@ -1255,10 +1255,15 @@ class Chain:
 
     def _save_start(self, env) -> None:
         """launcher.json, this process, and start.json, how the chain was started: a restart's
-        words beside the first's, an absent profile or configuration folder as null."""
+        words beside the first's, an absent profile or configuration folder as null. A rejoin's
+        sitting.json goes with it, before anything is said: where it is not written, both stay
+        the old launch's (review 1, F3)."""
         if self._pid_started is None:
             self._pid_started = proc_started(os.getpid()) or 0
         self._save(LAUNCHER, lambda: {"pid": os.getpid(), "started": self._pid_started or None})
+        back = self.rejoin
+        if back is not None and not self._write_sitting(back.sid, back.prev):
+            return
         self._save(START, lambda: {
             "format": START_FORMAT, "launched": self.started, "cwd": os.getcwd(),
             "argv": [str(a) for a in self.argv],
@@ -1397,7 +1402,7 @@ class Chain:
                 self._hand_state(prev, sid)
                 self._hand_fill(prev, sid)
                 self._hand_cap(prev, sid)
-            self._sitting(sid, prev)
+            self._sitting(sid, prev, again=back is not None)
             how = "--session-id" if back is None else "--resume"
             try:
                 proc = self.fx.spawn([program, how, sid, *args], child_env)
@@ -1693,15 +1698,21 @@ class Chain:
             self._by, self._since, self._ids = by, now, self._want
             self._until_said = until
 
-    def _sitting(self, sid: str, prev: str | None = None) -> None:
-        """nw2 R2, R4: `sitting.json` names the sitting about to start, and (sd1 D3) the one
-        it follows, then the runner's start; a fault in either is no stop (the chain's lines
-        then wait in its inbox)."""
+    def _write_sitting(self, sid: str, prev: str | None) -> bool:
         try:
             gate.write_sitting(self.state, self.name, sid, self.fx.now(), prev=prev,
                                launched=self.started)
         except OSError as e:
             self.fx.say(f"{self.name}: sitting.json was not written ({e})")
+            return False
+        return True
+
+    def _sitting(self, sid: str, prev: str | None = None, again: bool = False) -> None:
+        """nw2 R2, R4: `sitting.json` names the sitting about to start, and (sd1 D3) the one
+        it follows, then the runner's start; a fault in either is no stop (the chain's lines
+        then wait in its inbox). A rejoin's was written beside start.json."""
+        if not again:
+            self._write_sitting(sid, prev)
         self._sid, self._guards_said = sid, None
         self._say_guards()
         start = getattr(self.fx, "gate_start", None)
