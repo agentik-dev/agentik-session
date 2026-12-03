@@ -2,8 +2,9 @@
 
 `plugin/hooks/run` exports the start in HOOK_T0 and `exec`s the tool as ever; `cli.cmd_hook`
 pops it on entry and ends with `record_hook`, which appends `{"event","ms","exit"}` to
-`<state>/hooks.jsonl` and nothing else: no session, time, path, prompt or tool input (Amendment
-1). `exit` is the tool's own, and `ms` runs from the shim's `date` to just before the append, so
+`<state>/hooks.jsonl`, and since row hk1-hook-log `sid` (the payload's id-shaped `session_id`,
+else null), a helper's `agent`, and on PreCompact `trigger` and `blocked`, which `dispatch` notes
+in ROW; no time, path, prompt or tool input (Amendment 1). `exit` is the tool's own, and `ms` runs from the shim's `date` to just before the append, so
 interpreter teardown is not in it. Lost, and absent rather than wrong: a CLI older than the
 plugin, an argparse refusal before the handler, an interpreter failure, a SIGKILL. A hook cut
 at its wall says so (packet hk1): on SIGTERM its row reads exit 143, and at its own deadline,
@@ -34,6 +35,11 @@ HOOK_T0 = "AGENTIK_SESSION_HOOK_T0"     # the shim's start, in ns: read here and
 _T0 = re.compile(r"[0-9]{19}")
 _EVENT = re.compile(r"[A-Za-z]+")
 HOOKS_CAP = 1048576
+# Row hk1-hook-log: what `hooks.dispatch` learns of the call for its row, cleared as each
+# dispatch starts: `sid` and `agent` (id-shaped, else absent), on PreCompact `trigger` and
+# `blocked`. `record_hook` reads it; a row with no note reads `"sid": null`.
+ROW: dict = {}
+_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")     # hooks._SID's shape: the session folders' names
 # Packet hk1 R1: each hook's wall, in seconds, as `plugin/hooks/hooks.json` gives its `timeout`
 # (a test holds the two equal), and the hook's own deadline, half a second inside it.
 HOOK_WALL = {"SessionStart": 10, "PreToolUse": 5, "PostToolUse": 5, "PostToolUseFailure": 5,
@@ -83,6 +89,46 @@ def exit_status(code) -> int:
     return int(code) if isinstance(code, int) else 1
 
 
+def _id(v):
+    return v if isinstance(v, str) and _ID.fullmatch(v) else None
+
+
+def note_call(event, payload) -> None:
+    """Row hk1-hook-log: the call's ids, and a PreCompact's trigger with `blocked` false until
+    its block is printed. ROW starts empty; never raises."""
+    try:
+        ROW.clear()
+        ROW["sid"] = _id(payload.get("session_id"))
+        if _id(payload.get("agent_id")):
+            ROW["agent"] = payload["agent_id"]
+        if event == "PreCompact":
+            ROW["trigger"] = _id(payload.get("trigger"))
+            ROW["blocked"] = False
+    except Exception:       # noqa: BLE001 - a measure never fails a hook
+        pass
+
+
+def note_blocked() -> None:
+    """A PreCompact's block was printed; never raises."""
+    try:
+        if "blocked" in ROW:
+            ROW["blocked"] = True
+    except Exception:       # noqa: BLE001 - a measure never fails a hook
+        pass
+
+
+def _tail(flush) -> bytes:
+    """The row's fields after `exit`: `,"sid":...` and the rest ROW holds. A cut row
+    (`flush=False`) reads `blocked` false, since nothing it buffered is printed."""
+    extra = {"sid": ROW.get("sid")}
+    if ROW.get("agent") is not None:
+        extra["agent"] = ROW["agent"]
+    if "blocked" in ROW:
+        extra["trigger"] = ROW.get("trigger")
+        extra["blocked"] = bool(ROW["blocked"]) and flush
+    return json.dumps(extra, separators=(",", ":"))[1:-1].encode()
+
+
 def deadline(event) -> float:
     """The hook's own deadline in seconds; an event not in the map takes PreToolUse's."""
     return HOOK_DEADLINE.get(event, HOOK_DEADLINE["PreToolUse"])
@@ -112,11 +158,14 @@ def record_hook(t0, event, code, env, flush=True) -> None:
                      | os.O_CLOEXEC, 0o600)
         try:
             if stat.S_ISREG(os.fstat(fd).st_mode):
-                os.write(fd, b'{"event":"%s","ms":%d,"exit":%d}\n' % (event.encode(), ms, code))
+                os.write(fd, b'{"event":"%s","ms":%d,"exit":%d,%s}\n'
+                         % (event.encode(), ms, code, _tail(flush)))
         finally:
             os.close(fd)
     except Exception:       # noqa: BLE001 - a measure never fails a hook
         pass
+    finally:
+        ROW.clear()         # hk1-hook-log: one call's note, never the next's
 
 
 def _whole(v) -> bool:

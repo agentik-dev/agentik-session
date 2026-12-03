@@ -959,8 +959,8 @@ def _check_bands(env) -> list:
 
 def _check_hooks_cut(env) -> Check | None:
     """Packet hk1 R2: `warn` while `hooks.jsonl` (both generations) holds a PreToolUse cut at
-    its wall, since a guard that was cut passed its line unread; no row otherwise. A row has no
-    session (S49 Amendment 1), so this reads the account's log."""
+    its wall, since a guard that was cut passed its line unread; no row otherwise. It reads the account's log,
+    every session's rows, whatever `sid` they name (hk1-hook-log)."""
     from . import harness
     try:
         cut = harness.cut_stats(harness.read_hooks(resolver.state_dir(env))).get("PreToolUse")

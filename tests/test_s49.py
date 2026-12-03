@@ -198,10 +198,12 @@ def _same(a, b):
 
 
 def test_s49_a_call_appends_one_row_of_exactly_three_keys(real):
+    """Three keys and, since row hk1-hook-log, `sid` (tests/test_hk1_hook_log.py)."""
     assert _shim(real).returncode == 0
     _shim(real, "SessionStart")
     rows = _rows(real)
-    assert [list(r) for r in rows] == [["event", "ms", "exit"]] * 2
+    assert [list(r) for r in rows] == [["event", "ms", "exit", "sid"]] * 2
+    assert [r["sid"] for r in rows] == ["s", "s"]
     assert [(r["event"], r["exit"]) for r in rows] == [("PreToolUse", 0), ("SessionStart", 0)]
     assert all(type(r["ms"]) is int and r["ms"] >= 0 for r in rows)
 
@@ -277,10 +279,11 @@ def test_s49_a_broken_stdout_exits_as_it_did_and_leaves_no_row(real):
 
 def test_s49_a_row_carries_no_path_prompt_or_tool_input(real):
     secret = {"cwd": "/secret/path", "prompt": "secret prompt", "tool_input": {"command": "secret"},
-              "session_id": "secret-session", "transcript_path": "/secret/t.jsonl"}
+              "session_id": "sess-1", "transcript_path": "/secret/t.jsonl"}
     _shim(real, stdin=json.dumps(secret))
     raw = (real / "xdg" / config.APP / "hooks.jsonl").read_text()
     assert "secret" not in raw and str(real) not in raw
+    assert '"sid":"sess-1"' in raw          # row hk1-hook-log: the session, and only that
 
 
 def test_s49_the_file_is_private_whatever_the_umask(real):
