@@ -562,9 +562,10 @@ class Unread(NamedTuple):
 
 
 class _Step:
-    """One thing the walk met: a command (`why` "") or a part it did not read."""
+    """One thing the walk met: a command (`why` "") or a part it did not read; `word` the command
+    word as written (ux1 fix of review 2: `./grep` is no `grep`)."""
     __slots__ = ("why", "text", "err", "first", "top", "pre", "name", "args", "outs", "heres",
-                 "mine", "script", "level", "st", "fa")
+                 "mine", "script", "level", "st", "fa", "word")
 
     def __init__(self, why="", **kw):
         self.why = why
@@ -1075,7 +1076,8 @@ def _walk(text: str, bodies: list, quoted: list, opers: list, st: list, fa: int,
         if said is not None:
             why, wtext = "eval", said
         yield _Step("", pre=words[:i], name=name, args=args, outs=outs, heres=heres, mine=mine,
-                    script=script, level=level, st=st, fa=fa)
+                    script=script, level=level, st=st, fa=fa,
+                    word=words[i] if i < len(words) else None)
         if why:
             yield _Step(why, text=wtext, level=level)
         if run is not None:

@@ -75,14 +75,21 @@ _CHARTER_READ = re.compile(r"[ \t]+(?:" + "|".join(CHARTER_READS) + r")(?![\w.-]
 CHARTER_HELP = ("-h", "--help")     # ux1 R1: `charter --help` prints and writes nothing
 CHARTER_READ_BOUND = 64 * 1024      # ux1 R1: a longer line is judged by the pin's text rule
 _LAUNCHER_NAMES = frozenset({"agentik-session", "claude-session", "claude_session"})
-# ux1 fix of review 1 (F1, F2): the commands that run text the reader does not see, by base name:
-# a shell (unless the reader read its `-c` text), `source`, an interpreter, a runner of commands.
-_TEXT_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "mksh", "fish", "csh", "tcsh"})
-_TEXT_RUNNERS = frozenset({"source", ".", "eval", "xargs", "parallel", "watch", "make", "gmake",
-                           "osascript", "awk", "gawk", "nawk", "mawk", "deno", "bun", "tclsh",
-                           "wish", "expect", "rscript", "julia", "swift", "pwsh", "irb", "ssh",
-                           "script", "tmux", "screen", "nodejs", "jshell", "guile", "racket"})
-_TEXT_INTERP = re.compile(r"(?:python|pypy|perl|ruby|php|lua|luajit|node)[0-9.]*\Z")
+_TOOL_MODULES = ("claude_session", "claude_session.cli", "claude_session.__main__")
+# ux1 fix of review 2, the coordinator's ruling: the parse lets through a line the pin's text
+# rule refuses only when every command in it is one of these reads, or the launcher's `charter`
+# with a verb of CHARTER_READS or CHARTER_HELP (`_HelperCharter._reads`); the list is closed.
+READ_COMMANDS = frozenset({"grep", "egrep", "fgrep", "rg", "sed", "cat", "head", "tail", "wc",
+                           "ls", "find", "du", "file", "stat", "sort", "uniq", "cut", "tr",
+                           "echo", "printf", "git"})
+READ_GIT = frozenset({"grep", "log", "show", "diff", "status"})
+_HIDDEN = re.compile(r"`|\$[({]|[<>=]\(|<<")     # a substitution, `<(`, zsh's `=(`, a heredoc
+_FIND_RUNS = frozenset({"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0",
+                        "-fprintf", "-fls"})
+_SED_LONG = frozenset({"--quiet", "--silent", "--expression", "--regexp-extended", "--posix",
+                       "--sandbox", "--debug", "--null-data", "--separate", "--unbuffered"})
+_SED_ADDR = re.compile(r"/(?:[^/\\\n]|\\.)*/|\\([^\n])(?:(?!\1)[^\\\n]|\\.)*\1")
+_SED_SAFE = re.compile(r"[\d\s,$;!pP=lnNdDgGhHxqQ{}+~IM]*\Z")   # no `s`, `y`, `e`, `w`, `r`
 
 
 class _HelperCharter:
@@ -91,8 +98,8 @@ class _HelperCharter:
     `charter`, then a verb other than CHARTER_READS or CHARTER_HELP. The pin's text rule
     (`search`, a compiled pattern's: the first `charter` it denies, else None) still judges what
     the reader leaves unread, a python's code that runs no file, and a line it cannot read.
-    The fix of review 1 (F1, F2): the words may let a line through only when every command in it
-    is read whole; a line that holds a text run unseen (`_unseen`) gets the pin's text rule."""
+    The fix of review 2, the coordinator's ruling: the words let through a line the text rule
+    refuses only when every command in it is a read of the closed list (`_reads`)."""
 
     @staticmethod
     def plain(cmd: str) -> str:
@@ -133,43 +140,129 @@ class _HelperCharter:
                     end = nxt[min(end, n)] + 1          # script, then `charter` and its verb
                 if self._command(c._replace(name=w, args=args[i + 1:min(end + 1, n)]), mentions):
                     return True
-        return self._unseen(cmd, cmds, unread) and self.search(cmd) is not None
+        return self.search(cmd) is not None and not self._reads(cmd)
 
     @staticmethod
-    def _unseen(cmd: str, cmds, unread) -> bool:
-        """Fix of review 1 (F1, F2): whether the line holds text that runs and the reader did not
-        read: an unread part other than a heredoc's data, a process substitution, or a command
-        that runs text (`_runs_text`); its own name or, outside the printers, any word of it."""
-        if "<(" in cmd or ">(" in cmd or any(u.why != "data" for u in unread):
-            return True
-        return any(_HelperCharter._runs_text(c) for c in cmds)
-
-    @staticmethod
-    def _runs_text(c) -> bool:
-        name, args = c.name.lower(), c.args
-
-        def runner(b: str) -> bool:
-            return b in _TEXT_SHELLS or b in _TEXT_RUNNERS or bool(_TEXT_INTERP.match(b))
-        if name in _TEXT_SHELLS:                        # only the `-c` text the reader read;
-            how, k = shellreader._script(args)          # never the input or a file, which may
-            if not (how == "c" and k is not None and name in shellreader._SHELLS5):
-                return True                             # run its arguments
-        elif lineguard._PY_NAME.match(name):            # only the tool run as a module or path
-            got = lineguard._launched(c)                # (`-m claude_session`): never `-c`, the
-            if got is None or got[0] not in _LAUNCHER_NAMES:
-                return True                             # input, or another file
-        elif runner(name) or lineguard._veiled(c.name):
-            return True
-        elif name == "git" and any(a in ("-c", "--config-env") or a.startswith("--config-env=")
-                                   or a.lower().startswith("alias.") for a in args):
-            return True                                 # `git -c alias.x='!...' x`
-        elif name == "env" and any(a.startswith("-S") or a.startswith("--split-string")
-                                   for a in args):
-            return True
-        if name in lineguard._PRINTERS:
+    def _reads(cmd: str) -> bool:
+        """Fix of review 2: whether every command of the line is a read of the closed list, with
+        nothing the parse cannot see: no substitution, `<(...)`, heredoc or here-string, paren,
+        unread part, word before the command (an assignment, a wrapper), or write but to
+        /dev/null; each command at level 0, its word as written, and its words read (`_read`)."""
+        if _HIDDEN.search(cmd) or any(ch in "()" for ch in shellreader._mask(cmd)):
             return False
-        return any(not any(ch.isspace() for ch in a) and runner(os.path.basename(a).lower())
-                   for a in args)                       # `timeout 9 perl -e`, `xargs sh -c`
+        try:
+            text, bodies, quoted, opers, other = shellreader._parse(cmd, False, True)
+            steps = list(shellreader._walk(text, bodies, quoted, opers, [(None, ())], 0, {}, 0,
+                                           False, True, {}, 0, True))
+        except Exception:                               # noqa: BLE001 - not read: the text rule
+            return False
+        if other or not steps:
+            return False
+        return all(not (s.why or s.level or s.pre or s.name is None)
+                   and all(o == "/dev/null" for o in s.outs or ())
+                   and _HelperCharter._read(s.name, s.word, list(s.args)) for s in steps)
+
+    @staticmethod
+    def _read(name: str, word, args: list) -> bool:
+        """One command of the list: the launcher's `charter` read, or a read command run by its
+        own name (never a path, `./grep`) whose words run and write nothing."""
+        if _HelperCharter._charter_read(name, args):
+            return True
+        if word != name or name not in READ_COMMANDS:
+            return False
+        short = [a for a in args if a.startswith("-") and not a.startswith("--")]
+        if name == "git":
+            globs, sub, rest = shellreader.git_words(args)
+            return (sub in READ_GIT and all(o in ("-C", "--no-pager", "-P") for o, _ in globs)
+                    and not any(a.startswith(("--ou", "--op")) for a in rest)    # --output,
+                    and not (sub == "grep" and any(          # grep's -O / --open-files-in-pager
+                        "O" in a for a in rest if a.startswith("-") and not a.startswith("--"))))
+        if name == "sed":
+            return _HelperCharter._sed_read(args)
+        if name == "find":
+            return not any(a in _FIND_RUNS for a in args)
+        if name == "rg":
+            return not any(a.startswith(("--pre", "--hostname-bin")) for a in args)
+        if name == "sort":                              # -o, --output, --compress-program
+            return not any(a.startswith(("--o", "--co")) for a in args) and \
+                not any("o" in a for a in short)
+        if name == "uniq":                              # a second operand is a file it writes
+            return sum(1 for a in args if a == "-" or not a.startswith("-")) <= 1
+        if name == "file":                              # -C, --compile writes a magic file
+            return not any(a.startswith("--co") for a in args) and \
+                not any("C" in a for a in short)
+        return True
+
+    @staticmethod
+    def _sed_read(args: list) -> bool:
+        """`sed -n` whose scripts hold no command but prints, moves and quits (no `s`, `y`, `e`,
+        `w`, `r`, `a`, `i`, `c`), no in-place edit and no script file."""
+        quiet, scripts, ops, i = False, [], [], 0
+        while i < len(args):
+            a = args[i]
+            if a == "--":
+                ops += args[i + 1:]
+                break
+            if a.startswith("--"):
+                key, eq, val = a.partition("=")
+                if key not in _SED_LONG:
+                    return False
+                quiet = quiet or key in ("--quiet", "--silent")
+                if key == "--expression":
+                    if not eq:
+                        i += 1
+                        if i >= len(args):
+                            return False
+                        val = args[i]
+                    scripts.append(val)
+            elif a.startswith("-") and a != "-":
+                for j, ch in enumerate(a[1:], 2):
+                    if ch == "e":
+                        if a[j:]:
+                            scripts.append(a[j:])
+                        elif i + 1 < len(args):
+                            i += 1
+                            scripts.append(args[i])
+                        else:
+                            return False
+                        break
+                    if ch not in "nErsuz":
+                        return False
+                    quiet = quiet or ch == "n"
+            else:
+                ops.append(a)
+            i += 1
+        if not scripts and ops:
+            scripts = ops[:1]
+        return quiet and bool(scripts) and all(
+            _SED_SAFE.match(_SED_ADDR.sub(" ", t)) for t in scripts)
+
+    @staticmethod
+    def _charter_read(name: str, args: list) -> bool:
+        """The launcher (each form R1 names, a path to it too) running `charter` with a verb of
+        CHARTER_READS or CHARTER_HELP, flags before `charter` read past."""
+        nm = name.lower()
+        if lineguard._PY_NAME.match(nm):
+            if args[:1] == ["-m"]:
+                if args[1:2] not in [[m] for m in _TOOL_MODULES]:
+                    return False
+                words = args[2:]
+            else:
+                got = lineguard._py_script(args)
+                if got is None or os.path.basename(got[0]).lower() not in _LAUNCHER_NAMES:
+                    return False
+                words = got[1]
+        elif nm in _LAUNCHER_NAMES:
+            words = args
+        elif nm == "agentik" and args[:1] == ["session"]:
+            words = args[1:]
+        else:
+            return False
+        i = 0
+        while i < len(words) and words[i].startswith("-") and not lineguard._veiled(words[i]):
+            i += 1
+        return words[i:i + 1] == ["charter"] and i + 1 < len(words) and \
+            words[i + 1] in CHARTER_READS + CHARTER_HELP
 
     def _command(self, c, mentions) -> bool:
         """Whether one command is the launcher's `charter` with a writing verb."""

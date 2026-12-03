@@ -32,8 +32,6 @@ PASSES = [f"agentik session {WORD} --help", f"agentik-session {WORD} -h",
           f'grep -rn "{WORD} open" lib/', f"sed -n 1,5p lib/claude_session/{WORD}.py",
           f"wc -l lib/claude_session/{{{WORD},hooks}}.py",
           f'grep -n "agentik-session {WORD} open" x.md',
-          f'agentik session checkpoint --commit a.py -m "the {WORD} close keeps the sum"',
-          f"cat <<'EOF'\nagentik-session {WORD} close\nEOF",
           f"for v in 'gate status' report; do agentik session $v; done"]
 REFUSED = [f"agentik session {WORD} open x", f'bash -c "agentik session {WORD} close"',
            f"python -m claude_session.cli {WORD} open x", f"sh -c 'agentik-session {WORD} open g'",
@@ -150,3 +148,62 @@ def test_ux1_f3_the_loop_still_names_its_word(armed):
     a, env = armed
     r = _push_reason(a, env, 'for v in "gate status" report; do agentik session $v; done')
     assert "the verb is $v, which it cannot read; name it" in r, r
+
+
+# ---- fix of review 2: the parse lets a line through that the pin's text rule refuses only when
+# every command is on a closed list of reads and nothing in it is hidden (F1 to F6)
+
+R2F1 = [f"zsh -c \"$(echo '{L}')\"", f"sh -c \"`echo {L}`\""]
+R2F2 = [f"echo '{L}' > x.sh && ./x.sh", f"printf '{L}\\n' > /tmp/x; chmod +x /tmp/x; /tmp/x",
+        f"cat > x <<'EOF'\n{L}\nEOF\nchmod +x x && ./x", f"echo '{L}' > f; BASH_ENV=f bash -c true",
+        f"echo '{L}' > x.sh; ./x.sh", f"grep '{L}' f; ./grep '{L}' f"]
+R2F3 = [f"trap '{L}' EXIT; true", f"git rebase -x '{L}' HEAD~1",
+        f"git rebase --exec='{L}' HEAD~1", f"git submodule foreach '{L}'", f"npx -c '{L}'",
+        f"npm exec -c '{L}'", f"flock /tmp/l -c '{L}'", f"su root -c '{L}'",
+        f"vim -es -c '!{L}' -c q", f"sqlite3 :memory: '.shell {L}'",
+        f"lldb -o 'platform shell {L}'", f"emacs --batch --eval '(shell-command \"{L}\")'",
+        f"echo '{L}' | at now", f"man -P '{L}' ls", f"git grep -O '{L}' x",
+        f"git grep --open-files-in-pager='{L}' x", f"rg --pre '{L}' x .",
+        f"find . -name x -exec {L} \;", f"find . -ok {L} \;", f"find . -name '{L}' -delete",
+        f"sed -n 'e {L}' f", f"sed -n '1w /tmp/x' f; grep '{L}' f", f"sed '1p' f; grep '{L}' f",
+        f"sed -n 's/x/ {L}/e' f", f"awk 'BEGIN {{ print \"{L}\" }}'",
+        f"sort -o x f; grep '{L}' f", f"sort --compress-program='{L}' f",
+        f"grep '{L}' f | tee x", f"grep '{L}' f >> x", f"echo '{L}' >| x",
+        f"grep '{L}' f <<< x", f"grep '{L}' <(cat f)", f"grep() {{ echo; }}; grep '{L}' f",
+        f"(grep '{L}' f)", f"timeout 5 grep '{L}' f", f"cd x && grep '{L}' f"]
+R2F4 = [f"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0='!{L}' git x",
+        f"MANPAGER='{L}' man ls", f"GIT_SSH_COMMAND='{L}' git fetch",
+        f"GIT_PAGER='{L}; cat' git -p log -1", f"GIT_PAGER='{L}' git log -1",
+        f"X=1 grep '{L}' f"]
+# Off the list, so the pin's text rule (build 1 passed them): a `checkpoint -m` naming the
+# words, and a heredoc's data.
+OFF_LIST = [f'agentik session checkpoint --commit a.py -m "the {WORD} close keeps the sum"',
+            f"cat <<'EOF'\nagentik-session {WORD} close\nEOF"]
+R2F5 = [f"ipython -c 'import os; os.system(\"{L}\")'", f"pythonw -c 'import os; os.system(\"{L}\")'",
+        f"python3.12-intel64 -c 'import os; os.system(\"{L}\")'", f"R -e 'system(\"{L}\")'"]
+
+
+@pytest.mark.parametrize("cmd", R2F1 + R2F2 + R2F3 + R2F4 + R2F5 + OFF_LIST)
+def test_ux1_r2f1_to_f5_a_line_off_the_list_keeps_the_text_rule(cmd):
+    assert hooks._helper_charter(_helper(cmd)) is True, cmd
+
+
+R2F6 = [f"git grep -n '{L}' .", f"git grep '{L}' .", f"git grep -n '{L}' -- .",
+        f"git -C . grep -n '{L}'", f"find . -name x; grep -n '{L}' RUNBOOK.md",
+        f"find . -name '*.md' | head; grep -n '{L}' RUNBOOK.md",
+        f"git diff --stat .; grep -n '{L}' RUNBOOK.md", f"du -sh .; grep -n '{L}' RUNBOOK.md",
+        f"find . -name '{L}'", f"du -sh . '{L}'"]
+READS = [f"grep -rn '{L}' plugin/ 2>/dev/null | head -5", f"rg -n '{L}' .",
+         f"egrep '{L}' f && fgrep '{L}' f", f"sed -n '/{L}/p' f", f"sed -n 1,5p f; echo '{L}'",
+         f"sed -n -e '/{L}/,+3p' f", f"cat f | grep '{L}' | wc -l", f"tail -n 3 f; ls '{L}'",
+         f"git log --oneline --grep '{L}'", f"git show HEAD | grep '{L}'",
+         f"git status --short; printf '%s\\n' '{L}'", f"stat f; file f; echo '{L}'",
+         f"grep '{L}' f | sort | uniq -c | cut -c1-9 | tr a b",
+         f"agentik session {WORD} --help; grep '{L}' f", f"agentik-session {WORD} -h | grep close",
+         f"python3 -m claude_session.cli {WORD} --help && grep '{L}' f",
+         f"agentik session {WORD} show x; grep '{L}' f"]
+
+
+@pytest.mark.parametrize("cmd", R2F6 + READS)
+def test_ux1_r2f6_a_read_on_the_list_passes(cmd):
+    assert hooks._helper_charter(_helper(cmd)) is False, cmd
