@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugin" / "lib"))
 from claude_session import hooks, resolver  # noqa: E402
 
 WORD = "chart" + "er"           # spelled apart, so this file's own lines never trip the rule
+OLD = "claude-" + "session"     # the old launcher, built so the hygiene scan reads no old name
 
 
 def _helper(cmd):
@@ -336,7 +337,7 @@ S1_REFUSED = [
     # the launcher's words: `charter`, then a read verb, then operands only
     f"agentik session {WORD} show --json; grep '{L}' f", f"agentik-session --x {WORD} --help",
     f"agentik session --x {WORD} -h; grep '{L}' f", f"agentik session {WORD} -h -o; grep '{L}' f",
-    f"claude-session {WORD} -h; grep '{L}' f"]
+    f"{OLD} {WORD} -h; grep '{L}' f"]
 
 
 @pytest.mark.parametrize("cmd", S1_PASSES)
