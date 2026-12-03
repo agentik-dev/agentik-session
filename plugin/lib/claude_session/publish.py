@@ -79,8 +79,10 @@ With none (packet pp1-publish-proof, R2, n249), `make check` of S is queued as a
 after. Its environment is the caller's less those four names. The line is `publish <repo>:
 held proof: queued <id>`, exit 1, as a held install's, and the verb never waits: a second
 publish after its green takes its record. An open job of the repo and S is the line's, not a
-second; where the newest such job's result is not green the line is `red proof exit 1`, its id
-and log in the note, nothing queued. `--dry-run` queues nothing: `red proof exit 1`, the note
+second; where the newest such job is a check that ran and failed (its result and its
+`check.json` an exit not 0, no cut, review 1 F1) the line is `red proof exit 1`, its id and log
+in the note, nothing queued; one dropped, cut, cancelled or with no record is no verdict, and
+S's check is queued again. `--dry-run` queues nothing: `red proof exit 1`, the note
 giving the line that makes one, `agentik session gate run <repo> -- make check` on a clean
 main, none of those four names set.
 
@@ -382,18 +384,41 @@ def _job_of(command, repo, s):
     return got is not None and got[1] == s and _same(got[0], repo)
 
 
+# Review 1, F1: a job's exit that says make never ran or did not finish: the wall's cut, a
+# runner that died, a lock held past the wall, a command that could not start, a caller's cut.
+UNRUN = frozenset((124, 125, 126, 127, 130))
+
+
+def ran_red(root, gid, doc):
+    """Review 1, F1: whether publish's job `gid`, its result `doc`, is a check that ran and
+    failed: the result's `cut` null and its exit an int, not 0 and none of `UNRUN`; its
+    `check.json` there, its `exit` an int, not 0 and not the cut's, its `cut` null. A job
+    dropped, cut, cancelled, or with no record (no `make` run) is no verdict."""
+    code = doc.get("exit")
+    if doc.get("cut") is not None or not isinstance(code, int) or isinstance(code, bool) \
+            or code == 0 or code in UNRUN:
+        return False
+    path = land.check_path(root, gid)
+    rec = land._regular_record(path) if path is not None else None
+    got = rec.get("exit") if isinstance(rec, dict) else None
+    return (isinstance(got, int) and not isinstance(got, bool) and got != 0
+            and got != land.CUT and rec.get("cut") is None)
+
+
 def queue_check(repo, name, s, root):
     """pp1 R2 (n249): with no proof and no `--dry-run`, `make check` of S in a detached
     worktree, a gate job (`check_job`); (its line, 1), as a held install. An open job of this
-    repo and S is the line's, not a second; where the newest such job's result is not green,
-    `red proof`, nothing queued, so a red is never run again by a loop of publishes."""
+    repo and S is the line's, not a second; where the newest such job is a check that ran and
+    failed (`ran_red`, review 1 F1), `red proof`, nothing queued, so a red is never run again
+    by a loop of publishes; a job dropped, cut or never run is no verdict, and S's check is
+    queued again."""
     import time
     e = next((e for e in gate.entries(root) if _job_of(e.get("command"), repo, s)
               and not gate.result_path(root, e["id"]).exists()), None)
     if e is None:
         last = next(((n, d) for n, d in results(root) if _job_of(d.get("command"), repo, s)),
                     None)
-        if last is not None and not _zero(last[1].get("exit")):
+        if last is not None and ran_red(root, *last):
             raise land.Red("proof", note="the check %s of %s is red (exit %s); its log: %s; "
                            "on a clean main: agentik session gate run %s -- make check"
                            % (last[0], s, last[1].get("exit"),

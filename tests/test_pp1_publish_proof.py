@@ -184,3 +184,55 @@ def test_r2_the_job_reads_as_a_make_check():
     assert gate.command_kind(cmd) == "make check" and gate._check_like(cmd)
     assert gate.publish_check([*gate.self_argv(), *gate.PUBLISH_CHECK, "/x/repo"]) is None
     assert gate.publish_check(["gate", "publish", "--in-job", "/x/repo", "a" * 40]) is None
+
+
+# Review 1, F1. A check that was dropped, cut or never ran is no proof and no red: the next
+# publish queues S's check again. Only a check that ran and failed is `red proof`.
+
+def test_f1_a_cancelled_unrun_check_is_queued_again(pub, capsys, monkeypatch):
+    s, before = forward(pub), bare_main(pub)
+    real = gate.spawn_serve
+    monkeypatch.setattr(gate, "spawn_serve", lambda root, popen=None: False)
+    rc, out, err = here(capsys, str(pub.path))
+    gid = held(pub, out)
+    gate.cancel(pub.root, gid)
+    monkeypatch.setattr(gate, "spawn_serve", real)
+    gate.spawn_serve(pub.root)                          # the made-up runner closes it unrun
+    res = json.loads(gate.result_path(pub.root, gid).read_text())
+    assert (res["exit"], res["cut"], pub.count()) == (130, gate.CUT_CALLER, 0), res
+    rc, out, err = here(capsys, str(pub.path))
+    again = held(pub, out)
+    assert rc == 1 and again != gid and bare_main(pub) == before, err
+    assert pub.count() == 1 and pub.record(again)["exit"] == 0
+    rc, out, err = publish_(pub)
+    assert rc == 0 and pushed(pub, s, out, err), err
+
+
+@pytest.mark.parametrize("case", ["wall cut", "runner died", "no make run"])
+def test_f1_a_cut_or_unrun_check_is_no_red(pub, capsys, case):
+    s, before = forward(pub), bare_main(pub)
+    pub.flag("red")
+    rc, out, err = here(capsys, str(pub.path))
+    pub.flag("red", False)
+    gid = held(pub, out)
+    path, rec = gate.result_path(pub.root, gid), pub.record(gid)
+    res = json.loads(path.read_text())
+    check = gate.entry_dir(pub.root, gid) / "check.json"
+    if case == "wall cut":                              # run_check's record of a cut, as written
+        res.update(exit=124, cut=gate.CUT_WALL)
+        rec.update(exit=124, cut=gate.CUT_WALL)
+    elif case == "runner died":                         # the record's end never written
+        res.update(exit=125, cut=gate.CUT_DIED)
+        rec.update(exit=None, ended=None)
+    if case == "no make run":                           # `worktree add` failed: no record
+        res.update(exit=1)
+        check.unlink()
+    else:
+        check.write_text(json.dumps(rec))
+    path.write_text(json.dumps(res))
+    rc, out, err = here(capsys, str(pub.path))
+    again = held(pub, out)
+    assert rc == 1 and again != gid and bare_main(pub) == before, err
+    assert pub.count() == 2 and pub.record(again)["exit"] == 0
+    rc, out, err = publish_(pub)
+    assert rc == 0 and pushed(pub, s, out, err), err
