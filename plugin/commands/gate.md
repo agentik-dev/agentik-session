@@ -6,14 +6,13 @@ allowed-tools: [Bash(agentik-session *)]
 
 !`agentik-session gate status $ARGUMENTS`
 
-The output lists the running gate and its start, each queued gate with its
-position and any lock it waits on, the last five results with their exit codes
-and minutes, then the runner's pid or `runner: none`. A running or queued line
-ends `; est <m> min` when its repo has three greens or more of the same command
-(`make check` beside `make check`, never a stamp's or an install's): the median of
-its last five. Exit 124 is the wall's cut, 125 a runner that died, 126 a lock held
-past the wall. A result keeps `head` and `key`. Never open a queue file: `gate show <id>` prints
-its JSON, the environment's names alone, those `withheld` (the job runs without them) and `head`.
+The output lists the running gate and its start, each queued gate with its position and any lock
+it waits on, the last five results with their exit codes and minutes, then the runner's pid or
+`runner: none`. A running or queued line ends `; est <m> min` when its repo has three greens or
+more of the same command (`make check` beside `make check`, never a stamp's or an install's): the
+median of its last five. Exit 124 is the wall's cut, 125 a runner that died, 126 a lock held past
+the wall. A result keeps `head` and `key`. Never open a queue file: `gate show <id>` prints its
+JSON, the environment's names alone, those `withheld` (the job runs without them) and `head`.
 
 Queue a gate through Bash, not here: `agentik-session gate run <repo> -- <command>`, or a
 check a landing of that tree takes, `gate run <worktree> --check` (`gate land --fresh` runs
