@@ -44,4 +44,10 @@ This file holds the decisions that bind agentik-session and no other repo. A dec
 
 ## Proposed
 
+25. **Should a new user be offered the restart loop at setup?** Keep the light default and ask once at setup. (proposed 2026-12-03; OPEN-QUESTIONS.md)
+
+26. **Should the shell guard trust what the same line has just set up?** Yes to both narrow cases. (proposed 2026-12-03; OPEN-QUESTIONS.md)
+
+27. **Should a hook's standing text outrank the brief a helper was given?** The brief wins. (proposed 2026-12-03; OPEN-QUESTIONS.md)
+
 ## Superseded
