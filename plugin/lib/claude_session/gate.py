@@ -32,8 +32,8 @@ of them may run nothing, and `gate publish` proves a check only where the list i
 empty. A job's environment is its caller's less its secrets (gs1-gate-env): `enqueue` and
 `_requeue` write no name that reads as a secret's and no value of a known token's shape
 (`withheld`), the entry's `withheld` lists the names, and the job runs without them, so no file
-of the state root holds one. An older plugin's entry runs as it was written. `show` is
-`gate show`, one entry with the names of its environment and no value.
+of the state root holds one of the environment; a command's own words are kept as typed. An older plugin's entry runs as it was written. `show` is
+`gate show`, one entry with the names of its environment and none of its values.
 
 A result follows the chain (packet nw2-chain-inbox, design/31 items 8 to 12). `enqueue` writes
 `chain` on every entry (`chain_for`): the chain's name where the caller is a chain's sitting or

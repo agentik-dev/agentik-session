@@ -2341,7 +2341,7 @@ def cmd_gate(args) -> int:
     guide's rule: exit codes report the task, not the content), the job's code with
     --strict (packet FW2), 1 past --timeout; `land` exits the landing's code (packet FW4c);
     `publish` pushes main's proven head in this process (packet land5-publish, publish.py);
-    `show` prints one entry, its environment's names and no value (gs1-gate-env);
+    `show` prints one entry, the names and no value of its environment (gs1-gate-env);
     `status --repo PATH` lists that folder's jobs and every result kept for it, each with its
     head, a read that exits 0 (packet rw3-gate-repo); `serve` is the runner, internal."""
     from pathlib import Path
@@ -3245,8 +3245,9 @@ def build_parser() -> argparse.ArgumentParser:
     gd = gsub.add_parser("drop", help="take a queued gate job out, its result exit 130 and its "
                                        "line 'dropped'; a running job is not touched (exit 1)")
     gd.add_argument("id")
-    gs = gsub.add_parser("show", help="print one queued or running entry as JSON, its "
-                                      "environment's names and no value; a done job's result")
+    gs = gsub.add_parser("show", help="print one queued or running entry as JSON, the names "
+                                      "and no value of the environment; a command's own "
+                                      "words are kept; a done job's result")
     gs.add_argument("id")
     gw = gsub.add_parser("wait", help="wait for a gate's result and print its line")
     gw.add_argument("id", nargs="?")

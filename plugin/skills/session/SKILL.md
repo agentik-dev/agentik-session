@@ -311,7 +311,7 @@ agentik-session gate run <repo> [--lock PATH] -- <command>   # queue a gate; pri
 agentik-session gate run <repo> --priority -- <command>   # picked before its repo's unmarked entries (a landing is marked); an entry queued an hour ago still goes first
 agentik-session gate run <worktree> --light -- <command>   # a stamp or a lint, walled at 120 s: runs beside its repo's job of another worktree, never under its own worktree's; refused with --check or a --wall over 120
 agentik-session gate drop <id>   # a queued job out: its result exit 130, its line `dropped`; a running one is not touched (exit 1); a done one prints its line; an unknown id exits 2
-agentik-session gate show <id>   # one queued or running entry as JSON: its environment's names and no value, what was `withheld`, its folder's head now; a done job's result; an unknown id exits 2
+agentik-session gate show <id>   # one queued or running entry as JSON: its environment's names and no value of it (the command as typed), what was `withheld`, its folder's head now; a done job's result; an unknown id exits 2
 agentik-session gate wait <id> --timeout <s>   # its result line; run it in a background Bash
 agentik-session gate wait <id> --strict        # the same, exiting the job's code
 agentik-session gate wait --chain [--timeout <s>]   # under a chain: wake on the chain's next result line (0), 2 with none open, 1 past the timeout; a job of the chain reaches its live sitting, the successor after a close
