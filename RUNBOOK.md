@@ -1004,7 +1004,9 @@ agentik session gate status                       # running, queued, the last fi
   `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `MAKEFLAGS`, `MFLAGS`, `GNUMAKEFLAGS`, `MAKEFILES`,
   `MAKELEVEL` or a name a pattern of `gate.check_drop` matches (by default the names
   that differ by session or by process), its record `<state>/gate/<id>/check.json`,
-  which digests each name that reached the check and holds no value. A landing then
+  which digests each name that reached the check and holds no value. What an entry
+  withholds is read by neither side of the proof, so a token in the caller voids nothing,
+  nor does a record from before the withholding that digests one. A landing then
   takes the newest record of the readied head's tree, of a `--check` job or a landing,
   where it is green, clean, not cut, of that head (or one the landing's own commits
   follow), in the branch's own worktree, with main where the landing reads it, the same

@@ -1436,10 +1436,12 @@ def dropped(name, drop):
 
 
 def bare_env(drop=()):
-    """This process's environment less the eight names, the fresh mark and each name `drop`
-    matches; the gate's job mark is kept, since a check's own `gate run` reads it."""
+    """This process's environment less the eight names, the fresh mark, each name `drop`
+    matches and what an entry withholds (`gate.withheld`, gs1-gate-env), so a caller with a
+    token set reads what its job read; the gate's job mark is kept, since a check's own `gate
+    run` reads it."""
     from . import gate
-    return {k: v for k, v in os.environ.items()
+    return {k: v for k, v in gate.split_env(os.environ)[0].items()
             if k not in DROPPED and k != FRESH and (k == gate.JOB_MARK or not dropped(k, drop))}
 
 
@@ -1458,13 +1460,24 @@ def env_digest(env):
             for k, v in sorted(env.items()) if k != gate.JOB_MARK and k not in gate.GRANT_ENV}
 
 
-def env_differs(was, now):
+def held_digest():
+    """`env_digest` of what `bare_env` withholds from this process's environment, for
+    `env_differs` alone; no file is given it."""
+    from . import gate
+    return env_digest({k: v for k, v in os.environ.items() if gate.withheld(k, v)})
+
+
+def env_differs(was, now, held=None):
     """The first name, in sorted order, whose digest differs between two `env_digest`s, a
     name set in one alone counted; None where they are equal. The grant's names are not
-    compared (hw6 B5), so a record written before them still proves its tree."""
+    compared (hw6 B5), so a record written before them still proves its tree. Nor is what a
+    record from before gs1-gate-env (G3) holds of the withheld: a name withheld by its name,
+    or one that `held`, `held_digest()`, holds with the record's own digest."""
     from . import gate
+    held = held or {}
     return next((k for k in sorted(set(was) | set(now))
-                 if k not in gate.GRANT_ENV and was.get(k) != now.get(k)), None)
+                 if k not in gate.GRANT_ENV and not gate.withheld(k)
+                 and was.get(k) != now.get(k, held.get(k))), None)
 
 
 def index_marks(tree):
@@ -1720,7 +1733,7 @@ def kept_check(root, repo, tree, branch, given, head, ours, main=True):
     was = rec.get("env")
     if not isinstance(was, dict):
         return None, "%s holds no environment" % gid
-    name = env_differs(was, env_digest(check_env(tree, drop)))
+    name = env_differs(was, env_digest(check_env(tree, drop)), held_digest())
     if name is not None:
         return None, "environment: %s differs" % name
     ended = rec.get("ended")

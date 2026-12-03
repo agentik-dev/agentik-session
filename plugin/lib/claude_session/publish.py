@@ -57,7 +57,7 @@ newer record of the tree, red or with no exit yet, decides. It proves S where it
 `cut` null, `clean` true, `ended` inside `check_age` of now (`land.check_config`), and S is its
 `head`; its job's result holds
 `make_env` empty; its `env` equals, name for name, `land.env_digest(land.check_env(<its
-worktree>, drop))` in this process; and no newer red voids it: `land.newer_red` with its id,
+worktree>, drop))` in this process, `land.env_differs`'s exceptions aside; and no newer red voids it: `land.newer_red` with its id,
 its key, its worktree, S's tree and that worktree's branch, as a kept check reads it, nor a
 newer result whose exit is not 0 of a `make check` (the form above) or a `--check` job in any
 folder whose own `tree` is S's or whose head's tree, read here, is. A merge of the record's
@@ -317,7 +317,8 @@ def record_proves(root, repo, s):
         doc = gate._load(gate.result_path(root, gid))
         if doc is None or not _zero(doc.get("exit")) or doc.get("make_env") != []:
             return None
-        if land.env_differs(env, land.env_digest(land.check_env(where, drop))) is not None:
+        if land.env_differs(env, land.env_digest(land.check_env(where, drop)),
+                            land.held_digest()) is not None:
             return None
         if land.newer_red(root, gid, key, where, want, gate._branch(where) or "") \
                 or main_red(root, gid, repo, s, want):
