@@ -121,7 +121,7 @@ def test_r2_near_misses_prove_nothing(c, case):
             "one car": {"command": cmd[:-6] + cmd[-3:], "head": c.sha("main~1")},
             }.get(case, over)
     train_result(c, m0, shas, s, text, **over)
-    rc, out, err = c.publish(str(c.repo))
+    rc, out, err = c.publish("--dry-run", str(c.repo))
     assert (rc, out) == (1, line(c, "red proof exit 1")), err
     assert "the train" not in err
 

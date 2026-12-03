@@ -2432,6 +2432,9 @@ def cmd_gate(args) -> int:
         return 0
     if verb == "publish":
         from . import publish
+        if args.in_job:                                   # pp1 R2: publish's check job
+            return publish.check_job(list(args.repos) if not (args.dry_run or args.install)
+                                     else [], root, env.get(gate.JOB_MARK))
         return publish.main(list(args.repos), root, env, dry=args.dry_run, install=args.install)
     if verb == "status" and args.chain is not None:
         if args.json:                                  # brief 2, R5: as `wait --chain` refuses
@@ -3365,6 +3368,7 @@ def build_parser() -> argparse.ArgumentParser:
     gp.add_argument("--install", action="store_true",
                     help="then, after an ok line, install what was pushed: the plugin its "
                          "plugin.json names and its make install; held while a run is live")
+    gp.add_argument("--in-job", action="store_true", help=argparse.SUPPRESS)  # pp1 R2
     gs = gsub.add_parser("status", help="what runs, what waits, the last five done")
     gs.add_argument("--json", action="store_true")
     gs.add_argument("--chain", nargs="?", const="", metavar="NAME",

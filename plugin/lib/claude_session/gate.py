@@ -101,6 +101,7 @@ MORE_REPO = "{n} more: agentik session gate status --repo {path} --json"
 LAND_JOB = ("gate", "land", "--in-job")     # a landing's job, then repo, branch, sha, merge
 TRAIN_JOB = ("gate", "train", "--in-job")   # a train's job, then repo and the triples (sq2a)
 CHECK_JOB = ("gate", "run", "--check", "--in-job")    # a kept check's job, then its worktree
+PUBLISH_CHECK = ("gate", "publish", "--in-job")       # pp1 R2: publish's check, then repo, sha
 ENTRY_KEYS = ("id", "repo", "command", "env", "locks", "wall", "label", "caller", "queued",
               "key", "key_name", "chain")
 RESULT_KEYS = ("id", "repo", "command", "exit", "started", "ended", "seconds", "log",
@@ -590,6 +591,22 @@ def check_worktree(command) -> str | None:
     return where if isinstance(where, str) and where else None
 
 
+def publish_check(command) -> tuple[str, str] | None:
+    """(repo, sha) of the check `gate publish` queues where nothing proves main's head (packet
+    pp1-publish-proof, R2): a runner's argv, then `gate publish --in-job`, the repo and a full
+    sha; else None."""
+    n = len(self_argv())
+    if not isinstance(command, list) or len(command) != n + len(PUBLISH_CHECK) + 2:
+        return None
+    if not _runner_argv(command[:n]) or tuple(command[n:n + len(PUBLISH_CHECK)]) != PUBLISH_CHECK:
+        return None
+    repo, sha = command[-2:]
+    if not (isinstance(repo, str) and repo and isinstance(sha, str)
+            and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha)):
+        return None
+    return repo, sha
+
+
 def _dirty(repo: str) -> int | None:
     """The count of lines of `git -C <repo> --no-optional-locks -c core.fsmonitor=false status
     --porcelain --untracked-files=all`, run as `_head` runs git: no `GIT_*` from the caller,
@@ -1036,6 +1053,7 @@ def _check_like(command) -> bool:
     """Fix 1, A3: a check job's, a landing's or a train's command, each a `make check` of its
     repo (sq2a R11)."""
     return isinstance(command, list) and (check_worktree(command) is not None
+                                          or publish_check(command) is not None
                                           or land_branch(command) is not None
                                           or train_branches(command) is not None)
 
@@ -2475,6 +2493,8 @@ def command_kind(command) -> str:
         return "gate land"
     if any(tuple(argv[i:i + 4]) == CHECK_JOB for i in range(len(argv) - 3)):
         return "make check"         # nw5 R3: it is that run, and shares its estimate
+    if publish_check(command) is not None:
+        return "make check"         # pp1 R2: publish's check is that run too
     for words in _simple_commands(argv) or ():
         while words and (_ASSIGN.match(words[0]) or words[0] in _PREFIXES):
             words = words[1:]

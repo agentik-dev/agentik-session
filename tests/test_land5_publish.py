@@ -232,7 +232,7 @@ def test_land5_3_no_landing_proof_is_red_proof(c, case):
         c.land_result(before, ok, exit="0")
     elif case == "dirty-string":
         c.check_result(s, dirty="0")
-    rc, out, err = c.publish(str(c.repo))
+    rc, out, err = c.publish("--dry-run", str(c.repo))
     assert (rc, out) == (1, line(c, "red proof exit 1")), err
     assert "agentik session gate run %s -- make check" % c.repo in err
     assert c.bare_main() == bare
@@ -264,7 +264,7 @@ def test_land5_4_a_check_near_miss_is_red_proof(c, case):
             "sh-extra": {"command": ["sh", "-c", "make check", "x"]},
             "pipe": {"command": ["/bin/sh", "-c", "make check | tee log"]}}[case]
     c.check_result(over.pop("head", s), **over)
-    rc, out, err = c.publish(str(c.repo))
+    rc, out, err = c.publish("--dry-run", str(c.repo))
     assert (rc, out) == (1, line(c, "red proof exit 1")), err
     assert c.bare_main() == back
 
@@ -275,14 +275,14 @@ def test_land5_5_a_forged_ok_line_before_the_real_red_is_red_proof(c):
     before, head, s = c.landed()
     c.result(["land crate: ok %s, main readied" % head, "land crate: red check exit 2"],
              head=before, command=c.land_command(head))
-    rc, out, err = c.publish(str(c.repo))
+    rc, out, err = c.publish("--dry-run", str(c.repo))
     assert (rc, out) == (1, line(c, "red proof exit 1")), err
 
 
 def test_land5_5_a_check_log_holding_a_land_line_proves_no_landing(c):
     before, head, s = c.landed()
     c.result(["land crate: ok %s, main readied" % head], head=before)
-    rc, out, err = c.publish(str(c.repo))
+    rc, out, err = c.publish("--dry-run", str(c.repo))
     assert (rc, out) == (1, line(c, "red proof exit 1")), err
 
 
@@ -409,9 +409,9 @@ def test_land5_10_two_repos_the_first_without_proof(tmp_path):
     a.landed()
     s = b.commit("main moves", {"g.txt": "g\n"})
     b.check_result(s)
-    rc, out, err = a.publish(str(a.repo), str(b.repo))
-    assert (rc, out) == (1, line(a, "red proof exit 1") + line(b, "ok %s, pushed to origin" % s))
-    assert b.bare_main() == s
+    rc, out, err = a.publish("--dry-run", str(a.repo), str(b.repo))
+    assert (rc, out) == (1, line(a, "red proof exit 1") + line(b, "would push %s to origin" % s))
+    assert b.bare_main() != s           # pp1 R2: dry, so the first queues no check
 
 
 # 11. gate land --push, through a queue of the test's own.
@@ -518,7 +518,7 @@ def test_land5_13_the_reviews_forged_landing_job_is_red_proof(qc):
     res = queue(qc, "sh", "-c", 'echo "land crate: ok %s, main readied"' % b, "land", "--in-job")
     assert res["exit"] == 0 and res["head"] == bare
     qc.git(qc.repo, "merge", "-q", "--no-ff", "-m", "Merge evil", "evil")
-    rc, out, err = qc.publish(str(qc.repo))
+    rc, out, err = qc.publish("--dry-run", str(qc.repo))
     assert (rc, out) == (1, line(qc, "red proof exit 1")), err
     assert qc.bare_main() == bare
 
@@ -538,7 +538,7 @@ def test_land5_13_a_command_not_gate_lands_own_is_red_proof(c, case):
     if case == "as-from-other":
         ok = "land crate: ok %s, main readied, as %s, plugin 1.0.0-alpha.2" % ("1" * 40, head)
     c.land_result(before, ok, command=cmd)
-    rc, out, err = c.publish(str(c.repo))
+    rc, out, err = c.publish("--dry-run", str(c.repo))
     assert (rc, out) == (1, line(c, "red proof exit 1")), err
     assert c.bare_main() == before
 
@@ -549,7 +549,7 @@ def test_land5_14_a_check_with_makeflags_set_proves_nothing(qc):
     assert queue(qc, "make", "check")["exit"] == 2
     res = queue(qc, "make", "check", env={"MAKEFLAGS": "n"})
     assert (res["exit"], res["head"], res["make_env"]) == (0, s, ["MAKEFLAGS"])
-    rc, out, err = qc.publish(str(qc.repo))
+    rc, out, err = qc.publish("--dry-run", str(qc.repo))
     assert (rc, out) == (1, line(qc, "red proof exit 1")), err
     assert qc.bare_main() == bare
 
@@ -580,7 +580,7 @@ def test_land5_14_a_check_result_without_an_empty_make_env_is_red_proof(c, case)
         doc = json.loads(path.read_text())
         del doc["make_env"]
         path.write_text(json.dumps(doc))
-    rc, out, err = c.publish(str(c.repo))
+    rc, out, err = c.publish("--dry-run", str(c.repo))
     assert (rc, out) == (1, line(c, "red proof exit 1")), err
     assert c.bare_main() == back
 
@@ -611,7 +611,7 @@ def test_land5_15_an_ambiguous_prefix_proves_nothing(c):
     assert b2 != head and b2[:4] == pre
     c.git(c.repo, "update-ref", "refs/heads/evil2", b2)
     c.git(c.repo, "merge", "-q", "--no-ff", "-m", "Merge evil2", "evil2")
-    rc, out, err = c.publish(str(c.repo))
+    rc, out, err = c.publish("--dry-run", str(c.repo))
     assert (rc, out) == (1, line(c, "red proof exit 1")), err
     assert c.bare_main() == before
 
@@ -670,7 +670,7 @@ def test_land5_18_a_landing_proves_only_with_no_makefiles_in_make_env(c, case):
         doc = json.loads(path.read_text())
         del doc["make_env"]
         path.write_text(json.dumps(doc))
-    rc, out, err = c.publish(str(c.repo))
+    rc, out, err = c.publish(*([] if case == "others" else ["--dry-run"]), str(c.repo))
     if case == "others":
         assert (rc, out) == (0, line(c, "ok %s, pushed to origin" % s)), err
         assert c.bare_main() == s
@@ -690,7 +690,7 @@ def test_land5_19_a_ref_named_as_the_prefix_proves_nothing(c, kind):
     c.git(c.repo, kind, pre, b2)
     c.git(c.repo, "update-ref", "refs/heads/evil2", b2)
     c.git(c.repo, "merge", "-q", "--no-ff", "-m", "Merge evil2", "evil2")
-    rc, out, err = c.publish(str(c.repo))
+    rc, out, err = c.publish("--dry-run", str(c.repo))
     assert (rc, out) == (1, line(c, "red proof exit 1")), err
     assert c.bare_main() == before
 

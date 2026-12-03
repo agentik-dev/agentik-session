@@ -35,9 +35,10 @@ def pub(box, monkeypatch):
     return box
 
 
-def publish_(box):
-    """`gate publish` in its own process, as a main sitting's shell starts it."""
-    p = subprocess.run([sys.executable, str(RUNNER), "gate", "publish", str(box.path)],
+def publish_(box, *flags):
+    """`gate publish` in its own process, as a main sitting's shell starts it; a no-proof case
+    with `--dry-run`, which reads the proof alone and queues no check (pp1 R2)."""
+    p = subprocess.run([sys.executable, str(RUNNER), "gate", "publish", *flags, str(box.path)],
                        capture_output=True, text=True, cwd=str(box.tmp), env=dict(os.environ),
                        timeout=100)
     return p.returncode, p.stdout, p.stderr
@@ -79,7 +80,7 @@ def test_p1_merge_a_green_record_never_proves_its_heads_merge(pub):
     assert s != pub.sha
     assert git(pub.path, "rev-parse", s + "^{tree}") == git(pub.path, "rev-parse",
                                                            pub.sha + "^{tree}")
-    rc, out, err = publish_(pub)
+    rc, out, err = publish_(pub, "--dry-run")
     assert rc == 1 and red_proof(pub, out, before), err
 
 
@@ -102,7 +103,7 @@ def test_p2_newest_a_newer_red_record_of_the_tree_in_another_worktree(pub):
     later = pub.check(side)
     pub.rewrite(later, exit=2)
     before, _ = bare_main(pub), forward(pub)
-    rc, out, err = publish_(pub)
+    rc, out, err = publish_(pub, "--dry-run")
     assert rc == 1 and red_proof(pub, out, before), err
 
 
@@ -110,7 +111,7 @@ def test_p2_newest_a_newer_red_result_of_its_worktree(pub):
     pub.check()
     rc, _, _ = run("gate", "run", str(pub.tree), "--", "/bin/sh", "-c", "exit 3")
     before, _ = bare_main(pub), forward(pub)
-    rc, out, err = publish_(pub)
+    rc, out, err = publish_(pub, "--dry-run")
     assert rc == 1 and red_proof(pub, out, before), err
 
 
@@ -122,7 +123,7 @@ def test_p2_newest_a_newer_red_make_check_of_the_main_checkout_on_s(pub):
     pub.flag("red", False)
     red = qout.split()[1]
     assert result(pub, red)["exit"] != 0 and result(pub, red)["head"] == s
-    rc, out, err = publish_(pub)
+    rc, out, err = publish_(pub, "--dry-run")
     assert rc == 1 and red_proof(pub, out, before), err
 
 
@@ -169,7 +170,7 @@ def test_p2_newest_a_newer_red_make_check_of_the_tree_in_a_third_worktree(pub):
     assert result(pub, red)["head"] == other
     before, s = bare_main(pub), forward(pub)
     assert s == pub.sha != other
-    rc, out, err = publish_(pub)
+    rc, out, err = publish_(pub, "--dry-run")
     assert rc == 1 and red_proof(pub, out, before), err
 
 
@@ -184,7 +185,7 @@ def test_p2_newest_a_newer_red_check_job_of_the_main_checkout_with_no_record(pub
     assert result(pub, red)["exit"] != 0 and result(pub, red)["head"] == s
     assert gate.check_worktree(result(pub, red)["command"])
     (gate.entry_dir(pub.root, red) / "check.json").unlink()
-    rc, out, err = publish_(pub)
+    rc, out, err = publish_(pub, "--dry-run")
     assert rc == 1 and red_proof(pub, out, before), err
 
 
@@ -221,7 +222,7 @@ def test_r1_ancestor_a_record_whose_main_is_not_in_its_head(pub):
     assert git(pub.path, "rev-list", "--parents", "-n", "1", s).split()[1:] == [m, pub.sha]
     assert git(pub.path, "rev-parse", s + "^{tree}") == git(pub.path, "rev-parse",
                                                            pub.sha + "^{tree}")
-    rc, out, err = publish_(pub)
+    rc, out, err = publish_(pub, "--dry-run")
     assert rc == 1 and red_proof(pub, out, before), err
 
 
@@ -231,7 +232,7 @@ def test_r2_future_a_record_that_ended_after_now(pub):
     gid = pub.check()
     pub.rewrite(gid, ended=time.time() + 10 ** 7)
     before, _ = bare_main(pub), forward(pub)
-    rc, out, err = publish_(pub)
+    rc, out, err = publish_(pub, "--dry-run")
     assert rc == 1 and red_proof(pub, out, before), err
 
 
@@ -240,7 +241,7 @@ def test_r3_result_a_green_record_whose_job_result_is_red(pub):
     assert pub.record(gid)["exit"] == 0
     gate.result_path(pub.root, gid).write_text(json.dumps({**result(pub, gid), "exit": 1}))
     before, _ = bare_main(pub), forward(pub)
-    rc, out, err = publish_(pub)
+    rc, out, err = publish_(pub, "--dry-run")
     assert rc == 1 and red_proof(pub, out, before), err
 
 
@@ -255,7 +256,7 @@ def test_r5_tree_a_newer_red_of_the_tree_whose_head_is_no_object_here(pub):
                           capture_output=True).returncode != 0
     before, s = bare_main(pub), forward(pub)
     assert result(pub, red)["tree"] == git(pub.path, "rev-parse", s + "^{tree}")
-    rc, out, err = publish_(pub)
+    rc, out, err = publish_(pub, "--dry-run")
     assert rc == 1 and red_proof(pub, out, before), err
 
 
@@ -272,7 +273,7 @@ def test_p1_form(pub, monkeypatch, case):
     else:
         monkeypatch.setenv("SQ4_SET_AFTER_THE_CHECK", "later")
     before, _ = bare_main(pub), forward(pub)
-    rc, out, err = publish_(pub)
+    rc, out, err = publish_(pub, "--dry-run")
     assert rc == 1 and red_proof(pub, out, before), err
 
 
@@ -281,7 +282,7 @@ def test_p1_cut(pub):
     pub.rewrite(gid, cut=gate.CUT_CALLER)
     assert pub.record(gid)["exit"] == 0
     before, _ = bare_main(pub), forward(pub)
-    rc, out, err = publish_(pub)
+    rc, out, err = publish_(pub, "--dry-run")
     assert rc == 1 and red_proof(pub, out, before), err
 
 
@@ -289,7 +290,7 @@ def test_p1_age(pub):
     gid = pub.check()
     pub.rewrite(gid, ended=time.time() - land.check_config()[2] - 60)
     before, _ = bare_main(pub), forward(pub)
-    rc, out, err = publish_(pub)
+    rc, out, err = publish_(pub, "--dry-run")
     assert rc == 1 and red_proof(pub, out, before), err
 
 
@@ -308,7 +309,7 @@ def test_p1_head_bound(pub, form):
         s = merge(pub)
     assert git(pub.path, "rev-parse", s + "^{tree}") == git(pub.path, "rev-parse",
                                                            pub.sha + "^{tree}")
-    rc, out, err = publish_(pub)
+    rc, out, err = publish_(pub, "--dry-run")
     assert rc == 1 and red_proof(pub, out, before), err
 
 
@@ -320,7 +321,7 @@ def test_p1_one_file(pub):
     s = merge(pub)
     assert git(pub.path, "rev-parse", s + "^{tree}") != git(pub.path, "rev-parse",
                                                            pub.sha + "^{tree}")
-    rc, out, err = publish_(pub)
+    rc, out, err = publish_(pub, "--dry-run")
     assert rc == 1 and red_proof(pub, out, before), err
 
 
@@ -350,7 +351,7 @@ def test_p3_check_job(pub):
 
 def test_p3_red(pub):
     before, s = bare_main(pub), forward(pub)
-    rc, out, err = publish_(pub)
+    rc, out, err = publish_(pub, "--dry-run")
     assert (rc, out) == (1, "publish scratch: red proof exit 1\n") and bare_main(pub) == before
     assert err == ("publish-step: no gate result proves %s checked green; on a clean main: "
                    "agentik session gate run %s -- make check, with none of MAKEFLAGS, MFLAGS, "
