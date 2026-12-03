@@ -188,6 +188,7 @@ LISTS = frozenset(("PATH", "MANPATH", "INFOPATH", "FPATH"))     # F5: places, no
 # git's counted pairs: it refuses to start where a counted name is missing.
 GIT_COUNT = "GIT_CONFIG_COUNT"
 GIT_PAIR = re.compile(r"(GIT_CONFIG_(?:KEY|VALUE)_)(0|[1-9][0-9]{0,9})")
+PUSHURL = re.compile(r"remote\..+\.pushurl", re.I | re.A)
 GIT_NUMBER = re.compile(r"[ \t\n\v\f\r]*\+?[0-9]{1,10}")      # a count as git reads one
 
 
@@ -856,14 +857,25 @@ def withheld(name, value=None) -> bool:
     return name not in LISTS and isinstance(value, str) and SECRET_VALUE.search(value) is not None
 
 
+def _push_barrier(env, n) -> bool:
+    """Whether git's config pair `n` in `env` is one `unattended.push_deny` writes: the key
+    `remote.<r>.pushurl`, its ends in any case, the value empty or the refused URL."""
+    from . import unattended
+    key, value = env.get(f"GIT_CONFIG_KEY_{n}"), env.get(f"GIT_CONFIG_VALUE_{n}")
+    return (isinstance(key, str) and value in ("", unattended.DENIED_PUSH_URL)
+            and PUSHURL.fullmatch(key) is not None)
+
+
 def split_env(env) -> tuple[dict, list[str]]:
     """(`env` less what `withheld` names, the names it took out, sorted). Where one of git's
     config pairs (`GIT_PAIR`) loses its key or its value the pair goes, and the counted rest is
     renumbered from 0 in its order, values untouched, so the unattended child's push barrier
     stays; the names taken out are those `env` had. A hole of `env`'s own stays one, and a
-    count that is no number stays as it is (review 1, F1; brief 3, R1)."""
+    count that is no number stays as it is (review 1, F1; brief 3, R1). A pair that is the push
+    barrier's is kept whatever its text looks like (review 2, F1)."""
     out = {k for k, v in env.items() if withheld(k, v)}
     pair = {k: m for k, m in ((k, GIT_PAIR.fullmatch(str(k))) for k in env) if m}
+    out -= {k for k in out if k in pair and _push_barrier(env, pair[k].group(2))}
     lost = {int(pair[k].group(2)) for k in out if k in pair}
     out.update(k for k, m in pair.items() if int(m.group(2)) in lost)
     count, names = env.get(GIT_COUNT), {}

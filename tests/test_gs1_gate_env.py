@@ -489,6 +489,54 @@ def test_r1_the_proof_reads_the_group_as_the_job_did(box, monkeypatch):
     assert caller(HEADER) == (gid, "") and caller(HEADER, PLAIN) == void("KEY_0")
 
 
+REMOTES = ["xox" + "o-hugs-and-kisses", "gh" + "o_streams.and_more_here",
+           "sk-" + "ant-farm-of-many-things", GHP]
+
+
+@pytest.mark.parametrize("remote", ["made", *REMOTES])
+def test_r2f1_the_push_barrier_of_a_remote_named_like_a_token(box, monkeypatch, remote):
+    bare = box.tmp / "bare.git"
+    git(box.tmp, "init", "-q", "--bare", str(bare))
+    git(box.path, "remote", "add", remote, str(bare))
+    for k, v in unattended.push_deny({}, [remote]).items():
+        monkeypatch.setenv(k, v)
+    rc, out, err = run("gate", "run", str(box.path), "--", "git", "push", remote,
+                       "HEAD:refs/heads/probe")
+    assert json.loads(gate.result_path(box.root, out.split()[1]).read_text())["exit"] == 128
+    assert git(box.tmp, "--git-dir", str(bare), "for-each-ref").strip() == ""
+
+
+@pytest.mark.parametrize("key", ["remote.%s.pushurl", "REMOTE.%s.PushURL", "remote.a.%s.b.pushurl"])
+def test_r2f1_the_barriers_pairs_and_no_other_are_kept_whatever_their_text(key):
+    key, denied = key % REMOTES[2], unattended.DENIED_PUSH_URL
+    keep = group((key, ""), (key, denied))
+    assert gate.split_env(keep) == (keep, [])
+    assert gate.split_env(group(HEADER, (key, ""), BY_KEY, (key, denied))) == (keep, names_of(0, 2))
+    for value in ("/made/up", denied + "x", denied.upper(), " ", GHP,
+                  "https" + URL + ":pw" + AT + "a.invalid"):
+        assert gate.split_env(group(PLAIN, (key, value))) == (group(PLAIN), names_of(1))
+    env = group(PLAIN, (key, ""))
+    del env["GIT_CONFIG_VALUE_1"]                       # half a pair is no barrier
+    assert gate.split_env(env) == (group(PLAIN), ["GIT_CONFIG_KEY_1"])
+
+
+@pytest.mark.parametrize("key", [
+    "remote.%s.url", "remote.%s.pushurlx", "xremote.%s.pushurl", "branch.%s.pushurl",
+    "remote.%s.pu\u017fhurl", "remote.%s.pushurl\n", "%s.pushurl"])
+def test_r2f1_another_key_is_read_as_before(key):
+    for value in ("", unattended.DENIED_PUSH_URL):
+        assert gate.split_env(group((key % REMOTES[2], value), PLAIN)) \
+            == (group(PLAIN), names_of(0))
+
+
+def test_r2f1_a_token_as_the_value_under_the_barriers_key_is_withheld():
+    for value in (GHP, "https" + URL + ":pw" + AT + "example.invalid/x"):
+        assert gate.split_env(group(("remote.made.pushurl", value), PLAIN)) \
+            == (group(PLAIN), names_of(0))
+    plain = group(("remote.made.pushurl", "/made/up"))
+    assert gate.split_env(plain) == (plain, [])
+
+
 @pytest.mark.parametrize("value", [
     "smtp" + URL + AT + "ex.invalid:pw-91" + AT + "mail.invalid",
     "x smtps" + URL + AT + "ex.invalid:p" + AT + "w" + AT + "mail.invalid:465/y"])
