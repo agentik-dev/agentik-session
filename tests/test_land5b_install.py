@@ -157,7 +157,7 @@ def test_land5b_2_again_is_already_pushed_and_already_installed(b):
 def test_land5b_3_a_red_proof_installs_nothing(b):
     b.plugin()
     b.c.landed()
-    rc, out, err = b.publish(str(b.c.repo), "--install")
+    rc, out, err = b.publish("--dry-run", str(b.c.repo), "--install")
     assert (rc, out) == (1, line(b.c, "red proof exit 1")), err
     assert b.ran() == []
 
