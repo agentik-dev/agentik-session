@@ -29,7 +29,12 @@ A result's last key, `make_env` (packet land5-publish, review 1 F2), names those
 `MAKEFLAGS`, `MFLAGS`, `GNUMAKEFLAGS` and `MAKEFILES` that are set in the job's environment,
 sorted, `[]` when none, null where the entry's env is no mapping: a `make check` run under one
 of them may run nothing, and `gate publish` proves a check only where the list is there and
-empty. The gate scrubs nothing; a job's environment stays its caller's.
+empty. A job's environment is its caller's less its secrets (gs1-gate-env): `enqueue` and
+`_requeue` write no name that reads as a secret's and no value of a known token's shape
+(`withheld`), the entry's `withheld` lists the names, and the job runs without them, so no file
+of the state root holds one of the environment; a command's own words are kept as typed. An
+older plugin's entry runs as it was written. `show` is `gate show`, one entry with the names of
+its environment and none of its values.
 
 A result follows the chain (packet nw2-chain-inbox, design/31 items 8 to 12). `enqueue` writes
 `chain` on every entry (`chain_for`): the chain's name where the caller is a chain's sitting or
@@ -54,6 +59,7 @@ head tree and holds `publish.record_proves`'s tests (packet sq4-tree-proof).
 
 from __future__ import annotations
 
+import bisect
 import fcntl
 import fnmatch
 import json
@@ -160,6 +166,30 @@ FLAKE, NOT_RERUN = "load", "load, not rerun"
 RECLAIM_WORDS = ("machine", "reclaim", "--run")     # hw10 R1: the reclaim job's last words
 RECLAIM_EVERY = 3600.0                  # hw10 R6: the gate queues no reclaim within this of one
 RECLAIM_READ = 200                      # the newest results R6 reads for the last reclaim
+# gs1-gate-env: what reads as a secret's name, in whole segments between underscores, any case.
+# DB_PASS's and MYSQL_PWD's are there since both are in use; PWD and OLDPWD name a folder.
+SECRET_SEGMENTS = frozenset(("TOKEN", "SECRET", "PASSWORD", "PASSWD", "PASSPHRASE", "CREDENTIAL",
+                             "CREDENTIALS", "APIKEY"))
+SECRET_PAIRS = frozenset((a, "KEY") for a in ("API", "ACCESS", "PRIVATE", "SECRET"))
+SECRET_ENDS = ("_PASS", "MYSQL_PWD")
+SECRET_NAMES = frozenset(("PGPASSWORD", "SSHPASS", "GH_PAT", "NPM_AUTHTOKEN"))   # review 1, O1
+SECRET_START = "OP_SESSION_"
+PLACE_ENDS = ("_FILE", "_PATH", "_DIR", "_SOCK")    # it names a place, not a secret
+# A value's known shapes, whatever its name: GitHub's, Anthropic's, Slack's and AWS's tokens, an
+# age or PEM private key, a URL with a password in it. A token stands after no letter or digit
+# but an escape's (review 1, F9).
+SECRET_VALUE = re.compile(
+    r"(?:(?<![A-Za-z0-9])|(?<=\\[nrt])|(?<=%[0-9A-Fa-f]{2}))"
+    r"(?:gh[pousr]_[A-Za-z0-9_.-]{16}|github_pat_[A-Za-z0-9_]{16}"
+    r"|sk-ant-[A-Za-z0-9_-]{16}|xox[A-Za-z]-[A-Za-z0-9-]{10}|AKIA[A-Z0-9]{16}"
+    r"|AGE-SECRET-KEY-(?:PQ-)?1)|-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY"
+    r"|://[^\s/?#:]*:[^\s/?#]+@")
+LISTS = frozenset(("PATH", "MANPATH", "INFOPATH", "FPATH"))     # F5: places, not read by value
+# git's counted pairs: it refuses to start where a counted name is missing.
+GIT_COUNT = "GIT_CONFIG_COUNT"
+GIT_PAIR = re.compile(r"(GIT_CONFIG_(?:KEY|VALUE)_)(0|[1-9][0-9]{0,9})")
+PUSHURL = re.compile(r"remote\..+\.pushurl", re.I | re.A)
+GIT_NUMBER = re.compile(r"[ \t\n\v\f\r]*\+?[0-9]{1,10}")      # a count as git reads one
 
 
 class GateError(Exception):
@@ -810,6 +840,59 @@ def chain_status_lines(root, name: str, now, alive=_alive) -> list[str]:
     return out
 
 
+def withheld(name, value=None) -> bool:
+    """gs1-gate-env, G1: whether a name and its value are withheld from an entry: a name that
+    reads as a secret's (`SECRET_SEGMENTS`, `SECRET_PAIRS`, `SECRET_ENDS`, `SECRET_NAMES`,
+    `SECRET_START`, or a last segment of `SECRET_SEGMENTS` with digits after it; never one that
+    ends as a place's, `PLACE_ENDS`), or, whatever the name, a value of `SECRET_VALUE`'s
+    shapes (never one of `LISTS`). With no value the name alone is read."""
+    up = str(name).upper()
+    segs = up.split("_")
+    if not up.endswith(PLACE_ENDS) and (
+            not SECRET_SEGMENTS.isdisjoint(segs) or up.endswith(SECRET_ENDS)
+            or up in SECRET_NAMES or up.startswith(SECRET_START)
+            or segs[-1].rstrip("0123456789") in SECRET_SEGMENTS
+            or not SECRET_PAIRS.isdisjoint(zip(segs, segs[1:]))):
+        return True
+    return name not in LISTS and isinstance(value, str) and SECRET_VALUE.search(value) is not None
+
+
+def _push_barrier(env, n) -> bool:
+    """Whether git's config pair `n` in `env` is one `unattended.push_deny` writes: the key
+    `remote.<r>.pushurl`, its ends in any case, the value empty or the refused URL."""
+    from . import unattended
+    key, value = env.get(f"GIT_CONFIG_KEY_{n}"), env.get(f"GIT_CONFIG_VALUE_{n}")
+    return (isinstance(key, str) and value in ("", unattended.DENIED_PUSH_URL)
+            and PUSHURL.fullmatch(key) is not None)
+
+
+def split_env(env) -> tuple[dict, list[str]]:
+    """(`env` less what `withheld` names, the names it took out, sorted). Where one of git's
+    config pairs (`GIT_PAIR`) loses its key or its value the pair goes, and the counted rest is
+    renumbered from 0 in its order, values untouched, so the unattended child's push barrier
+    stays; the names taken out are those `env` had. A hole of `env`'s own stays one, and a
+    count that is no number stays as it is (review 1, F1; brief 3, R1). A pair that is the push
+    barrier's is kept whatever its text looks like (review 2, F1)."""
+    out = {k for k, v in env.items() if withheld(k, v)}
+    pair = {k: m for k, m in ((k, GIT_PAIR.fullmatch(str(k))) for k in env) if m}
+    out -= {k for k in out if k in pair and _push_barrier(env, pair[k].group(2))}
+    lost = {int(pair[k].group(2)) for k in out if k in pair}
+    out.update(k for k, m in pair.items() if int(m.group(2)) in lost)
+    count, names = env.get(GIT_COUNT), {}
+    if GIT_COUNT not in out and isinstance(count, str) and GIT_NUMBER.fullmatch(count):
+        n = int(count)
+        gone = sorted(i for i in lost if i < n)
+        if gone:
+            left = str(n - len(gone))
+            if left == "0":
+                out.add(GIT_COUNT)
+            names = {k: m.group(1) + str(i - bisect.bisect(gone, i)) for k, m in pair.items()
+                     for i in (int(m.group(2)),) if i < n}
+            env = {**env, GIT_COUNT: left}
+    return ({names.get(k, k): v for k, v in env.items() if k not in out},
+            sorted(str(k) for k in out))
+
+
 def _write_entry(root, now, build, unless=None) -> dict:
     """Write the entry `build(id)` makes under flock(gate/queue.lock), the counter taken there,
     and return it; where `unless()`, read under the same lock, gives an entry, that one,
@@ -844,7 +927,8 @@ def enqueue(root, repo, command, env, locks, wall, label, caller, now,
     (hw5 F1, F2), each `true`, after it, and `rerun` (build 2, S1), the `gate run` verb's
     opt-in to one rerun of a load flake, kept as `may_rerun`: no other caller asks for it.
     hw6 B1: the class, `cpu` and `mem_mb` (and `jvm`), after `tree` and `top`, from
-    `job_class`. hw10 R1: `reclaim`, kept as `true` after them, marks the reclaim job; F1:
+    `job_class`. gs1-gate-env, G2: `env` is the caller's less what `withheld` names, and
+    `withheld`, last and only where not empty, the names taken out. hw10 R1: `reclaim`, kept as `true` after them, marks the reclaim job; F1:
     `unless`, read under the queue's lock, is `_write_entry`'s."""
     real = os.path.realpath(str(repo))
     if not os.path.isdir(real):
@@ -860,9 +944,10 @@ def enqueue(root, repo, command, env, locks, wall, label, caller, now,
     key = repo_key(real)                # outside the queue's lock: git may take its time
     top = top_level(real)               # build 2, S3: kept only where it is not `real`
     cls = job_class(root, real, command, classes, cpu, mem_mb, jvm, light)
+    kept, names = split_env(env)
 
     def build(gid):
-        entry = {"id": gid, "repo": real, "command": list(command), "env": dict(env),
+        entry = {"id": gid, "repo": real, "command": list(command), "env": kept,
                  "locks": [lock_path(p) for p in locks], "wall": wall,
                  "label": label or "", "caller": caller, "queued": now, "key": key,
                  "key_name": os.path.basename(real),
@@ -874,19 +959,34 @@ def enqueue(root, repo, command, env, locks, wall, label, caller, now,
         entry.update(cls)
         entry.update({k: True for k, on in (("priority", priority), ("light", light),
                                             ("may_rerun", rerun), ("reclaim", reclaim)) if on})
+        if names:
+            entry["withheld"] = names
         return entry
     return _write_entry(root, now, build, unless)
 
 
+def _withheld_names(e: dict) -> list[str]:
+    """The names an entry says were withheld; [] for an older one."""
+    names = e.get("withheld")
+    return sorted(n for n in names if isinstance(n, str)) if isinstance(names, list) else []
+
+
 def _requeue(root, e: dict, now) -> dict:
     """hw5 F3: the rerun of flake `e`, the same command for the same chain or session, marked
-    `rerun_of` its id and `flaked` at `now`."""
+    `rerun_of` its id and `flaked` at `now`. gs1-gate-env, G2: its `env` is withheld from as
+    `enqueue`'s is, since an older plugin's entry may hold a value."""
     def build(gid):
         entry = {k: e.get(k) for k in ENTRY_KEYS}
         entry.update({"id": gid, "queued": now})
         entry.update({k: e[k] for k in ("tree", "top", *CLASS_KEYS, "jvm", "priority", "light")
                       if k in e})
         entry.update({"rerun_of": e["id"], "flaked": now})
+        names = set(_withheld_names(e))
+        if isinstance(entry["env"], dict):
+            entry["env"], more = split_env(entry["env"])
+            names.update(more)
+        if names:
+            entry["withheld"] = sorted(names)
         return entry
     return _write_entry(root, now, build)
 
@@ -2560,6 +2660,24 @@ def drop(root, gid: str, fx: Fx | None = None, alive=_alive) -> tuple[int, str]:
         return 0, out
     finally:
         fh.close()
+
+
+def show(root, gid: str) -> dict | None:
+    """gs1-gate-env, G4, `gate show <id>`: a queued or running entry's keys but `env`, then
+    `env_names`, `withheld`, and `head`, read now in its folder; a done job's result; None for
+    an id the gate does not know. No value of an environment is in it. A read."""
+    if not isinstance(gid, str) or not ID.match(gid):
+        return None
+    r = _load(result_path(root, gid))
+    e = None if r is not None else _load(_queue(root) / f"{gid}.json")
+    if e is None:
+        r = r or _load(result_path(root, gid))              # it ended between the two reads
+        return None if r is None else {k: v for k, v in r.items() if k != "env"}
+    env, repo = e.get("env"), e.get("repo")
+    return {**{k: v for k, v in e.items() if k not in ("env", "withheld")},
+            "env_names": sorted(env) if isinstance(env, dict) else [],
+            "withheld": _withheld_names(e),
+            "head": _head(repo) if isinstance(repo, str) and os.path.isabs(repo) else None}
 
 
 def _wait_text(why) -> str | None:

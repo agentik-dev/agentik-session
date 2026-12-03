@@ -2355,6 +2355,7 @@ def cmd_gate(args) -> int:
     guide's rule: exit codes report the task, not the content), the job's code with
     --strict (packet FW2), 1 past --timeout; `land` exits the landing's code (packet FW4c);
     `publish` pushes main's proven head in this process (packet land5-publish, publish.py);
+    `show` prints one entry, the names and no value of its environment (gs1-gate-env);
     `status --repo PATH` lists that folder's jobs and every result kept for it, each with its
     head, a read that exits 0 (packet rw3-gate-repo); `serve` is the runner, internal."""
     from pathlib import Path
@@ -2387,6 +2388,13 @@ def cmd_gate(args) -> int:
             _die(text, 2)
         print(text, flush=True)
         return rc
+    if verb == "show":                                    # gs1-gate-env, G4
+        doc = gate.show(root, args.id)
+        if doc is None:
+            _die(f"gate show: no gate {args.id[:40]!r} under {gate.gate_dir(root)}; "
+                 "agentik session gate status lists them", 2)
+        print(json.dumps(doc, indent=2), flush=True)
+        return 0
     if verb == "publish":
         from . import publish
         return publish.main(list(args.repos), root, env, dry=args.dry_run, install=args.install)
@@ -3211,7 +3219,7 @@ def build_parser() -> argparse.ArgumentParser:
                                       "ceiling, its result to the caller; publish, and land "
                                       "--push, push main's head a gate result proves green")
     gsub = gt.add_subparsers(dest="gate_verb", required=True,
-                             metavar="run|drop|wait|status|land|train|publish")
+                             metavar="run|drop|show|wait|status|land|train|publish")
     gr = gsub.add_parser("run", help="queue a gate command in a repo and print its id")
     gr.add_argument("repo", help="the repo the command runs in")
     gr.add_argument("--session", metavar="SID",
@@ -3251,6 +3259,10 @@ def build_parser() -> argparse.ArgumentParser:
     gd = gsub.add_parser("drop", help="take a queued gate job out, its result exit 130 and its "
                                        "line 'dropped'; a running job is not touched (exit 1)")
     gd.add_argument("id")
+    gs = gsub.add_parser("show", help="print one queued or running entry as JSON, the names "
+                                      "and no value of the environment; a command's own "
+                                      "words are kept; a done job's result")
+    gs.add_argument("id")
     gw = gsub.add_parser("wait", help="wait for a gate's result and print its line")
     gw.add_argument("id", nargs="?")
     gw.add_argument("--chain", action="store_true",

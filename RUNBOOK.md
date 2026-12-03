@@ -952,7 +952,7 @@ SessionEnd adds three keys to the ledger's row, null when the session has none. 
 A full gate can take an hour behind one lock (the TLC lock is a directory with
 a pid file). `agentik session gate` queues gate commands per state root, so
 one queue per Mac unless `XDG_STATE_HOME` differs, each in its repo as argv
-under the environment `run` saw. One runs per key, and a one-minute gate of one
+under the environment `run` saw less its secrets. One runs per key, and a one-minute gate of one
 repo does not wait behind a long gate of another.
 
 ```bash
@@ -962,7 +962,29 @@ agentik session gate run . --lock <tlc-lock-dir> --label "land s38" -- make chec
 agentik session gate wait <id> --timeout 6000     # in a background Bash
 agentik session gate wait <id> --strict           # the same line, exiting the job's code
 agentik session gate status                       # running, queued, the last five done, the runner
+agentik session gate show <id>                    # one entry as JSON, its environment's names and no value
 ```
+
+- An entry holds no secret (gs1-gate-env). `gate run` and every other verb that
+  queues withhold a name that reads as a secret's (whole segments `TOKEN`,
+  `SECRET`, `PASSWORD`, `PASSWD`, `PASSPHRASE`, `CREDENTIAL`, `CREDENTIALS`,
+  `APIKEY`, the pairs `API_KEY`, `ACCESS_KEY`, `PRIVATE_KEY`, `SECRET_KEY`, the
+  ends `_PASS` and `MYSQL_PWD`, a last segment of the listed words with digits after it
+  (`GH_TOKEN2`), the names `PGPASSWORD`, `SSHPASS`, `GH_PAT`, `NPM_AUTHTOKEN` and
+  `OP_SESSION_*`, any case; never a name that ends in `_FILE`,
+  `_PATH`, `_DIR` or `_SOCK`) and a value of a known shape, whatever its name but
+  `PATH`, `MANPATH`, `INFOPATH` and `FPATH` (a
+  GitHub, Anthropic, Slack or AWS token, an age or PEM private key, a URL with a
+  password). The job runs without them, so a command that needs `GH_TOKEN` fails
+  in its own tool's words. Where git's `GIT_CONFIG_KEY_<n>` or `GIT_CONFIG_VALUE_<n>` is
+  withheld, that pair goes and the rest are renumbered, with `GIT_CONFIG_COUNT` the number
+  left, so an unattended child's push barrier reaches its jobs. A command's own words are
+  kept as typed: put no secret there.
+- `gate show <id>` prints a queued or running entry: every key but `env`, then
+  `env_names`, `withheld` (the names taken out, `[]` for an older plugin's entry)
+  and `head`, read now in the entry's folder, null where unread. A done job prints
+  its result; an id the gate does not know exits 2. It writes nothing and starts
+  no runner.
 
 - The caller is `--session SID`, else `$CLAUDE_CODE_SESSION_ID`, else none.
   Its result reaches that session two ways: `gate wait <id>` in a background
@@ -1010,7 +1032,9 @@ agentik session gate status                       # running, queued, the last fi
   `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `MAKEFLAGS`, `MFLAGS`, `GNUMAKEFLAGS`, `MAKEFILES`,
   `MAKELEVEL` or a name a pattern of `gate.check_drop` matches (by default the names
   that differ by session or by process), its record `<state>/gate/<id>/check.json`,
-  which digests each name that reached the check and holds no value. A landing then
+  which digests each name that reached the check and holds no value. What an entry
+  withholds is read by neither side of the proof, so a token in the caller voids nothing,
+  nor does a record from before the withholding that digests one. A landing then
   takes the newest record of the readied head's tree, of a `--check` job or a landing,
   where it is green, clean, not cut, of that head (or one the landing's own commits
   follow), in the branch's own worktree, with main where the landing reads it, the same
