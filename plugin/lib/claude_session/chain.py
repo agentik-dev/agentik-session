@@ -610,7 +610,7 @@ class Rejoin:
 
     def open_in(self, effects) -> str | None:
         """No process has the sitting open: the live processes' records, then the process list,
-        where this process and its ancestors are passed over in a line that says `--rejoin`.
+        where this process and its ancestors are passed over by their ids.
         Claude Code refuses no second resume, so a list that cannot be read refuses."""
         for pid in openers(self.sdir):
             return f"process {pid} has the sitting open; exit it first"
@@ -623,7 +623,7 @@ class Rejoin:
             mine.add(up)
             up = parent.get(up)
         for pid, _, line in rows:
-            if self.sid in line and not (pid in mine and "--rejoin" in line):
+            if self.sid in line and pid not in mine:
                 return f"process {pid} names the sitting on its command line; exit it first"
         return None
 
