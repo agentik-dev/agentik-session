@@ -2617,6 +2617,24 @@ def drop(root, gid: str, fx: Fx | None = None, alive=_alive) -> tuple[int, str]:
         fh.close()
 
 
+def show(root, gid: str) -> dict | None:
+    """gs1-gate-env, G4, `gate show <id>`: a queued or running entry's keys but `env`, then
+    `env_names`, `withheld`, and `head`, read now in its folder; a done job's result; None for
+    an id the gate does not know. No value of an environment is in it. A read."""
+    if not isinstance(gid, str) or not ID.match(gid):
+        return None
+    r = _load(result_path(root, gid))
+    e = None if r is not None else _load(_queue(root) / f"{gid}.json")
+    if e is None:
+        r = r or _load(result_path(root, gid))              # it ended between the two reads
+        return None if r is None else {k: v for k, v in r.items() if k != "env"}
+    env, repo = e.get("env"), e.get("repo")
+    return {**{k: v for k, v in e.items() if k not in ("env", "withheld")},
+            "env_names": sorted(env) if isinstance(env, dict) else [],
+            "withheld": _withheld_names(e),
+            "head": _head(repo) if isinstance(repo, str) and os.path.isabs(repo) else None}
+
+
 def _wait_text(why) -> str | None:
     if why is None:
         return None

@@ -946,7 +946,7 @@ SessionEnd adds three keys to the ledger's row, null when the session has none. 
 A full gate can take an hour behind one lock (the TLC lock is a directory with
 a pid file). `agentik session gate` queues gate commands per state root, so
 one queue per Mac unless `XDG_STATE_HOME` differs, each in its repo as argv
-under the environment `run` saw. One runs per key, and a one-minute gate of one
+under the environment `run` saw less its secrets. One runs per key, and a one-minute gate of one
 repo does not wait behind a long gate of another.
 
 ```bash
@@ -956,7 +956,24 @@ agentik session gate run . --lock <tlc-lock-dir> --label "land s38" -- make chec
 agentik session gate wait <id> --timeout 6000     # in a background Bash
 agentik session gate wait <id> --strict           # the same line, exiting the job's code
 agentik session gate status                       # running, queued, the last five done, the runner
+agentik session gate show <id>                    # one entry as JSON, its environment's names and no value
 ```
+
+- An entry holds no secret (gs1-gate-env). `gate run` and every other verb that
+  queues withhold a name that reads as a secret's (whole segments `TOKEN`,
+  `SECRET`, `PASSWORD`, `PASSWD`, `PASSPHRASE`, `CREDENTIAL`, `CREDENTIALS`,
+  `APIKEY`, the pairs `API_KEY`, `ACCESS_KEY`, `PRIVATE_KEY`, `SECRET_KEY`, the
+  ends `_PASS` and `MYSQL_PWD`, any case; never a name that ends in `_FILE`,
+  `_PATH`, `_DIR` or `_SOCK`) and a value of a known shape, whatever its name (a
+  GitHub, Anthropic, Slack or AWS token, an age or PEM private key, a URL with a
+  password). The job runs without them, so a command that needs `GH_TOKEN` fails
+  in its own tool's words. A command's own words are kept as typed: put no secret
+  there.
+- `gate show <id>` prints a queued or running entry: every key but `env`, then
+  `env_names`, `withheld` (the names taken out, `[]` for an older plugin's entry)
+  and `head`, read now in the entry's folder, null where unread. A done job prints
+  its result; an id the gate does not know exits 2. It writes nothing and starts
+  no runner.
 
 - The caller is `--session SID`, else `$CLAUDE_CODE_SESSION_ID`, else none.
   Its result reaches that session two ways: `gate wait <id>` in a background
