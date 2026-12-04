@@ -3512,7 +3512,7 @@ def _all_in(sdir: Path, ats=()) -> str:
     return "ALL IN: none out" + _jobs_clause(sdir)
 
 
-BURST_LINE = 0.25      # bs4b C1: `burst.line`'s shipped value, for a resolved.json without it
+BURST_LINE = 0.5       # bs4b C1, bl1 B1: `burst.line`'s shipped value, for a resolved.json without it
 # bs4c R1: the seconds a job holds that CHECKPOINT: a notice inside a turn clears no record.
 BURST_JOB_S = 5400
 # bs5 W1: the burst's CHECKPOINT names its trigger, `burst.line` times 100 as %g prints it.

@@ -10,7 +10,7 @@ T = NOW.timestamp()
 
 @pytest.mark.parametrize("turn", ["prompt", "stop"])
 def test_held_then_whole_at_the_job_s_own_notice(turn, launched, monkeypatch):
-    sdir, m = _state(30.0)
+    sdir, m = _state(55.0)                  # bl1: past the shipped half
     _job("job-1", NOW - 10 * M)
     want, real = _said(sdir, m, {"session_id": SID}), hooks._speaking
     monkeypatch.setattr(hooks, "_speaking", lambda *a: (sdir / "spoke").write_text("x") and real(*a))
@@ -29,7 +29,7 @@ def test_held_then_whole_at_the_job_s_own_notice(turn, launched, monkeypatch):
     ({"at": float("nan")}, 0), ({"at": T - 600}, 1), ({"at": T - 5399}, 1), ({"at": T + 60}, 1)])
 def test_which_record_holds_and_the_80_line_is_said(rec, held, tmp_path, launched, monkeypatch):
     monkeypatch.setattr(hooks, "time", types.SimpleNamespace(**{**vars(time), "time": lambda: T}))
-    sdir, m = _state(30.0)
+    sdir, m = _state(55.0)                  # bl1: past the shipped half
     store._write_private(sdir / hooks.JOBS / "job-1", json.dumps(rec))
     ctx = _ctx(_prompt())
     assert "ALL IN" in ctx and ctx.endswith(")" if held else "\n\n" + _said(sdir, m, {})), ctx

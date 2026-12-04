@@ -115,7 +115,7 @@ A repo that always orchestrates names this in `.claude/agentik/config.local.yaml
 
 - After each tool call, the PostToolUse hook reads the transcript's new lines and writes `meter.json` (the used share of the context and turn ceilings). It re-picks the window, checking the engine first, and records `window_source` and `limits_source`.
 - Zones follow whichever share is larger: clear from 0%, notice at 80%, wind-down at 90%, reserve at 92%, exhausted at 100%.
-- `CHECKPOINT: ...` fires at the profile's `checkpoint_at` (80%), then every tenth tool after that: bring the charter current, commit, run `agentik session checkpoint`. Under `agentik session run`, a burst's `ALL IN` past `burst.line` (25% of context) triggers it too.
+- `CHECKPOINT: ...` fires at the profile's `checkpoint_at` (80%), then every tenth tool after that: bring the charter current, commit, run `agentik session checkpoint`. Under `agentik session run`, a burst's `ALL IN` past `burst.line` (50% of context) triggers it too.
 - `EXIT: ...` fires at 100%: land the act in flight, then exit.
 - A RESPAWN close is the sitting's last act, carried out by Bash: `agentik-session checkpoint --respawn --charter <file>` reads only the charter's `## Next act` section. If its first line does not open on `RESPAWN`, the command exits 2 and writes nothing; otherwise it checkpoints, writes `sessions/<session_id>/respawn.json`, and ends the turn. `--state <s>` hands the successor a checked state file. PostToolUse confirms the mark only for the main thread's own Bash calls.
 - `respawn` (`cap: 40`, `floor: 600`, `settle: 60`) holds a chain's guards, and it layers like any other session key.

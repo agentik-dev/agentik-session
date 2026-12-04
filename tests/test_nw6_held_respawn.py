@@ -500,9 +500,10 @@ def test_z5_the_silent_case_is_mains_output_byte_for_byte(case, cli_env, monkeyp
     want["status"] = want["status"].replace("\u00b7 200k;", "\u00b7 200K;")
     # sw1-window-at-start added meter.json's `window_guessed` (W2) and, under a launcher, the
     # burst's line to the percent line (W4); those two texts are added, every other byte is main's
+    # (bl1-burst-half: the shipped burst line is half, so the added text says 50%)
     want["json"] = re.sub(r'(\n  "limits_source": "[^"]*",\n)', r'\1  "window_guessed": false,\n',
                           want["json"], count=1)
     if case != "no-chain":
         want["prompt"] = want["prompt"].replace(
-            "the checkpoint comes at 80%", "the checkpoint comes at 80%, or at a burst's end past 25%")
+            "the checkpoint comes at 80%", "the checkpoint comes at 80%, or at a burst's end past 50%")
     assert _silent(case, cli_env, monkeypatch, record=True) == want
