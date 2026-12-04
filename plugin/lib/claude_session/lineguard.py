@@ -273,11 +273,43 @@ def _shape(command: str):
     return cmds
 
 
-def _absolute(v: str) -> bool:
+def _absolute(v: str, chars=_LIT_WORD) -> bool:
     """R4's VALUE: an absolute literal of `_LIT`, no `..` segment, not the root alone."""
     parts = v.split("/")
-    return (v.startswith("/") and bool(_LIT_WORD.match(v)) and ".." not in parts
+    return (v.startswith("/") and bool(chars.match(v)) and ".." not in parts
             and any(p not in ("", ".") for p in parts))
+
+
+# review 3 F3 (the owner's two examples): a VALUE may also be double-quoted, blanks allowed
+_DQ_VALUE = re.compile(r"[A-Za-z0-9._/@+ -]+\Z")
+_R4_ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(?:'(" + _LIT + r"+)'|\"([^\"]*)\"|(" + _LIT
+                        + r"+))\Z")
+
+
+def _r4_value(word: str):
+    """R4's first command as written: (NAME, VALUE, whether VALUE holds a blank), or None. VALUE
+    is bare or single-quoted and `_absolute`, or (F3) double-quoted, `_absolute` with blanks
+    allowed (so no `$`, backtick, backslash or `~`); NAME is no name the shell reads itself."""
+    m = _R4_ASSIGN.match(word)
+    if m is None or m.group(1) in _SPECIAL or m.group(1).startswith(_SPECIAL_HEADS):
+        return None
+    dq = m.group(3)
+    v = dq if dq is not None else m.group(2) or m.group(4)
+    if not _absolute(v, _DQ_VALUE if dq is not None else _LIT_WORD):
+        return None
+    return m.group(1), v, " " in v
+
+
+def _dq_use(word: str, name: str):
+    """F3: the REST of a double-quoted use of NAME (`"$NAME"`, `"${NAME}"`, `"$NAME/REST"`, or
+    either quoted name then `/REST`), "" for none, or None for any other word or a REST with a
+    `..` segment or none but `.`."""
+    ref = r"\$(?:" + re.escape(name) + r"(?![A-Za-z0-9_])|\{" + re.escape(name) + r"\})"
+    m = re.fullmatch(r'"' + ref + r"(?:/(" + _LIT + r'+))?"(?:/(' + _LIT + r"+))?", word)
+    if m is None:
+        return None
+    rest = "/".join(x for x in m.groups() if x is not None)
+    return rest if rest == "" or _rest(rest) else None
 
 
 def _r4_name(ctx, k: int):
@@ -285,7 +317,9 @@ def _r4_name(ctx, k: int):
     k-th command is its rm, else None. The shape: a first command `NAME=VALUE` alone, VALUE bare
     or single-quoted and `_absolute`; then only commands named in `_BETWEEN`, none writing
     `NAME=`; then the rm, last, its words options, literals of `_LIT`, or `$NAME/REST` or
-    `${NAME}/REST` with REST a literal of `_LIT` with no `..` segment and a name in it."""
+    `${NAME}/REST` with REST a literal of `_LIT` with no `..` segment and a name in it. Review 3
+    F3: VALUE may be double-quoted (`_r4_value`), and a use `"$NAME"`, `"$NAME"/REST` or
+    `"$NAME/REST"` (`_dq_use`); a VALUE with a blank takes the quoted uses alone."""
     if getattr(ctx, "_r4", (None,))[0] == k:
         return ctx._r4[1]
     got = None
@@ -293,10 +327,9 @@ def _r4_name(ctx, k: int):
     cmds = ctx.cmds
     if (sh and len(sh) >= 2 and len(sh) == len(cmds) and k == len(cmds) - 1
             and all(c.level == 0 for c in cmds) and len(sh[0]) == 1 and sh[-1][0] == "rm"):
-        m = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)=('?)(" + _LIT + r"+)\2", sh[0][0])
-        name = m.group(1) if m else None
-        ok = (m is not None and name not in _SPECIAL and not name.startswith(_SPECIAL_HEADS)
-              and _absolute(m.group(3)))
+        a = _r4_value(sh[0][0])
+        name, blank = (a[0], a[2]) if a else (None, False)
+        ok = a is not None
         sets = re.compile(r"(?<![A-Za-z0-9_])" + re.escape(name or "_") + r"=")
         ok = ok and all(w[0] in _BETWEEN and not any(sets.search(x) for x in w)
                         for w in sh[1:-1])
@@ -307,10 +340,11 @@ def _r4_name(ctx, k: int):
             if _RM_OPT.match(w) or w == "--" or _LIT_WORD.match(w):
                 continue
             r = word.match(w)
-            if r is None or not _rest(r.group(1)):
-                ok = False
-                break
-            named = True
+            if r is not None and not blank and _rest(r.group(1)) or _dq_use(w, name) is not None:
+                named = True
+                continue
+            ok = False
+            break
         got = name if ok and named else None
     ctx._r4 = (k, got)
     return got
@@ -667,8 +701,11 @@ def _no_folder(rest: list) -> bool:
     return True
 
 
-_R5 = re.compile(r"mkdir(?:[ \t]+-p)?[ \t]+(" + _LIT + r"+)[ \t]+&&[ \t]+cd[ \t]+(" + _LIT
-                 + r"+)[ \t]+&&[ \t]+git[ \t]+init(?:[ \t]+-q)?[ \t]*(?:\Z|&&)")
+_R5_W = r"(" + _LIT + r"+|\"[^\"\n]*\"(?:/" + _LIT + r"+)?)"
+_R5 = re.compile(r"(?:([A-Za-z_][A-Za-z0-9_]*=(?:'[^'\n]*'|\"[^\"\n]*\"|" + _LIT
+                 + r"+))[ \t]*(?:;|&&)[ \t]*)?mkdir(?:[ \t]+-p)?[ \t]+" + _R5_W
+                 + r"[ \t]+&&[ \t]+cd[ \t]+" + _R5_W
+                 + r"[ \t]+&&[ \t]+git[ \t]+init(?:[ \t]+-q)?[ \t]*(?:\Z|&&)")
 
 
 _WORD_START = re.compile(r"[A-Za-z0-9_]")
@@ -679,15 +716,23 @@ def _made(k: int, ctx) -> bool:
     the init of a line that is `mkdir [-p] W && cd W && git init [-q]`, optionally `&& ...` after,
     the same raw W thrice, W a relative literal of `_LIT` with no `..` segment, not `.`, that does
     not exist under the cwd now. Review 3 F1: W starts with a word character, since zsh's cd
-    reads `+N` or `-N` as a stack entry and `-` as OLDPWD."""
+    reads `+N` or `-N` as a stack entry and `-` as OLDPWD. Review 3 F3: or the line is
+    `NAME=VALUE; ` (or `&&`) then that, W a double-quoted use of NAME (`_dq_use`), VALUE as
+    R4's (`_r4_value`), and the folder VALUE/REST does not exist now."""
     m = _R5.match(ctx.command.lstrip(" \t"))
-    if m is None or m.group(1) != m.group(2) or k != 2 or ctx.here is None:
+    if m is None or m.group(2) != m.group(3) or ctx.here is None:
         return False
-    w, cmds = m.group(1), ctx.cmds
-    if not _WORD_START.match(w) or ".." in w.split("/") or _norm(w) is None:
+    w, cmds, off = m.group(2), ctx.cmds, 1 if m.group(1) else 0
+    if off:
+        a = _r4_value(m.group(1))
+        rest = _dq_use(w, a[0]) if a else None
+        if rest is None:
+            return False
+        w = a[1] + ("/" + rest if rest else "")
+    elif not _WORD_START.match(w) or ".." in w.split("/") or _norm(w) is None:
         return False
-    if len(cmds) < 3 or any(c.level for c in cmds[:3]) or [c.name for c in cmds[:3]] != [
-            "mkdir", "cd", "git"]:
+    if k != 2 + off or len(cmds) < 3 + off or any(c.level for c in cmds[:3 + off]) or [
+            c.name for c in cmds[off:3 + off]] != ["mkdir", "cd", "git"]:
         return False
     return not os.path.lexists(os.path.join(ctx.here, w))
 

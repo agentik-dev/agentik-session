@@ -128,8 +128,7 @@ def test_r4_a_variable_the_line_set_to_a_fixed_value_passes(box):
         _passed(box, line, box.p)
     reason = _refused(box, R4_FIXED[-1], box.p)          # the loop variable d is still refused
     assert '`rm -rf "${S:?}/${d:?}"`' in reason, reason  # hardening: a loop is no allowed shape
-    reason = _refused(box, 'S="/a b" && rm -rf "$S"/x', box.p)   # hardening: a quoted value
-    assert '`rm -rf "${S:?}"/x`' in reason, reason
+    _passed(box, 'S="/a b" && rm -rf "$S"/x', box.p)     # review 3 F3: the owner's example
     for line in R4_REFUSED:
         reason = _refused(box, line, box.p)
         assert '`rm -rf "${S:?}/old"`' in reason, (line, reason)
@@ -333,7 +332,7 @@ ALLOW_R4 = ["S=/tmp/x; rm -rf $S/old", "S=/a/b && mkdir -p $S/c && rm -rf ${S}/c
             "S=/a/b; [ -d $S/c ] && touch $S/c/x; rm -rf $S/c"]
 # one character off the shape: each judged as main judges it, refused with R1's rewrite
 NEAR_R4 = ["S=/tmp/../x; rm -rf $S/old", "S=/tmp/x; rm -rf $S/../old", "S=~/x; rm -rf $S/old",
-           'S="/tmp/x"; rm -rf $S/old', 'S=/tmp/x; rm -rf "$S"/old', "S=/tmp/x || rm -rf $S/old",
+           "S=/tmp/x || rm -rf $S/old",
            "S=/tmp/x\nrm -rf $S/old", "S=/tmp/x; S=/y; rm -rf $S/old", "S=/; rm -rf $S/old",
            "S=//; rm -rf $S/old", "S=tmp/x; rm -rf $S/old", "S=/tmp/x; rm -rf $S/ol*",
            "S=/tmp/x; echo S=y; rm -rf $S/old", "S=/tmp/x; true; rm -rf $S/old",
@@ -457,3 +456,54 @@ def test_review3_f2_a_tilde_before_a_variable_gets_the_generic_example(box):
         assert 'rm -rf "${T:?}"' in reason and "~" not in reason.split("Write", 1)[-1], (line, reason)
     reason = _refused(box, "cd ~$S/x && git init", box.a)
     assert "git -C <folder> init" in reason, reason
+
+
+# review 3 F3: the owner's two examples of session answer 26 pass again, double-quoted forms only
+ALLOW_F3_R4 = ['S="/a b" && rm -rf "$S"/x', 'S="/a b"; rm -rf "${S}/x"', 'S="/a b"; rm -rf "$S/x"',
+               'S="/a b"; rm -rf "${S}"/x/y', 'S=/a; rm -rf "$S"', 'S="/tmp/x"; rm -rf $S/old',
+               'S=/tmp/x; rm -rf "$S"/old', "S='/a/b'; mkdir -p \"$S/c\" && rm -rf \"$S/c\""]
+NEAR_F3_R4 = ['S="$HOME"; rm -rf "$S"/x', 'S="/a"; S=/b; rm -rf "$S"/x', 'S="/a b"; rm -rf "$S"/../x',
+              'S="/a b"; rm -rf "$S/../x"', 'S="/a b"; echo S=c; rm -rf "$S"/x',
+              'S="/a b"; cd /tmp && S=/c; rm -rf "$S"/x', "S=\"/a b\"; rm -rf '$S'/x",
+              'S="/a`pwd`"; rm -rf "$S"/x', 'S="/a b"; rm -rf $S/x', 'S="~/a"; rm -rf "$S"/x',
+              'S="/a\\b"; rm -rf "$S"/x', 'S="/a b"; rm -rf "$S/"', 'S="/a b"; rm -rf "$S"/.',
+              'S="/"; rm -rf "$S"/x', 'S="a b"; rm -rf "$S"/x', 'S="/a b"; rm -rf "$Sx"/y',
+              'S="/a b"; rm -rf "${S}x"', 'S="/a b"; rm -rf "$S$T"', 'S="/a $T"; rm -rf "$S"/x',
+              'S="/a b"; rm -rf "$S"/x*', 'IFS="/a"; rm -rf "$IFS"/x']
+
+
+def test_review3_f3_r4_s_double_quoted_shape_passes_and_its_near_misses_are_refused(box):
+    for line in ALLOW_F3_R4:
+        _passed(box, line, box.p)
+    for line in NEAR_F3_R4:
+        _refused(box, line, box.p)
+
+
+def test_review3_f3_r5_s_folder_under_a_name_the_line_set_passes(box):
+    p = str(box.p)
+    for line in (f'T={p}; mkdir -p "$T/x" && cd "$T/x" && git init',
+                 f'T="{p}/a b" && mkdir -p "$T" && cd "$T" && git init -q',
+                 f'T={p}; mkdir "${{T}}"/n && cd "${{T}}"/n && git init && echo ok'):
+        _passed(box, line, box.a)
+    (box.p / "old").mkdir()
+    near = ['mkdir -p "$T/x" && cd "$T/x" && git init',
+            f'T="$HOME"; mkdir -p "$T/x" && cd "$T/x" && git init',
+            f'T={p}/old; mkdir -p "$T" && cd "$T" && git init',
+            f'T={p}; mkdir -p "$T/old" && cd "$T/old" && git init',
+            f'T={p}; mkdir -p "$T/x/.." && cd "$T/x/.." && git init',
+            f'T={p}; mkdir -p "$T"/.. && cd "$T"/.. && git init',
+            f'T={p}; mkdir -p "$T/x" && cd "$T"/x && git init',
+            f"T={p}; mkdir -p '$T/x' && cd '$T/x' && git init",
+            f'T={p}; T=/b; mkdir -p "$T/x" && cd "$T/x" && git init',
+            f'T={p}; mkdir -p "$T/x" && T=/b && cd "$T/x" && git init',
+            f'T="{p}`pwd`"; mkdir -p "$T/x" && cd "$T/x" && git init',
+            f'HOME={p}; mkdir -p "$HOME/x" && cd "$HOME/x" && git init',
+            f'CDPATH={p}; mkdir -p "$CDPATH/x" && cd "$CDPATH/x" && git init',
+            f'T={p}; mkdir -p $T/x && cd $T/x && git init',
+            f'T={p}; mkdir -p "$U/x" && cd "$U/x" && git init',
+            f'T={p} || mkdir -p "$T/x" && cd "$T/x" && git init',
+            f'T={p}; x=1; mkdir -p "$T/x" && cd "$T/x" && git init',
+            f'T={p}; mkdir -p "$T/x" && cd "$T/x" && git init -b main']
+    for line in near:
+        reason = _refused(box, line, box.a)
+        assert "init rule" in reason, (line, reason)
