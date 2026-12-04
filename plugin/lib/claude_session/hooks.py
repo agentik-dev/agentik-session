@@ -1449,6 +1449,19 @@ def _pin_rule(payload: dict, env) -> str | None:
     return PIN_DENY.format(tool=tool, pin=pin_t, why=why, task=security.TASK)
 
 
+def _house_rules_off(payload: dict, env) -> bool:
+    """Packet ux-answers-hooks R1 (hq entry 20): True only where the session's resolved file
+    says `house_rules: off`, which the resolver writes from the user file's setting under a
+    profile that does not keep them. No file, another value or any fault: False, the rules
+    hold (fail closed)."""
+    try:
+        sdir = _session_dir(payload.get("session_id"), env, fallback=False)
+        s = _regular_json(sdir / "resolved.json").get("session") if sdir else None
+        return isinstance(s, dict) and s.get("house_rules") == "off"
+    except Exception:                                   # noqa: BLE001  (the rules hold)
+        return False
+
+
 def _spawn_rule(payload: dict, env) -> str | None:
     """The one line that denies this spawn, else None. Packet wfd: every Workflow call is
     denied, first and unconditionally, its call unread (no script, no path, no name), so the
@@ -1457,16 +1470,19 @@ def _spawn_rule(payload: dict, env) -> str | None:
     R1: under a session of a family `tiers.ORDER` ranks, a helper of a family above it is
     denied too; a session not known, or of no ranked family, denies a Fable helper alone.
     Packet sr1b G4: after the Workflow denial and before the family rule, `_pin_rule`'s line
-    where the session's profile pins its helpers."""
+    where the session's profile pins its helpers. Packet ux-answers-hooks R1: where
+    `_house_rules_off`, the Workflow denial and the family rule are off; the pin rule holds."""
     from . import tiers
     tool = payload.get("tool_name")
     if tool == "Workflow":
-        return WORKFLOW_DENY
+        return None if _house_rules_off(payload, env) else WORKFLOW_DENY
     if tool not in ("Agent", "Task"):
         return None
     pinned = _pin_rule(payload, env)
     if pinned:
         return pinned
+    if _house_rules_off(payload, env):
+        return None
     ti = payload.get("tool_input")
     ti = ti if isinstance(ti, dict) else {}
     model = ti.get("model")

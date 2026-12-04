@@ -282,9 +282,21 @@ def render(session, life=None, fill=None) -> str:
     else:
         lines.append("pacing: off (session.pacing.enabled is false)")
     lines.append(BOUND)
+    lines.append(house_line(session))
     if isinstance(fill, str):                  # packet FW1b R4: fill.line's, the last line
         lines.append(fill)
     return "\n".join(lines) + "\n"
+
+
+def house_line(session) -> str:
+    """Packet ux-answers-hooks R1: the house rules' state and why, as resolved; a section with
+    none (a resolve that failed, an old file) reads as on, which is what the hook holds."""
+    s = session if isinstance(session, dict) else {}
+    state = "off" if s.get("house_rules") == "off" else "on"
+    why = s.get("house_rules_source")
+    why = why if isinstance(why, str) and why else "the default"
+    return (f"house rules: {state} ({why}): the Workflow denial and the rule that a helper "
+            "runs at or below its session's model family")
 
 
 def _truthy(v) -> bool:
