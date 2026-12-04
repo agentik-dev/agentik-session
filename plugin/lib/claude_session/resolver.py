@@ -93,7 +93,7 @@ SESSION_KEYS = ("profile", "description", "model", "effort", "subagents", "tools
                 "permission_mode", "posture", "ceilings", "ceilings_1m", "checkpoint_at",
                 "builders", "push", "device", "charter", "verify", "respawn", "priority",
                 "pacing", "admission", "reconcile", "tiers", "lane", "plugins", "notes", "run",
-                "helpers", "launch", "burst", "lines")
+                "helpers", "launch", "burst", "lines", "house_rules")
 # `reconcile` (packet R2) is resolved as `respawn` is and never validated here: its checks
 # are the `reconcile` verb's (exit 2), so a bad key never refuses a session.
 # The respawn chain's guards (respawn-r1 §4): a mapping of these, each a non-negative int.
@@ -116,6 +116,13 @@ HELPERS_KEYS += ("model",)
 # Packet lr5-wake A4: `lines` is a mapping whose one key is `wake`, one of these; the
 # waiter reads it at each look (waiter.py), and a file keeps it by hand (entry 9).
 LINES_KEYS = ("wake",)
+# Packet ux-answers-hooks R1 (hq entry 20): the house rules, the Workflow denial and the family
+# rule, are on unless the user file's `defaults.house_rules` is `off`; a profile whose body
+# states `keep` holds them on whatever the setting. No other layer moves them: a repo's file,
+# a launch or an overlay that names the key changes nothing. Resolved as `on` or `off`, with
+# `house_rules_source` saying why.
+HOUSE_RULES = ("on", "off")
+HOUSE_KEEP = "keep"
 LINES_WAKES = ("on", "off")
 # Packet nw4-launch-room R12: `launch` is a mapping of these; `narrow` of NARROW_KEYS; `kinds`
 # maps each kind to {median, p90}, minutes, the ninth decile at least the median (room.py).
@@ -368,6 +375,32 @@ def _models(shipped: dict, user: dict, user_path: Path) -> dict:
             raise ResolveError(f"{src}: models: a key (withheld) must be a positive integer "
                                "(a window in tokens)")
     return table
+
+
+def _house_rules(shipped: dict, user: dict, name: str, user_path) -> tuple:
+    """R1: (`on` or `off`, why) for the profile `name`, read from the shipped file and the
+    user's alone. Raises ResolveError on a setting that is not on or off, or a profile body
+    whose `house_rules` is not keep."""
+    bodies = [((shipped.get("profiles") or {}).get(name) or {}),
+              ((user.get("profiles") or {}).get(name) or {})]
+    keep = False
+    for b in bodies:
+        v = b.get("house_rules") if isinstance(b, dict) else None
+        if v is not None and v != HOUSE_KEEP:
+            raise ResolveError(f"profiles.{name}.house_rules can only be {HOUSE_KEEP}; the "
+                               "setting that turns the house rules off is the user file's "
+                               "defaults.house_rules")
+        keep = keep or v == HOUSE_KEEP
+    ud = user.get("defaults") if isinstance(user.get("defaults"), dict) else {}
+    v = ud.get("house_rules")
+    if v is not None and v not in HOUSE_RULES:
+        raise ResolveError(f"{user_path}: defaults.house_rules must be one of "
+                           f"{', '.join(HOUSE_RULES)}")
+    if keep:
+        return "on", f"profile {name} states house_rules: {HOUSE_KEEP}"
+    if v == "off":
+        return "off", "the user file's defaults.house_rules: off"
+    return "on", "the default; the user file's defaults.house_rules: off turns them off"
 
 
 def _respawn_keys(body, path) -> None:
@@ -923,6 +956,7 @@ def resolve(cwd, session_id: str, env, profile: str | None = None,
                                                    bool(profile), ov_session.get("subagents"),
                                                    where), unknown)
     merged["subagents"] = merged["tiers"]["build"]["model"]       # mt1 R1's read alias
+    merged["house_rules"], rules_why = _house_rules(shipped, user, name, _user_file(env))
     _validate(merged)
     per = _window_ceilings(shipped, user, name, [
         ("config.yaml", repo_s.get("session") or {}),
@@ -952,6 +986,7 @@ def resolve(cwd, session_id: str, env, profile: str | None = None,
             session["window"] = window
         elif k != "ceilings_1m":
             session[k] = merged.get(k)
+    session["house_rules_source"] = rules_why
     session["ceilings_source"] = caps[here]
     session["window_source"] = window_source
     session["limits_source"] = f"{windows[here]['source']} window:{window}"
