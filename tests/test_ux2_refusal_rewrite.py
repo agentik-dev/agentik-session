@@ -209,3 +209,12 @@ def test_fix_f3_a_declaration_flag_but_x_or_r_makes_no_fixed_value(box):
     for line in F3_PASSED:
         _passed(box, line, box.p)
 
+
+F4_REFUSED = ['S=" "; rm -rf $S/x', "S='  '; rm -rf $S/x", "S='\t'; rm -rf $S/x",
+              'S=" " && rm -rf $S/x']
+
+
+def test_fix_f4_a_value_of_blanks_counts_as_empty(box):
+    for line in F4_REFUSED:
+        reason = _refused(box, line, box.p)
+        assert '`rm -rf "${S:?}/x"`' in reason, (line, reason)

@@ -278,13 +278,13 @@ def _always(j: int, ctx) -> bool:
 def _fixed(name: str, c, k: int, ctx) -> bool:
     """ux2 R4 (entry 11 as amended): every assignment of `name` in the line stands alone before
     the k-th command, at its level, on every path to it (fix F1: `_always`), with a fixed value
-    that is not empty, and nothing on the line may change its
+    that is not empty once its blanks are out (fix F4), and nothing on the line may change its
     scope (`_unsure`) or empty it (`_may_unset`)."""
     got = ctx.assigns.get(name, [])
     if not got or _may_unset(ctx):
         return False
     for j, val, level, alone in got:
-        if (j >= k or level != c.level or not alone or not val
+        if (j >= k or level != c.level or not alone or not (val or "").strip()
                 or _EXPANDS.search(val) or not _always(j, ctx)):
             return False
     return not _unsure(name, ctx.command)
