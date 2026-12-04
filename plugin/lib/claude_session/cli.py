@@ -3169,6 +3169,12 @@ class _PublishParser(_Parser):
         return namespace, extras
 
 
+# Packet ux9-help-profiles R1: the verbs the hooks and the suite run, never the user. Each is
+# added with no `help=`, so the top help's list leaves it out; each keeps its own --help, and a
+# typo's nearest verb (R2) is never one.
+HIDDEN_VERBS = ("mod", "admission", "measure", "describe", "heavy", "hook")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = _Parser(
         prog="agentik session",
@@ -3216,8 +3222,8 @@ def build_parser() -> argparse.ArgumentParser:
     dr.add_argument("--json", action="store_true")
     dr.set_defaults(func=cmd_doctor)
 
-    ds = sub.add_parser("describe", help="the reads the agentik suite takes: describe --json, "
-                        "describe config --json [KEY]")
+    ds = sub.add_parser("describe", description="The reads the agentik suite takes: "
+                        "describe --json, describe config --json [KEY].")
     ds.add_argument("--json", action="store_true")
     ds.add_argument("words", nargs="*", metavar="config [KEY]")
     ds.set_defaults(func=cmd_describe)
@@ -3304,7 +3310,8 @@ def build_parser() -> argparse.ArgumentParser:
     sd.add_argument("--json", action="store_true", help="print agentik.session.schedule/1")
     sd.set_defaults(func=cmd_schedule)
 
-    md = sub.add_parser("mod", help="the session plugin's hooks module's verbs: start, private")
+    md = sub.add_parser("mod", description="The session plugin's hooks module's verbs: start, "
+                        "private.")
     msub = md.add_subparsers(dest="mod_verb", required=True, metavar="start|private")
     ms = msub.add_parser("start", help="write mod.json in the session's directory and print "
                          "the directory as JSON (run by plugin/hooks/session.ts)")
@@ -3315,8 +3322,8 @@ def build_parser() -> argparse.ArgumentParser:
     mp.add_argument("--session", required=True, metavar="ID", help="the session id")
     mp.set_defaults(func=cmd_mod)
 
-    ad = sub.add_parser("admission", help="the admission module's verbs: record one line "
-                        "on the machine's admission ledger, or admit one spawn")
+    ad = sub.add_parser("admission", description="The admission module's verbs: record one "
+                        "line on the machine's admission ledger, or admit one spawn.")
     asub = ad.add_subparsers(dest="admission_verb", required=True, metavar="record|admit")
     ar = asub.add_parser("record", help="append stdin's one JSON object {kind, ...} to "
                          "admission/ledger.jsonl (run by plugin/hooks/session.ts); "
@@ -3329,8 +3336,8 @@ def build_parser() -> argparse.ArgumentParser:
     aa.add_argument("--session", required=True, metavar="ID", help="the session id")
     aa.set_defaults(func=cmd_admission)
 
-    me = sub.add_parser("measure", help="the hooks module's measure verb: record the engine's "
-                        "session.measure beside the meter")
+    me = sub.add_parser("measure", description="The hooks module's measure verb: record the "
+                        "engine's session.measure beside the meter.")
     mesub = me.add_subparsers(dest="measure_verb", required=True, metavar="record")
     mr = mesub.add_parser("record", help="write stdin's one JSON object {context, rateLimits, "
                           "cost, changed} as the session's measure.json (run by "
@@ -3540,9 +3547,8 @@ def build_parser() -> argparse.ArgumentParser:
     gt.set_defaults(func=cmd_gate)
 
     ln = sub.add_parser("line", help="a line between sittings: send a file's pointer, or one "
-                                      "line of text, to a checkout; list, show, close (packet "
-                                      "in3-line)")
-    lsub = ln.add_subparsers(dest="line_verb", required=True, metavar="send|list|show|close|wait")
+                                      "line of text, to a checkout; list, show, close")
+    lsub = ln.add_subparsers(dest="line_verb", required=True, metavar="send|list|show|close")
     ls_ = lsub.add_parser("send", help="send a file of this checkout, or one line of text, "
                                        "to another checkout's sitting; print the line's id")
     ls_.add_argument("checkout", help="the checkout's top level the line is addressed to")
@@ -3571,8 +3577,8 @@ def build_parser() -> argparse.ArgumentParser:
     lc.add_argument("id")
     lc.add_argument("--as", dest="how", required=True, choices=("done", "declined", "waits"))
     lc.add_argument("--note", metavar="TEXT")
-    lsub.add_parser("wait", help="what the hooks run in the background: wait for a line and wake "
-                                 "the idle session (lines.wake)")
+    lsub.add_parser("wait", description="What the hooks run in the background: wait for a "
+                    "line and wake the idle session (lines.wake).")     # ux9 R1: unlisted
     ln.set_defaults(func=cmd_line)
 
     rk = sub.add_parser("reconcile", help="the reconciler's detectors when due "
@@ -3643,8 +3649,7 @@ def build_parser() -> argparse.ArgumentParser:
     hk.set_defaults(func=cmd_hook)
 
     mc = sub.add_parser("machine", help="the machine's meter: cores, load, memory, disks and "
-                                        "what holds the disk; whether a run fits (packet "
-                                        "hw3-machine)")
+                                        "what holds the disk; whether a run fits")
     msub = mc.add_subparsers(dest="machine_verb", required=True, metavar="status|fits|reclaim")
     mst = msub.add_parser("status", help="the snapshot, the budget against the gate's running "
                                          "jobs, the queue's depth and the three largest "
@@ -3673,9 +3678,9 @@ def build_parser() -> argparse.ArgumentParser:
     mrc.add_argument("--json", action="store_true")
     mc.set_defaults(func=cmd_machine)
 
-    hv = sub.add_parser("heavy", help="the session's tree, its heavy telling log and whether "
-                                      "its `helpers.heavy` list is judged: each entry's hits, "
-                                      "the lines after `helpers.heavy_read` (packet hw9)")
+    hv = sub.add_parser("heavy", description="The session's tree, its heavy telling log and "
+                        "whether its `helpers.heavy` list is judged: each entry's hits, the "
+                        "lines after `helpers.heavy_read`.")
     hv.add_argument("--json", action="store_true")
     hv.set_defaults(func=cmd_heavy)
     return p
