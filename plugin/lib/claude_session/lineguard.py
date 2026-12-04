@@ -336,12 +336,17 @@ def _unsafe(w: str, c, k: int, ctx) -> bool:
     return not (plain and all(_fixed(n, c, k, ctx) for n in names))
 
 
+_TILDE = re.compile(r"~[A-Za-z0-9._+-]*(?=/|\Z)")
+_ESCAPED = re.compile(r"\\[$`]")         # review 2 F9: the reader reads `\$` as a variable
+
+
 def _dq(w: str) -> str:
-    """A word in double quotes, its `$` left to expand; a leading `~` stays outside."""
-    if w == "~" or w == "~/":
-        return w
-    if w.startswith("~/"):
-        return "~/" + _dq(w[2:])
+    """A word in double quotes, its `$` left to expand; a leading tilde prefix (`~`, `~/`, and
+    review 2 F8: `~user/`, `~+/`, `~-/`) stays outside, so it still expands."""
+    m = _TILDE.match(w)
+    if m:
+        rest = w[m.end():]
+        return w if rest in ("", "/") else m.group(0) + "/" + _dq(rest[1:])
     return '"' + re.sub(r'(["\\`])', r"\\\1", w) + '"'
 
 
@@ -589,7 +594,8 @@ def _rm_fix(c, k: int, ctx):
             empty = _REF.sub(lambda m: "" if (m.group(2) or m.group(3)) in out else m.group(0), a)
             first = (a, out, empty)
         words.append(g)
-    return " ".join(words), first
+    line = " ".join(words)
+    return None if _ESCAPED.search(line) else (line, first)     # review 2 F9: the generic line
 
 
 def _rm(c, k, ctx, cell):
@@ -694,7 +700,8 @@ def _init(c, k, ctx, cell):
     there = _rewrite(raw[move[1].args.index(word)], set()) if raw else None
     if there is not None:                   # fix F9: the cd word as written, its names guarded
         rest = [_shown(w) for w in g[2] if w not in ("-q", "--quiet")]
-        ctx.fix = " ".join([f"git -C {there} init -q", *rest])
+        fix = " ".join([f"git -C {there} init -q", *rest])
+        ctx.fix = None if _ESCAPED.search(fix) else fix     # review 2 F9: the generic line
     return ctx.at_here(cell)
 
 

@@ -276,7 +276,6 @@ def test_fix_f6_a_cd_word_s_variable_set_again_after_the_mkdir_is_not_trusted(bo
 F7_CORPUS = [('rm -rf "$S/*.log"', 'rm -rf "${S:?}/*.log"'),
              ("rm -rf \"$S\"/'*'", "rm -rf \"${S:?}\"/'*'"),
              ("rm -rf $S/a\\ b/*.log", 'rm -rf "${S:?}"/a\\ b/*.log'),
-             ("rm -rf $S/a\\$b", 'rm -rf "${S:?}"/a\\$b'),
              ("rm -rf \"$S\"/'it''s' -- x", "rm -rf \"${S:?}\"/'it''s' -- x"),
              ("rm -rf \"$S/a b\" 2>/dev/null", 'rm -rf "${S:?}/a b"'),
              ("S=$(mktemp -d); rm -rf \"$S\"/'*.log'", "rm -rf \"${S:?}\"/'*.log'"),
@@ -287,7 +286,7 @@ def test_fix_f7_the_rewrite_keeps_the_line_s_quotes_and_escapes(box):
     for line, fix in F7_CORPUS:
         reason = _refused(box, line, box.p)
         assert f"`{fix}`" in reason, (line, reason)
-    for line, fix in F7_CORPUS[:3]:
+    for line, fix in F7_CORPUS:                           # review 2 F9: every entry
         _passed(box, fix, box.p)
     reason = _refused(box, "rm -rf '$S'/x", box.p)        # a literal: no rewrite, the example
     assert 'rm -rf "${T:?}"' in reason, reason
@@ -405,3 +404,24 @@ def test_allowlist_r5_a_near_miss_and_review_2_s_repros_are_refused(box):
     for line in REVIEW2_R5:
         reason = _refused(box, line, box.a / "sub")
         assert "init rule" in reason, (line, reason)
+
+
+# review 2 F8 and F9: (the line, the rewrite the refusal prints), each fed back passes
+REWRITES_2 = [("rm -rf ~root/$S", 'rm -rf ~root/"${S:?}"', "p"),
+              ("rm -rf ~+/$S", 'rm -rf ~+/"${S:?}"', "p"),
+              ("rm -rf ~/$S/x", 'rm -rf ~/"${S:?}/x"', "p"),
+              ("cd ~bob/x && git init", 'git -C ~bob/"x" init -q', "a"),
+              ("cd ~bob && git init", "git -C ~bob init -q", "a")]
+
+
+def test_rewrites_of_review_2_keep_a_tilde_prefix_and_never_an_escaped_dollar(box):
+    for line, fix, where in REWRITES_2:
+        cwd = box.p if where == "p" else box.a
+        reason = _refused(box, line, cwd)
+        assert f"`{fix}`" in reason, (line, reason)
+        _passed(box, fix, cwd)
+    for line in ("rm -rf $S/a\\$b", 'rm -rf "$S/a\\$b"', "rm -rf $S/a\\`b"):
+        reason = _refused(box, line, box.p)
+        assert 'rm -rf "${T:?}"' in reason and "\\$b`" not in reason, (line, reason)
+    reason = _refused(box, "cd $T/a\\$b && git init", box.a)
+    assert "git -C <folder> init" in reason, reason
