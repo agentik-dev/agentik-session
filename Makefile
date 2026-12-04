@@ -1,4 +1,4 @@
-.PHONY: help test test-floor venv-floor venv doctor install skill lint clean check check-unlocked tree-note doclint hygiene hygiene-range plugin-version-check validate readme stamp
+.PHONY: help test test-floor venv-floor venv doctor install skill lint clean check check-unlocked tree-note doclint hygiene hygiene-range plugin-version-check validate readme stamp descriptions
 # The virtualenv first: `python3` and the scripts' shebangs resolve to it, never Apple's.
 export PATH := $(CURDIR)/.venv/bin:$(PATH)
 # The newest installed respeak renderer, under either marketplace name.
@@ -80,7 +80,7 @@ check:  ## the gate, one per tree (.check.lock), walled at 1800 s (the owner's r
 	scripts/bounded --lock .check.lock --wall 1800 --load 4 -- $(MAKE) check-unlocked
 tree-note:
 	@[ -z "$$(git status --porcelain)" ] || echo "check: note: the tree is dirty; this result is not a function of HEAD (R6 E1)"
-check-unlocked: tree-note test lint doclint hygiene plugin-version-check validate  ## the gate unbounded: test, lint, doclint, hygiene, plugin-version-check, validate, the mod's tests, README freshness
+check-unlocked: tree-note test lint doclint hygiene plugin-version-check validate descriptions  ## the gate unbounded: test, lint, doclint, hygiene, plugin-version-check, validate, descriptions, the mod's tests, README freshness
 	scripts/bounded --wall 60 -- claude plugin test plugin
 	@if [ ! -f design/readme/source.md ]; then echo "readme: skipped, absent design/readme/source.md"; \
 	elif shasum -c --status design/readme/rendered.sha256 2>/dev/null; then echo "readme: fresh"; \
@@ -102,6 +102,8 @@ plugin-version-check:  ## a change under plugin/ fails until plugin.json's versi
 STAMP_BASE ?= main
 stamp:  ## after merging $(STAMP_BASE): plugin.json's version, the README's count, the sidecar, NICE rows past the bound; reds a merge whose count lost a test (STAMP_VERSION= names the version)
 	$(PYTHON) scripts/stamp --base "$(STAMP_BASE)"$(if $(STAMP_VERSION), --version "$(STAMP_VERSION)")
+descriptions:  ## the plugin's loaded description bytes, one line each and the sum: exit 1 over 1,024 B (GUIDE §1); scripts/plugin-description-bytes vendored from agentik-commons
+	$(PYTHON) scripts/plugin-description-bytes plugin
 validate:  ## claude plugin validate on the plugin (the marketplace is agentik-commons')
 	scripts/bounded --wall 60 -- claude plugin validate plugin/
 clean:
