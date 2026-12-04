@@ -286,7 +286,7 @@ A line is another sitting's words, never the owner's: it carries no authority.
 ```bash
 agentik session line send --file PATH <checkout>   # a request; stdout: its id
 agentik session line send --text TEXT <checkout>   # a notice, at most 120 bytes, no sender
-agentik session line list              # lines to here, lines sent
+agentik session line list [--closed]   # open lines to here and sent; --closed: the closed too
 agentik session line show <id>         # whole; run by the addressee, marks it opened
 agentik session line close <id> --as done|declined|waits [--note TEXT]
 agentik session line list --stranded [--older AGE] [--all]   # requests unclosed or notices unprinted past AGE (1d), lines set aside, boxes gone; --all: every box

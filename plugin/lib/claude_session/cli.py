@@ -2537,15 +2537,21 @@ def cmd_line(args) -> int:
         if args.json:
             print(json.dumps(got, indent=2))
             return 0
+        hidden = 0
         for part, word in (("to", "from"), ("sent", "to")):
+            shown = [it for it in got[part]       # ux10 R2: open lines, unless --closed
+                     if args.closed or not str(it.get("state")).startswith("closed")]
+            hidden += len(got[part]) - len(shown)
             print(f"{'addressed to this checkout' if part == 'to' else 'sent'}: "
-                  f"{len(got[part]) or 'none'}")
-            for it in got[part]:
+                  f"{len(shown) or 'none'}")
+            for it in shown:
                 who = (lines.NO_SENDER if word == "from" and word in it and it[word] is None
                        else os.path.basename(it.get(word) or "") or "?")
                 st = it["state"] + (f" {it['age']}" if "age" in it else "")    # lr3 A3
                 print(f"  {it['id']}  {st}  {word} {who}: {it.get('head') or ''}"
                       .rstrip(": "))
+        if hidden:
+            print(f"closed: {hidden}, not shown; --closed shows them")
         return 0
     except lines.Refused as e:
         _die(str(e), 2)
@@ -3601,8 +3607,10 @@ def build_parser() -> argparse.ArgumentParser:
                      help="one line of text, at most 120 bytes as a hook carries it, the "
                           "line's whole text, sent from any folder; it names no sender, and "
                           "its close sends no line back")
-    ll = lsub.add_parser("list", help="the lines addressed to this checkout, and those it sent")
-    ll.add_argument("--json", action="store_true")
+    ll = lsub.add_parser("list", help="the open lines addressed to this checkout, and those it "
+                                      "sent")
+    ll.add_argument("--closed", action="store_true", help="the closed ones too")
+    ll.add_argument("--json", action="store_true", help="every line, closed ones too")
     ll.add_argument("--stranded", action="store_true",
                     help="instead, each line that has waited too long, each one set aside and "
                          "each box whose checkout is gone, here and in the checkouts this one "

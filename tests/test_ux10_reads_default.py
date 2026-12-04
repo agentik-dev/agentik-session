@@ -125,7 +125,7 @@ def test_r2_line_list_closed_adds_the_closed(monkeypatch, tmp_path):
     assert rc == 0
     for st in STATES:
         assert f"head {st}" in out
-    assert out.count("closed as done") == 2
+    assert out.count("  closed as done  ") == 2
 
 
 def test_r2_line_list_json_is_unchanged(monkeypatch, tmp_path):

@@ -153,7 +153,7 @@ def test_a5_a_printed_pointer_is_never_set_aside_for_the_map(three, how, capsys,
         assert rc == 0 and f"{back}  printed" in out and "set aside" not in out
         rc, out, _ = verb(capsys, "close", back, "--as", "done")
         assert rc == 0 and files(alpha)[back][0] == "closed"
-        rc, out, _ = verb(capsys, "list")
+        rc, out, _ = verb(capsys, "list", "--closed")    # ux10 R2: a closed line is hidden
         assert f"{back}  closed as done" in out
     finally:
         os.chmod(map_file().parent, 0o755)
@@ -748,7 +748,7 @@ def test_r1_f2_no_reader_raises_on_any_sent_and_the_files_time_stands(
         (p.parent / folder).mkdir()
         os.rename(p, p.parent / folder / p.name)
     number = how not in ("true", "str", "none")
-    for part in (("list",), ("list", "--json"), ("show", "0123456789ab")):
+    for part in (("list", "--closed"), ("list", "--json"), ("show", "0123456789ab")):
         monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(beta if part[0] == "show" else alpha))
         rc, out, err = verb(capsys, *part)
         assert rc == 0 and "0123456789ab" in out
