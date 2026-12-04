@@ -196,7 +196,7 @@ Gates queue one per repo, under a load ceiling (RUNBOOK §5), cut at `gate.wall`
 
 ## Status
 
-Status: version `v2.0.0-alpha.278`, rendered `2026-12-03`, `9400` tests in the suite.
+Status: version `v2.0.0-alpha.279`, rendered `2026-12-03`, `9403` tests in the suite.
 
 ## Credit
 
