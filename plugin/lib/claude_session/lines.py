@@ -789,11 +789,19 @@ def _land(claim: Path, hb: Path, tb: Path, t: str, sid=None) -> int:
     """lr6 R2: one claim in the answerer's `moving/` linked into `t`'s box, its `opened` marker
     with it; 1 where it moved. A claim whose id `t`'s box holds as another file, or any failed
     link, goes back to the answerer's waiting folder; one already linked there is dropped. A
-    claim the taking session `sid` sent goes back too (review 1, F2)."""
+    claim the taking session `sid` sent goes back too (review 1, F2), unless `t`'s box already
+    holds that file, where another session's land was cut or is under way: it is dropped, so
+    the line sits in one box (review 2, F2)."""
     ptr = _load(claim)
     if not _for(ptr, claim.stem, t):
         return 0                            # no claim of `_carry`'s: left as it is
     if not _for(ptr, claim.stem, t, sid):
+        try:
+            if os.path.samefile(claim, tb / claim.name):   # review 2, F2: landed already
+                os.unlink(claim)
+                return 0
+        except OSError:
+            pass
         _link(claim, hb / claim.name)       # F2: the answerer's, never over another
         return 0
     _mkdir(tb)

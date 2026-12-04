@@ -453,3 +453,49 @@ def test_r2f1_an_unprinted_moved_line_is_still_set_aside_when_its_row_is_dropped
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", r(gamma))
     assert lid not in ctx(call("UserPromptSubmit", gamma))
     assert files(gamma)[lid][0] == "aside"
+
+
+# Review 2's F2: a claim of the sender's session that T's box already holds is dropped, never
+# linked back to the answerer, so the line sits in one box and is taken once.
+
+def _taken_once(alpha, gamma, lid, monkeypatch):
+    assert lid not in files(alpha) and files(gamma)[lid][0] == ""
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", r(alpha))
+    assert lid not in ctx(call("UserPromptSubmit", alpha, session_id="s-alpha"))
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", r(gamma))
+    assert lid in ctx(call("UserPromptSubmit", gamma, session_id="s-other"))
+    assert files(gamma)[lid][0] == "taken" and lid not in files(alpha)
+
+
+def test_r2f2_a_cut_move_then_the_senders_carry_leaves_one_copy(four, monkeypatch):
+    alpha, beta, gamma, _ = four
+    lid = lines.send_text(state(), str(gamma), "a word", by=SID)
+    hb, tb = lines.box(state(), r(alpha)), lines.box(state(), r(gamma))
+    (hb / lines.MOVING).mkdir()
+    os.rename(hb / f"{lid}.json", hb / lines.MOVING / f"{lid}.json")
+    tb.mkdir(parents=True)
+    os.link(hb / lines.MOVING / f"{lid}.json", tb / f"{lid}.json")   # cut before its unlink
+    assert lines._carry(state(), r(gamma), SID) == 0
+    assert not (hb / lines.MOVING / f"{lid}.json").exists()
+    _taken_once(alpha, gamma, lid, monkeypatch)
+
+
+def test_r2f2_the_senders_carry_racing_another_s_land_leaves_one_copy(four, monkeypatch):
+    alpha, beta, gamma, _ = four
+    lid = lines.send_text(state(), str(gamma), "a word", by=SID)
+    tb, real = lines.box(state(), r(gamma)), lines._link
+
+    def raced(src, dest):                   # the sender's carry runs between link and unlink
+        if src.parent.name != lines.MOVING or dest.parent != tb or src.suffix != ".json":
+            return real(src, dest)
+        os.link(src, dest)
+        monkeypatch.setattr(lines, "_link", real)
+        lines._carry(state(), r(gamma), SID)
+        try:
+            os.unlink(src)
+        except FileNotFoundError:
+            pass
+        return True
+    monkeypatch.setattr(lines, "_link", raced)
+    assert lines._carry(state(), r(gamma), "s-other") == 1
+    _taken_once(alpha, gamma, lid, monkeypatch)
