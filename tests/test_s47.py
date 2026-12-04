@@ -11,7 +11,7 @@ import time
 import pytest
 
 from claude_session import gate, resolver
-from test_gate import ENV, T0, World
+from test_gate import ENV, T0, World, job_line
 
 
 class W(World):
@@ -535,13 +535,11 @@ def test_s47_status_names_each_wait(w, tmp_path):
     (w.root / "gate" / gate.HOLDS).write_text(json.dumps(held))     # hw6 B4: the runner's
     st = gate.status(w.root, T0, fx=w.fx())
     lines = gate.status_lines(st)
-    assert lines[0].startswith(f"running {run['id']} {run['repo']} since ")
-    assert lines[0].endswith(" the long one")
-    assert lines[1:4] == [
-        f"queued {bykey['id']} {bykey['repo']} position 1 waits on key one",
-        f"queued {bylock['id']} {bylock['repo']} position 2 waits on lock {lock}",
-        f"queued {byload['id']} {byload['repo']} position 3 waits on load 20.54 at or over "
-        f"the ceiling 12.00 since {gate._hm(T0)}"]
+    assert job_line("running", run).match(lines[0]) and " the long one" in lines[0]
+    assert job_line("queued", bykey, ", position 1, waits on key one").match(lines[1])
+    assert job_line("queued", bylock, f", position 2, waits on lock {lock}").match(lines[2])
+    assert job_line("queued", byload, ", position 3, waits on load 20.54 at or over the ceiling "
+                    f"12.00 since {gate._hm(T0)}").match(lines[3])
 
 
 def test_s47_status_names_a_lock_a_running_entry_holds(w, tmp_path):
@@ -549,7 +547,7 @@ def test_s47_status_names_a_lock_a_running_entry_holds(w, tmp_path):
     run, q = w.put_in("one", "r", locks=[lock]), w.put_in("two", "q", locks=[lock])
     _live_runner(w, [{"id": run["id"], "pgid": 1}])
     lines = gate.status_lines(gate.status(w.root, T0, fx=w.fx()))
-    assert lines[1] == f"queued {q['id']} {q['repo']} position 1 waits on lock {lock}"
+    assert job_line("queued", q, f", position 1, waits on lock {lock}").match(lines[1])
 
 
 def test_s47_status_says_a_failed_load_read_holds_nothing(w):
@@ -558,7 +556,7 @@ def test_s47_status_says_a_failed_load_read_holds_nothing(w):
     run, q = w.put_in("one", "r"), w.put_in("two", "q")
     _live_runner(w, [{"id": run["id"], "pgid": 1}])
     lines = gate.status_lines(gate.status(w.root, T0, fx=w.fx(load=boom)))
-    assert lines[1] == f"queued {q['id']} {q['repo']} position 1"      # hw6 R5
+    assert job_line("queued", q, ", position 1").match(lines[1])      # hw6 R5
 
 
 def test_s47_status_says_the_set_is_full_and_the_settle(w):
@@ -566,16 +564,16 @@ def test_s47_status_says_the_set_is_full_and_the_settle(w):
     q = w.put_in("r4", "q")
     _live_runner(w, [{"id": e["id"], "pgid": 1} for e in es])
     lines = gate.status_lines(gate.status(w.root, T0, fx=w.fx()))
-    assert lines[3] == f"queued {q['id']} {q['repo']} position 1 waits on running 3 of 3"
+    assert job_line("queued", q, ", position 1, waits on running 3 of 3").match(lines[3])
     _live_runner(w, [{"id": es[0]["id"], "pgid": 1}], at=T0 - 20)
     lines = gate.status_lines(gate.status(w.root, T0, fx=w.fx()))
-    assert lines[1].endswith("waits on settle 40 s")
+    assert ", waits on settle 40 s" in lines[1]
 
 
 def test_s47_status_with_a_free_entry_says_no_wait(w):
     q = w.put_in("one", "q")
     st = gate.status(w.root, T0, fx=w.fx())
-    assert gate.status_lines(st)[0] == f"queued {q['id']} {q['repo']} position 1"
+    assert job_line("queued", q, ", position 1").match(gate.status_lines(st)[0])
     assert st["queued"][0]["wait"] is None and st["running"] == []
 
 
@@ -768,8 +766,8 @@ def test_s47_a1_status_names_the_repo_of_the_key_it_waits_on(w, tmp_path):
     _live_runner(w, [{"id": run["id"], "pgid": 4000}])
     st = gate.status(w.root, T0, fx=w.fx())
     assert st["queued"][0]["key"] == run["key"]
-    assert gate.status_lines(st)[1] == \
-        f"queued {q['id']} {q['repo']} position 1 waits on key main"
+    assert job_line("queued", q, ", position 1, waits on key main").match(
+        gate.status_lines(st)[1])
 
 
 @pytest.mark.parametrize("how", [OSError("no git"), subprocess.TimeoutExpired("git", 5)])

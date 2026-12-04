@@ -187,12 +187,13 @@ def test_sq1_i2_record_the_seconds_and_the_highest_load(w, mode):
     assert abs(r["load_held"] - 300) <= POLL and r["load_most"] == 15.0
     assert list(r)[-2:] == list(HOLD) == list(gate.HOLD_KEYS)
     assert bodies == [body]                                   # the entry's file untouched
-    q = [x for x in lines if x.startswith(f"queued {a['id']}")]
-    m = re.search(r"; held (\d+) s for load 15\.00$", q[0]) if len(q) == 1 else None
+    q = [x for x in lines if x.startswith("queued ") and x.endswith(f"; id {a['id']}")]
+    m = re.search(r"; held (\d+) s for load 15\.00,", q[0]) if len(q) == 1 else None
     assert m and 250 - POLL <= int(m.group(1)) <= 250, q
     done = gate.status_lines(gate.status(w.root, w.t, fx=w.fx()))
-    d = [x for x in done if x.startswith(f"done {a['id']}")]
-    assert len(d) == 1 and d[0].endswith(f"held {round(r['load_held'])} s for load 15.00"), d
+    d = [x for x in done if x.endswith(f"; id {a['id']}")]                   # ux10 R3
+    assert len(d) == 1 and d[0].endswith(
+        f", held {round(r['load_held'])} s for load 15.00; id {a['id']}"), d
     repo = gate.status_lines(gate.status(w.root, w.t, fx=w.fx(), repo=w.dir("one")))
     d = [x for x in repo if x.startswith(f"done {a['id']}")]
     assert len(d) == 1 and d[0].endswith(f"held {round(r['load_held'])} s for load 15.00"), d

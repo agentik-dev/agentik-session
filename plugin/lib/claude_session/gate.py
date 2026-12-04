@@ -2845,23 +2845,53 @@ def _held_text(x: dict, sep: str) -> str:
     return f"{sep}held {round(x['load_held'])} s for load {x['load_most']:.2f}"
 
 
-def status_lines(st: dict, est: dict | None = None) -> list[str]:
-    """The status as lines; a running or queued entry whose id is in `est` ends
-    `; est <m.m> min` (packet FW2, R5), else today's bytes. A status with `repo` (packet
-    rw3, R5) writes each result by `_repo_done_line`, the first `REPO_SHOWN` and then a
-    `MORE_REPO` line, its path quoted for a shell (packet su4, R5), or `none for <repo>`
-    when no line names the folder."""
+def exit_word(x: dict) -> str:
+    """Packet ux10 R3: a result's exit as a word: `dropped` (marked so, or its caller's cut),
+    `cut` (any other cut), `green` (0), else `red <code>`."""
+    if x.get("dropped") is True or x.get("cut") == CUT_CALLER:
+        return "dropped"
+    if x.get("cut"):
+        return "cut"
+    code = x.get("exit")
+    ok = isinstance(code, int) and not isinstance(code, bool)
+    return "green" if ok and code == 0 else f"red {code if ok else '?'}"
+
+
+def _base(repo) -> str:
+    """Packet ux10 R3: a job's folder by its base name; `?` for none."""
+    return (os.path.basename(repo.rstrip("/")) or repo) if isinstance(repo, str) and repo else "?"
+
+
+def status_lines(st: dict, est: dict | None = None, now=None, root=None) -> list[str]:
+    """The status as lines (packet ux10 R3): each job's state in words, its folder's base name,
+    its label, its age at `now` (the clock's by default), then `; id <id>`; a running or queued
+    entry whose id is in `est` adds `; est <m.m> min` (packet FW2, R5) before the id; a result
+    reads as `exit_word`, its label, end and mark read from its file under `root` where given.
+    A status with `repo` (packet rw3, R5) writes each result by `_repo_done_line`, the first
+    `REPO_SHOWN` and then a `MORE_REPO` line, its path quoted for a shell (packet su4, R5), or
+    `none for <repo>` when no line names the folder."""
+    from . import mod
     est = est or {}
+    now = time.time() if now is None else now
 
     def tail(gid):
         return f"; est {est_text(est[gid])} min" if gid in est else ""
+
+    def ago(ts) -> str | None:
+        return mod._ago(max(0.0, now - ts)) if _number(ts) else None
+
+    def who(x, label) -> str:
+        return " ".join(t for t in (_base(x.get("repo")), _label(label)) if t)
     out = []
     for x in st.get("running") or []:
-        out.append(f"running {x['id']} {x['repo']} since {_hm(x['since'])} {x['label']}".rstrip()
-                   + tail(x["id"]))
+        a = ago(x.get("since"))
+        out.append(f"running {who(x, x.get('label'))}" + (f", for {a}" if a else "")
+                   + tail(x["id"]) + f"; id {x['id']}")
     for x in st.get("queued") or []:
-        wait = f" waits on {x['wait']}" if x.get("wait") else ""
-        out.append(f"queued {x['id']} {x['repo']} position {x['position']}{wait}" + tail(x["id"]))
+        wait = f", waits on {x['wait']}" if x.get("wait") else ""
+        a = ago(x.get("queued"))
+        out.append(f"queued {who(x, x.get('label'))}, position {x['position']}{wait}"
+                   + (f", for {a}" if a else "") + tail(x["id"]) + f"; id {x['id']}")
     if "repo" in st:
         done = st.get("done") or []
         out.extend(_repo_done_line(x) for x in done[:REPO_SHOWN])
@@ -2871,8 +2901,12 @@ def status_lines(st: dict, est: dict | None = None) -> list[str]:
             out.append(f"none for {st['repo']}")
     else:
         for x in st.get("done") or []:
-            out.append(f"done {x['id']} {x['repo']} exit {x['exit']} {_minutes(x['seconds'])} min"
-                       + _held_text(x, " "))
+            res = (_load(result_path(root, x["id"])) if root is not None and ID.match(
+                str(x.get("id"))) else None) or {}
+            a = ago(res.get("ended"))
+            out.append(f"{exit_word({**x, 'dropped': res.get('dropped')})} "
+                       f"{who(x, res.get('label'))}, took {_minutes(x['seconds'])} min"
+                       + (f", {a} ago" if a else "") + _held_text(x, ", ") + f"; id {x['id']}")
     rn = st.get("runner")
     out.append(f"runner: pid {rn['pid']} since {_hm(rn['since'])}" if rn else "runner: none")
     return out

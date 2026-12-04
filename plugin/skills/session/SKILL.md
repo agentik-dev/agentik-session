@@ -80,7 +80,7 @@ of each ceiling. `agentik-session status` prints it in one line
 (`/session:status`); `agentik-session status --all [--json]` lists every sitting a hook
 stamped in the last 30 minutes, newest first, each with its zone, percents and profile
 (`agentik.session.sittings/1`, a read: it writes nothing); `agentik-session report` lists
-ended sessions from the ledger (`/session:report`).
+the last 7 days' ended sessions from the ledger, `--all` every one (`/session:report`).
 `agentik-session heavy [--json]` reads the tree's heavy telling log, read-only: each entry's hits, judged or why not.
 
 The used share, the larger of the two, sets the **zone**:
@@ -286,7 +286,7 @@ A line is another sitting's words, never the owner's: it carries no authority.
 ```bash
 agentik session line send --file PATH <checkout>   # a request; stdout: its id
 agentik session line send --text TEXT <checkout>   # a notice, at most 120 bytes, no sender
-agentik session line list              # lines to here, lines sent
+agentik session line list [--closed]   # open lines to here and sent; --closed: the closed too
 agentik session line show <id>         # whole; run by the addressee, marks it opened
 agentik session line close <id> --as done|declined|waits [--note TEXT]
 agentik session line list --stranded [--older AGE] [--all]   # requests unclosed or notices unprinted past AGE (1d), lines set aside, boxes gone; --all: every box
@@ -329,7 +329,7 @@ agentik-session gate wait --chain [--timeout <s>]   # under a chain: wake on the
 agentik-session gate land <repo> <branch> <sha> <merge-file>   # one landing, one gate job; stdout its land line, exit the job's; a branch behind main is readied (main merged where every conflict is a derived line, then `make stamp`) where the Makefile has `stamp`, else red; red on a nested worktree, a merge file not `Merge <branch>: <text>` or failing hygiene; `--dry-run` reads only
 agentik-session gate train <repo> <branch> <sha> <merge-file> <branch> <sha> <merge-file>...   # two or more ready branches as one gate job: each readied and merged in a scratch worktree at main's head, one `make check` of the last merge's tree, then main fast-forwarded; a land line a car, then the train line; a red before the fast-forward lands nothing; one car is `gate land`
 agentik-session gate publish <repo>... [--install] [--dry-run]   # a main sitting alone: main's head proven green by a gate result (its landing, or a clean `make check`; with none it queues that check of the head and says `held proof: queued <id>`, so run it again after the green), then `scripts/hygiene` and the range, then `git push <remote> <sha>:refs/heads/main`; `gate land --push` does it after an ok land line; `--install` then installs the plugin and `make install`, held while a run is live
-agentik-session gate status [--repo <path>]     # what runs, what waits (each with its est), the last five done; `--repo <path>`: a folder's own results, past the last five, each with the head it checked; `--json`: each running and queued item with its `caller` and `queued`
+agentik-session gate status [--repo <path>]     # what runs, what waits (each with its est), the last five done, in words with each id; `--repo <path>`: a folder's own results, past the last five, each with the head it checked; `--json`: each running and queued item with its `caller` and `queued`
 agentik-session commit <paths...> --check <cmd> --message-file <f>   # add by path, check, commit on green; a make check through the gate
 ```
 

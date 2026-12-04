@@ -394,6 +394,16 @@ def test_wait_reads_a_result_unknown_is_2_and_a_timeout_is_1(w):
     assert rc == (1, None) and slept == [5, 5, 2] and spawns[0] == w.root
 
 
+def job_line(word, x, mid="", est="", label=None):
+    """Packet ux10 R3: a `gate status` line, as a pattern: the word, the folder's base name and
+    the label, then `mid`, an age, `est` and the id."""
+    import re
+    lab = gate._label(x.get("label") if label is None else label)
+    head = " ".join(t for t in (word, gate._base(x.get("repo")), lab) if t)
+    return re.compile(re.escape(head + mid) + r"(, for \d+[smhd])?" + re.escape(est)
+                      + re.escape(f"; id {x['id']}") + r"\Z")
+
+
 def test_status_lines_running_queued_done_and_the_runner(w, tmp_path):
     lock = tmp_path / "tlc.lock"
     lock.mkdir()
@@ -406,12 +416,13 @@ def test_status_lines_running_queued_done_and_the_runner(w, tmp_path):
                                                "running": run["id"], "pgid": 1}))
     os.utime(g / "runner.json", (T0, T0))
     lines = gate.status_lines(gate.status(w.root, T0))
-    hm = time.strftime("%H:%M", time.localtime(T0))
     repo = os.path.realpath(w.repo)
-    assert lines[:3] == [f"running {run['id']} {repo} since {hm} land s38",
-                         f"queued {q1['id']} {repo} position 1 waits on key repo",
-                         f"queued {q2['id']} {repo} position 2 waits on lock {lock}"]
-    assert lines[3:8] == [f"done {d['id']} {repo} exit 1 1 min" for d in reversed(done[1:])]
+    assert job_line("running", run).match(lines[0])                     # ux10 R3: in words
+    assert job_line("queued", q1, ", position 1, waits on key repo").match(lines[1])
+    assert job_line("queued", q2, f", position 2, waits on lock {lock}").match(lines[2])
+    assert [ln.split("; id ")[0].split(", ") for ln in lines[3:8]] == [
+        [f"red 1 {os.path.basename(repo)}", "took 1 min"]] * 5
+    assert [ln.rsplit("; id ", 1)[1] for ln in lines[3:8]] == [d["id"] for d in reversed(done[1:])]
     assert lines[8:] == [f"runner: pid {os.getpid()} since {time.strftime('%H:%M', time.localtime(T0))}"]
 
 

@@ -270,8 +270,8 @@ def test_gl1_5_status_json_done_items_carry_the_three(tmp_path, monkeypatch):
     assert {k: done[0][k] for k in NEW} == machine
     assert {k: done[1][k] for k in NEW} == {"load": None, "beside": None, "dirty": None}
     rc, out, _ = run_cli("gate", "status")
-    assert (rc, out) == (0, f"done {new} /r/crate exit 0 2 min\n"
-                            f"done {old} /r/crate exit 0 2 min\nrunner: none\n")
+    assert rc == 0 and [x.split(", ")[:2] + x.rsplit("; id ", 1)[1:] for x in out.splitlines()] == [
+        ["green crate", "took 2 min", new], ["green crate", "took 2 min", old], ["runner: none"]]
 
 
 def test_gl1_5_wait_line_and_inbox_keep_their_bytes(w):
