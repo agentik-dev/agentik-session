@@ -157,3 +157,23 @@ def test_r5_a_cd_into_a_folder_the_line_made_is_trusted_for_git_init(box):
     _passed(box, "mkdir new && cd new && git init -b main --template=t", box.a)
     reason = _refused(box, "mkdir new && cd new && git config user.name x", box.a)
     assert "identity rule" in reason, reason
+
+
+# ---- fix round 1 of review 1: F1 to F9, each red at 4dee3b64 ----------------------------------
+
+F1_REFUSED = ["false && S=/a; rm -rf $S/x", "test -d /nope && S=/a; rm -rf $S/x",
+              "true || S=/a; rm -rf $S/x", '[ -n "$X" ] && S=/a; rm -rf $S/x',
+              "case $X in y) S=/a;; esac; rm -rf $S/x",
+              "case $X in y) true; S=/a;; esac; rm -rf $S/x",
+              "false && { S=/a; }; rm -rf $S/x", "while false; do S=/a; done; rm -rf $S/x",
+              "for i in; do S=/a; done; rm -rf $S/x"]
+F1_PASSED = ["false && echo; S=/a; rm -rf $S/x", "S=/a && rm -rf $S/x", "S=/a\nrm -rf $S/x",
+             "true || echo; S=/a; rm -rf $S/x"]
+
+
+def test_fix_f1_an_assignment_that_may_not_run_is_no_fixed_one(box):
+    for line in F1_REFUSED:
+        reason = _refused(box, line, box.p)
+        assert '`rm -rf "${S:?}/x"`' in reason, (line, reason)
+    for line in F1_PASSED:
+        _passed(box, line, box.p)

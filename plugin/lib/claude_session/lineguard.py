@@ -152,6 +152,16 @@ class _Ctx:
         self.assigns = _assigns(cmds)
         self.unread = None              # ux1 R2: (kind, word) of the push hit's veiled word
         self.fix = None                 # ux2 R1, R3: the rm or init hit's rewrite
+        self.parts = []                 # ux2 fix F2: the parts of the line the reader left
+        self._ops = False               # ux2 fix F1, F5: `ops()`, read once
+
+    def ops(self):
+        """ux2 fix F1, F5: {index: (the operator before it, whether it or a command before it
+        holds a compound's word)} for each command at level 0, where the reader's own split of the
+        text gives those commands one for one; else None, and nothing is trusted."""
+        if self._ops is False:
+            self._ops = _line_ops(self.command, self.cmds)
+        return self._ops
 
     def armed(self, cell: str, top):
         """What arms a rule for a checkout: (`product`,) for a product rule, else the title's
@@ -215,15 +225,52 @@ def _bare_names(w: str):
 _UNSETS = re.compile(r"(?<![\w.-])(?:unset|eval|source|\.)(?=\s)")
 
 
+# a word that opens, ends or belongs to a compound command: what follows it may not run at all
+_COMPOUND = frozenset({"if", "then", "else", "elif", "fi", "while", "until", "do", "done", "for",
+                       "select", "case", "esac", "{", "}", "function", "!", "coproc"})
+_ALWAYS = (None, ";", "\n")             # the operators after which a command runs on every path
+
+
+def _line_ops(command: str, cmds):
+    """`_Ctx.ops`'s reading: each level-0 `Cmd` against `shellreader._commands`' items, which
+    carry the operator before each; a line they do not match word for word gives None."""
+    try:
+        raw = [t for t in shellreader._commands(command, ops=True) if t[1] is not None]
+    except ValueError:
+        return None
+    top = [(k, c) for k, c in enumerate(cmds) if c.level == 0]
+    if len(raw) != len(top):
+        return None
+    out, opened = {}, False
+    for (words, _outs, before, _ins, _wr), (k, c) in zip(raw, top):
+        n = len(c.pre) + bool(c.name) + len(c.args)
+        if (len(words) != n or words[:len(c.pre)] != c.pre
+                or (c.args and words[n - len(c.args):] != c.args)):
+            return None
+        heads = [w for w in c.pre if not _ASSIGN.match(w)] + [c.name]
+        opened = opened or any(w in _COMPOUND for w in heads)
+        out[k] = (before, opened)
+    return out
+
+
+def _always(j: int, ctx) -> bool:
+    """ux2 fix F1: the j-th command runs on every path that reaches a later one: it stands at
+    level 0 after `;`, a newline or nothing, with no compound's word at or before it."""
+    o = ctx.ops()
+    return o is not None and j in o and o[j][0] in _ALWAYS and not o[j][1]
+
+
 def _fixed(name: str, c, k: int, ctx) -> bool:
     """ux2 R4 (entry 11 as amended): every assignment of `name` in the line stands alone before
-    the k-th command, at its level, with a fixed value that is not empty, and nothing on the
+    the k-th command, at its level, on every path to it (fix F1: `_always`), with a fixed value
+    that is not empty, and nothing on the
     line may change its scope (`_unsure`) or empty it (an `unset`, `eval`, `source` or `.`)."""
     got = ctx.assigns.get(name, [])
     if not got or _UNSETS.search(ctx.command):
         return False
     for j, val, level, alone in got:
-        if j >= k or level != c.level or not alone or not val or _EXPANDS.search(val):
+        if (j >= k or level != c.level or not alone or not val or _EXPANDS.search(val)
+                or not _always(j, ctx)):
             return False
     return not _unsure(name, ctx.command)
 
