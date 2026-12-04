@@ -23,7 +23,8 @@ wait on the 1h lifetime wakes at most 3300 s apart, and on 5m it takes the long 
 since any wait past about 270 s misses anyway, as it does with the cache off
 (DISABLE_PROMPT_CACHING). The block names it only when it is known
 and the whole block still fits BLOCK_MAX; `rules` prints it as pacing item 6, and the
-prompt hook as one line (`hint`).
+prompt hook as one line (`hint`), said at a session's first prompt and again only when
+the lifetime or its bound changes (row ux14).
 """
 
 from __future__ import annotations
