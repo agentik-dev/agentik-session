@@ -153,13 +153,15 @@ RM_REFUSED = [
     "rm -rf $T", 'rm -rf "$T"/x', 'rm -r -- "$T"', "rm -fR ${T}", "rm --recursive $T",
     "/bin/rm -rf $T", "sudo rm -rf $T", 'for d in a b; do rm -rf "$d"; done',
     'if true; then rm -rf "$T"; fi', "bash -c 'rm -rf $T'", 'rm -rf "$(mktemp -d)"/x',
-    'rm -rf "${T:?}" $U', "command rm -rf $T", "T=/tmp/x; rm -rf $T",
+    'rm -rf "${T:?}" $U', "command rm -rf $T",
+    "T=/tmp/x; rm -rf $T",          # ux2's hardening round: `$T` alone is no allowed R4 shape
 ]
 RM_PASSED = [
     'rm -rf "${T:?}"', 'rm -rf "${T:?}/x" "${U:?no U}"', "rm -rf /tmp/g8/x", "rm -f $T", "rm $T",
     "ls -R $T", "cp -r $T /tmp/g8/x", "echo 'rm -rf $T'", "git commit -m 'rm -rf $T'",
     "grep -rn 'rm -rf' .", "cat > run.sh <<'EOF'\nrm -rf $T\nEOF", "cat > run.sh <<EOF\nrm -rf $T\nEOF",
     "find . -name x -exec rm -rf {} +", "ls rm", "touch init",
+    "T=/tmp/x; rm -rf $T/x",        # ux2 R4: the allowlist's shape, a fixed absolute value
 ]
 INIT_REFUSED_A = ["git init", "git init -q", "git init sub", "git init-db", "cd /tmp/g8 && git init",
                   "(cd H/plain && git init)", "bash -c 'git init'", "git init /tmp/g8/new"]
@@ -220,7 +222,7 @@ def test_2_the_sweep_passed(box):
 def test_3_rm_refused_by_the_strict_reading(box):
     for line in RM_REFUSED:
         reason = _refused(box, line, box.p)
-        assert 'rm -rf "${T:?}"' in reason, line
+        assert ":?}" in reason, line            # ux2 R1: the line's own rm, each word guarded
 
 
 def test_4_rm_passed(box):
@@ -234,7 +236,8 @@ def test_4_rm_passed(box):
 def test_5_git_init(box):
     for line in INIT_REFUSED_A:
         reason = _refused(box, line, box.a)
-        assert str(box.a) in reason and "git -C <folder> init" in reason, line
+        assert str(box.a) in reason, line
+        assert "git -C <folder> init" in reason or 'init -q`' in reason, line   # ux2 R3
     for line in INIT_PASSED_A:
         _passed(box, line, box.a)
     _passed(box, "git init", box.p)

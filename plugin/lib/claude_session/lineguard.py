@@ -11,7 +11,9 @@ armed by the product, or by a title in the `CLAUDE.md` files a checkout reads.
 from __future__ import annotations
 
 import os
+import posixpath
 import re
+import shlex
 import stat
 
 from . import instructionguard, resolver, shellreader, store
@@ -149,6 +151,7 @@ class _Ctx:
         self.tops, self.arms, self.passes, self.plan = {}, {}, [], None
         self.assigns = _assigns(cmds)
         self.unread = None              # ux1 R2: (kind, word) of the push hit's veiled word
+        self.fix = None                 # ux2 R1, R3: the rm or init hit's rewrite
 
     def armed(self, cell: str, top):
         """What arms a rule for a checkout: (`product`,) for a product rule, else the title's
@@ -196,12 +199,451 @@ def _recursive(a: str) -> bool:
                                   and bool(set("rR") & set(a)))
 
 
+_REF = re.compile(r"(\$\{[A-Za-z_][A-Za-z0-9_]*:\?[^}]*\})"
+                  r"|\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
+_GLOB = re.compile(r"[*?\[]")
+_PLAIN = re.compile(r"[A-Za-z0-9_@%+=:,./~-]+\Z")
+
+
+def _bare_names(w: str):
+    """ux2: the names of a word's bare `$NAME` and `${NAME}`, and whether these are all the
+    variables it holds once each `${NAME:?...}` is out (no `$(`, no `${NAME:-...}`)."""
+    names = [m.group(2) or m.group(3) for m in _REF.finditer(w) if not m.group(1)]
+    return names, len(_RM_VAR.findall(_RM_SAFE.sub("", w))) == len(names)
+
+
+# ux2's hardening round (review 2, the coordinator's ruling): R4 and R5 are allowlists. A line
+# passes either only when its raw text has the one shape below; any other line is judged as main
+# judges it. The pieces of a shape's words: a literal, a plain `$NAME` or `${NAME}`, a single-
+# quoted text, a double-quoted text of literals and plain names. Nothing else (no newline,
+# backslash, glob, brace, tilde, `$(`, backtick, `#`, redirection, `|`, `||`, `&` or paren).
+_LIT = r"[A-Za-z0-9._/@+-]"
+_PIECE = (r"(?:[A-Za-z0-9._/@+=:,%-]|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\}"
+          r"|'[^'\n]*'|\"(?:[A-Za-z0-9._/@+=:,% -]|\$[A-Za-z_][A-Za-z0-9_]*"
+          r"|\$\{[A-Za-z_][A-Za-z0-9_]*\})*\")")
+_SHAPE_WORD = re.compile(_PIECE + r"+|[][](?=[ \t;]|&&|\Z)")    # `[` and `]` alone: test's
+_LIT_WORD = re.compile(_LIT + r"+\Z")
+_RM_OPT = re.compile(r"-[A-Za-z]+\Z|--[a-z][a-z-]*\Z")
+_BETWEEN = frozenset({"mkdir", "cp", "mv", "touch", "ls", "echo", "cd", "git", "test", "["})
+# names a shell reads or types itself: a value set there may not read back as written
+# (one string of names, read by the shell, never from the environment: g2b's no-knob test)
+_SPECIAL = frozenset((
+    "IFS PATH CDPATH HOME PWD OLDPWD RANDOM SRANDOM SECONDS LINENO EPOCHSECONDS "
+    "EPOCHREALTIME PPID UID EUID GID EGID GROUPS SHLVL OPTIND OPTARG OPTERR HISTCMD "
+    "HISTSIZE HISTFILESIZE SAVEHIST HISTFILE HISTCHARS PS1 PS2 PS3 PS4 PROMPT RPROMPT "
+    "RPS1 RPS2 SPROMPT PROMPT_COMMAND ENV FUNCNAME DIRSTACK DIRSTACKSIZE PIPESTATUS "
+    "COLUMNS LINES TMOUT MAILCHECK LISTMAX KEYTIMEOUT REPLY MATCH MBEGIN MEND ERRNO "
+    "TTYIDLE USERNAME LOGNAME HOST TTY ARGC ARGV0 FPATH MAIL MAILPATH MANPATH MODULE_PATH "
+    "PSVAR FIGNORE FUNCNEST TRY_BLOCK_ERROR TRY_BLOCK_INTERRUPT WORDCHARS TERM TERMINFO "
+    "SHELL SHELLOPTS BASHOPTS POSIXLY_CORRECT GLOBIGNORE _ argv status pipestatus path "
+    "cdpath fpath manpath mailpath module_path psvar prompt fignore histchars match "
+    "mbegin mend reply signals options parameters functions aliases galiases saliases "
+    "commands builtins reswords dirstack history historywords jobdirs jobstates jobtexts "
+    "modules nameddirs userdirs usergroups funcstack funcfiletrace funcsourcetrace "
+    "functrace patchars widgets keymaps sysparams errnos zsh_scheduled_events "
+    "precmd_functions preexec_functions chpwd_functions periodic_functions "
+    "zshaddhistory_functions zshexit_functions").split())
+_SPECIAL_HEADS = tuple("BASH ZSH ZLE_ LC_ COMP_ READLINE_ HIST dis_".split())
+
+
+def _shape(command: str):
+    """ux2's hardening round: the line's simple commands as written, each a list of raw words,
+    where every word is made of `_PIECE`s and every command is joined to the next by `;` or `&&`
+    alone; None for any other line (an empty command, a trailing operator, any other text)."""
+    t, cmds, cur, i = command.strip(" \t"), [], [], 0
+    while i < len(t):
+        if t[i] in " \t":
+            i += 1
+            continue
+        sep = ";" if t[i] == ";" else "&&" if t.startswith("&&", i) else None
+        if sep is None:
+            m = _SHAPE_WORD.match(t, i)
+            if m is None:
+                return None
+            cur.append(m.group(0))
+            i = m.end()
+            continue
+        if not cur:
+            return None
+        cmds.append(cur)
+        cur, i = [], i + len(sep)
+    if not cur:
+        return None
+    cmds.append(cur)
+    return cmds
+
+
+def _absolute(v: str, chars=_LIT_WORD) -> bool:
+    """R4's VALUE: an absolute literal of `_LIT`, no `..` segment, not the root alone."""
+    parts = v.split("/")
+    return (v.startswith("/") and bool(chars.match(v)) and ".." not in parts
+            and any(p not in ("", ".") for p in parts))
+
+
+# review 3 F3 (the owner's two examples): a VALUE may also be double-quoted, blanks allowed
+_DQ_VALUE = re.compile(r"[A-Za-z0-9._/@+ -]+\Z")
+_R4_ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(?:'(" + _LIT + r"+)'|\"([^\"]*)\"|(" + _LIT
+                        + r"+))\Z")
+
+
+def _r4_value(word: str):
+    """R4's first command as written: (NAME, VALUE, whether VALUE holds a blank), or None. VALUE
+    is bare or single-quoted and `_absolute`, or (F3) double-quoted, `_absolute` with blanks
+    allowed (so no `$`, backtick, backslash or `~`); NAME is no name the shell reads itself."""
+    m = _R4_ASSIGN.match(word)
+    if m is None or m.group(1) in _SPECIAL or m.group(1).startswith(_SPECIAL_HEADS):
+        return None
+    dq = m.group(3)
+    v = dq if dq is not None else m.group(2) or m.group(4)
+    if not _absolute(v, _DQ_VALUE if dq is not None else _LIT_WORD):
+        return None
+    return m.group(1), v, " " in v
+
+
+def _dq_use(word: str, name: str):
+    """F3: the REST of a double-quoted use of NAME (`"$NAME"`, `"${NAME}"`, `"$NAME/REST"`, or
+    either quoted name then `/REST`), "" for none, or None for any other word or a REST with a
+    `..` segment or none but `.`."""
+    ref = r"\$(?:" + re.escape(name) + r"(?![A-Za-z0-9_])|\{" + re.escape(name) + r"\})"
+    m = re.fullmatch(r'"' + ref + r"(?:/(" + _LIT + r'+))?"(?:/(' + _LIT + r"+))?", word)
+    if m is None:
+        return None
+    rest = "/".join(x for x in m.groups() if x is not None)
+    return rest if rest == "" or _rest(rest) else None
+
+
+def _r4_name(ctx, k: int):
+    """ux2 R4 as an allowlist (the hardening round): the NAME of the line's one shape, where the
+    k-th command is its rm, else None. The shape: a first command `NAME=VALUE` alone, VALUE bare
+    or single-quoted and `_absolute`; then only commands named in `_BETWEEN`, none writing
+    `NAME=`; then the rm, last, its words options, literals of `_LIT`, or `$NAME/REST` or
+    `${NAME}/REST` with REST a literal of `_LIT` with no `..` segment and a name in it. Review 3
+    F3: VALUE may be double-quoted (`_r4_value`), and a use `"$NAME"`, `"$NAME"/REST` or
+    `"$NAME/REST"` (`_dq_use`); a VALUE with a blank takes the quoted uses alone."""
+    if getattr(ctx, "_r4", (None,))[0] == k:
+        return ctx._r4[1]
+    got = None
+    sh = _shape(ctx.command)
+    cmds = ctx.cmds
+    if (sh and len(sh) >= 2 and len(sh) == len(cmds) and k == len(cmds) - 1
+            and all(c.level == 0 for c in cmds) and len(sh[0]) == 1 and sh[-1][0] == "rm"):
+        a = _r4_value(sh[0][0])
+        name, blank = (a[0], a[2]) if a else (None, False)
+        ok = a is not None
+        sets = re.compile(r"(?<![A-Za-z0-9_])" + re.escape(name or "_") + r"=")
+        ok = ok and all(w[0] in _BETWEEN and not any(sets.search(x) for x in w)
+                        for w in sh[1:-1])
+        word = re.compile(r"\$(?:" + re.escape(name or "_") + r"(?![A-Za-z0-9_])|\{"
+                          + re.escape(name or "_") + r"\})/(" + _LIT + r"+)\Z")
+        named = False
+        for w in sh[-1][1:] if ok else ():
+            if _RM_OPT.match(w) or w == "--" or _LIT_WORD.match(w):
+                continue
+            r = word.match(w)
+            if r is not None and not blank and _rest(r.group(1)) or _dq_use(w, name) is not None:
+                named = True
+                continue
+            ok = False
+            break
+        got = name if ok and named else None
+    ctx._r4 = (k, got)
+    return got
+
+
+def _rest(r: str) -> bool:
+    parts = r.split("/")
+    return ".." not in parts and any(p not in ("", ".") for p in parts)
+
+
+def _fixed(name: str, c, k: int, ctx) -> bool:
+    """ux2 R4 (entry 11 as amended), as an allowlist: `name` is the NAME of the line's one shape
+    (`_r4_name`), whose k-th command is the rm."""
+    return _r4_name(ctx, k) == name
+
+
+def _unsafe(w: str, c, k: int, ctx) -> bool:
+    """R8: a word that holds a variable once each `${NAME:?...}` is out, unless each is a bare
+    name the line set to a fixed value (ux2 R4)."""
+    if not _RM_VAR.search(_RM_SAFE.sub("", w)):
+        return False
+    names, plain = _bare_names(w)
+    return not (plain and all(_fixed(n, c, k, ctx) for n in names))
+
+
+_TILDE = re.compile(r"~[A-Za-z0-9._+-]*(?=/|\Z)")
+_ESCAPED = re.compile(r"\\[$`]")         # review 2 F9: the reader reads `\$` as a variable
+
+
+def _dq(w: str) -> str:
+    """A word in double quotes, its `$` left to expand; a leading tilde prefix (`~`, `~/`, and
+    review 2 F8: `~user/`, `~+/`, `~-/`) stays outside, so it still expands."""
+    m = _TILDE.match(w)
+    if m:
+        rest = w[m.end():]
+        return w if rest in ("", "/") else m.group(0) + "/" + _dq(rest[1:])
+    return '"' + re.sub(r'(["\\`])', r"\\\1", w) + '"'
+
+
+def _shown(w: str) -> str:
+    """A word the rewrite keeps, written so the shell reads it back the same."""
+    if "$" in w:
+        return _guard(w, set(_bare_names(w)[0]))
+    if _PLAIN.match(w) or (_GLOB.search(w) and not re.search(r"[\s'\"]", w)):
+        return w
+    return shlex.quote(w)
+
+
+def _guard(w: str, keep: set) -> str:
+    """ux2 R1: the word with each bare variable outside `keep` as `${NAME:?}`, double-quoted
+    whole, or, in a word that globs or holds a brace list, its variables alone."""
+    def one(m):
+        n = m.group(2) or m.group(3)
+        return m.group(0) if m.group(1) or n in keep else "${" + n + ":?}"
+    rest = _REF.sub("", w)
+    if _GLOB.search(rest) or _BRACE_LIST.search(rest):       # fix F8: a brace list expands too
+        return _REF.sub(lambda m: '"' + one(m) + '"', w)
+    return _dq(_REF.sub(one, w))
+
+
+_RAW_STOP = " \t\r\n;&|()<>"
+_DQ_ESC = '$`"\\\n'
+_NEVER = "\0"                           # a value that matches no word the reader gives
+
+
+def _skip_sub(t: str, i: int):
+    """The index past the `$(...)` or backtick substitution at t[i], quotes heeded, or None."""
+    if t[i] == "`":
+        while True:
+            i = t.find("`", i + 1)
+            if i < 0:
+                return None
+            if t[i - 1] != "\\":
+                return i + 1
+    depth, i = 0, i + 1
+    while i < len(t):
+        ch = t[i]
+        if ch == "\\":
+            i += 1
+        elif ch == "'":
+            i = t.find("'", i + 1)
+            if i < 0:
+                return None
+        elif ch == '"':
+            got = _raw_word(t, i)
+            if got is None:
+                return None
+            i = got[2] - 1
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return None
+
+
+def _raw_word(t: str, i: int):
+    """ux2 fix F7: (the word at t[i] as written, its value as the reader gives it, the index past
+    it), or None for a quote left open. A substitution's value is `_NEVER`; a word stops at an
+    unquoted blank, operator or redirection."""
+    raw, val, start, dq = [], [], i, False
+    while i < len(t):
+        ch = t[i]
+        if not dq and ch in _RAW_STOP:
+            break
+        if ch == "\\":
+            nxt = t[i + 1:i + 2]
+            if dq and nxt not in _DQ_ESC:
+                val.append("\\" + nxt)
+            elif nxt != "\n":
+                val.append(nxt)
+            i += 2
+            continue
+        if ch == '"':
+            dq = not dq
+            i += 1
+            continue
+        if ch == "'" and not dq:
+            end = t.find("'", i + 1)
+            if end < 0:
+                return None
+            val.append(t[i + 1:end])
+            i = end + 1
+            continue
+        if ch == "`" or (ch == "$" and t[i + 1:i + 2] == "("):
+            end = _skip_sub(t, i)
+            if end is None:
+                return None
+            val.append(_NEVER)
+            i = end
+            continue
+        if ch == "$" and t[i + 1:i + 2] in ("'", '"') and not dq:
+            val.append(_NEVER)              # `$'...'` and `$"..."`: read as no plain word
+            i += 1
+            continue
+        if ch == "$" and t[i + 1:i + 2] == "{":
+            end = t.find("}", i)
+            if end < 0:
+                return None
+            val.append(t[i:end + 1])
+            i = end + 1
+            continue
+        val.append(ch)
+        i += 1
+    if dq:
+        return None
+    raw.append(t[start:i])
+    return "".join(raw), "".join(val), i
+
+
+def _raw_cmds(t: str):
+    """ux2 fix F7: the simple commands of a text as written, each a list of (raw word, value),
+    a redirection and its word dropped, a comment skipped; None where a quote is left open."""
+    cmds, cur, i = [], [], 0
+    while i < len(t):
+        ch = t[i]
+        if ch in " \t\r" or t[i:i + 2] == "\\\n":
+            i += 1 + (ch == "\\")
+            continue
+        if ch == "#":
+            i = t.find("\n", i) if "\n" in t[i:] else len(t)
+            continue
+        if ch in "<>" or t[i:i + 2] == "&>":
+            if cur and cur[-1][0].isdigit() and i and t[i - 1] not in " \t":
+                cur.pop()                    # `2>`: the descriptor is no word
+            while i < len(t) and t[i] in "<>&|-":
+                i += 1
+            if t[i:i + 1] == "(":
+                return None                  # `<(`: a process substitution
+            while i < len(t) and t[i] in " \t":
+                i += 1
+            got = _raw_word(t, i)
+            if got is None:
+                return None
+            i = got[2]
+            continue
+        if ch in ";&|()\n":
+            if cur:
+                cmds.append(cur)
+            cur, i = [], i + 1
+            continue
+        got = _raw_word(t, i)
+        if got is None:
+            return None
+        cur.append(got[:2])
+        i = got[2]
+    if cur:
+        cmds.append(cur)
+    return cmds
+
+
+def _raw_args(c, ctx):
+    """ux2 fix F7: `c`'s args as the line wrote them: the one tail of the line's commands (a
+    level-1 command: of the commands in its words' values) that ends in `c`'s name and args;
+    None where none does, or two differ."""
+    tops = _raw_cmds(ctx.command)
+    if tops is None or not c.args:
+        return None
+    cands = tops
+    if c.level:
+        cands = [d for cmd in tops for _r, v in cmd for d in (_raw_cmds(v) or [])]
+    n, got = len(c.args), set()
+    for cmd in cands:
+        if (len(cmd) > n and [v for _r, v in cmd[-n:]] == list(c.args)
+                and posixpath.basename(cmd[-n - 1][1]) == c.name):
+            got.add(tuple(r for r, _v in cmd[-n:]))
+    return list(got.pop()) if len(got) == 1 else None
+
+
+def _in_place(raw: str, keep: set):
+    """ux2 fix F7: the raw word with each bare `$NAME` or `${NAME}` outside `keep` as `${NAME:?}`
+    where it stands, double-quoted where it stood bare; its quotes, escapes and globs kept. None
+    for a word holding a substitution, a `${...}` that is no plain name, or a `$'...'`."""
+    out, i, dq = [], 0, False
+    while i < len(raw):
+        ch = raw[i]
+        if ch == "'" and not dq:
+            end = raw.find("'", i + 1)
+            if end < 0:
+                return None
+            out.append(raw[i:end + 1])
+            i = end + 1
+            continue
+        if ch == "\\":
+            out.append(raw[i:i + 2])
+            i += 2
+            continue
+        if ch == '"':
+            dq = not dq
+        elif ch == "`":
+            return None
+        elif ch == "$":
+            m = _REF.match(raw, i)
+            if m is None:
+                if raw[i + 1:i + 2] in ("(", "{", "'", '"'):
+                    return None
+            else:
+                n = m.group(2) or m.group(3)
+                g = m.group(0) if m.group(1) or n in keep else "${" + n + ":?}"
+                out.append(g if dq or g == m.group(0) else '"' + g + '"')
+                i = m.end()
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _rewrite(raw: str, keep: set):
+    """ux2 R1, fix F7: a word rewritten with its variables guarded: a word of plain letters and
+    variables alone double-quoted whole (`"${S:?}/x"`), any other in place (`_in_place`).
+    Review 3 F2: a word that starts with a `~` but no tilde prefix `_dq` keeps (`~$S`, `~"$S"`)
+    gives None, the generic example, since zsh expands `~$S` and a quoted one would not."""
+    if raw.startswith("~") and not _TILDE.match(raw):
+        return None
+    rest = _REF.sub("", raw)
+    if not rest or _PLAIN.match(rest):
+        return _guard(raw, keep)
+    return _in_place(raw, keep)
+
+
+def _rm_fix(c, k: int, ctx):
+    """ux2 R1, R2: (the line's rm with each refused word rewritten, (the first refused word,
+    its unguarded names, the word with them empty)), or None where a refused word holds a `$(`
+    or a `${...}` that is no plain name. Fix F7: the words as the line wrote them; where they
+    cannot be found, or a rewrite changes nothing, None."""
+    raws = _raw_args(c, ctx)
+    if raws is None:
+        return None
+    words, first = ["rm"], None
+    for a, r in zip(c.args, raws):
+        if not _unsafe(a, c, k, ctx):
+            words.append(r)
+            continue
+        names, plain = _bare_names(a)
+        if not plain:
+            return None
+        keep = {n for n in names if _fixed(n, c, k, ctx)}
+        g = _rewrite(r, keep)
+        if g is None or g == r:
+            return None
+        if first is None:
+            out = [n for n in dict.fromkeys(names) if n not in keep]
+            empty = _REF.sub(lambda m: "" if (m.group(2) or m.group(3)) in out else m.group(0), a)
+            first = (a, out, empty)
+        words.append(g)
+    line = " ".join(words)
+    return None if _ESCAPED.search(line) else (line, first)     # review 2 F9: the generic line
+
+
 def _rm(c, k, ctx, cell):
-    """R8: a recursive `rm` with a word that holds a variable once each `${NAME:?...}` is out."""
+    """R8: a recursive `rm` with a word that holds a variable once each `${NAME:?...}` is out,
+    other than one the line set to a fixed value (ux2 R4)."""
     if c.name.lower() != "rm" or not any(_recursive(a) for a in c.args):
         return None
-    if not any(_RM_VAR.search(_RM_SAFE.sub("", a)) for a in c.args):
+    if not any(_unsafe(a, c, k, ctx) for a in c.args):
         return None
+    ctx.fix = _rm_fix(c, k, ctx)
     if cell == PRODUCT:
         return (None, (PRODUCT,))
     return ctx.at_here(cell)
@@ -219,12 +661,103 @@ def _elsewhere(c, globs) -> bool:
             or any(p.startswith(_ENV_ELSEWHERE) for p in c.pre))
 
 
+def _last_move(c, k: int, ctx):
+    """ux2: the index and command of the last `cd`, `pushd` or `popd` before the k-th command,
+    at its level, or None."""
+    for j in range(k - 1, -1, -1):
+        d = ctx.cmds[j]
+        if d.level == c.level and d.name in _MOVES:
+            return j, d
+    return None
+
+
+def _cd_word(d):
+    """The one folder word of a `cd`, past its flags, else None (`cd`, `cd -`)."""
+    if d.name != "cd":
+        return None
+    ops = [a for a in d.args if a == "-" or not a.startswith("-")]
+    return ops[0] if len(ops) == 1 and ops[0] != "-" else None
+
+
+def _norm(w: str):
+    """A folder word as a path, or None for one that names no new folder (`.`, `..`, `/`)."""
+    n = posixpath.normpath(w) if w else ""
+    return None if all(p in ("", ".", "..") for p in n.split("/")) else n
+
+
+_INIT_TAKES = frozenset({"-b", "--initial-branch", "--template", "--separate-git-dir",
+                         "--object-format", "--ref-format"})
+
+
+def _no_folder(rest: list) -> bool:
+    """Whether a `git init`'s own words name no folder: flags and their operands alone."""
+    i = 0
+    while i < len(rest):
+        if rest[i] in _INIT_TAKES:
+            i += 1
+        elif not rest[i].startswith("-"):
+            return False
+        i += 1
+    return True
+
+
+_R5_W = r"(" + _LIT + r"+|\"[^\"\n]*\"(?:/" + _LIT + r"+)?)"
+_R5 = re.compile(r"(?:([A-Za-z_][A-Za-z0-9_]*=(?:'[^'\n]*'|\"[^\"\n]*\"|" + _LIT
+                 + r"+))[ \t]*(?:;|&&)[ \t]*)?mkdir(?:[ \t]+-p)?[ \t]+" + _R5_W
+                 + r"[ \t]+&&[ \t]+cd[ \t]+" + _R5_W
+                 + r"[ \t]+&&[ \t]+git[ \t]+init(?:[ \t]+-q)?[ \t]*(?:\Z|&&)")
+
+
+_WORD_START = re.compile(r"[A-Za-z0-9_]")
+
+
+def _made(k: int, ctx) -> bool:
+    """ux2 R5 (entry 11 as amended), as an allowlist (the hardening round): the k-th command is
+    the init of a line that is `mkdir [-p] W && cd W && git init [-q]`, optionally `&& ...` after,
+    the same raw W thrice, W a relative literal of `_LIT` with no `..` segment, not `.`, that does
+    not exist under the cwd now. Review 3 F1: W starts with a word character, since zsh's cd
+    reads `+N` or `-N` as a stack entry and `-` as OLDPWD. Review 3 F3: or the line is
+    `NAME=VALUE; ` (or `&&`) then that, W a double-quoted use of NAME (`_dq_use`), VALUE as
+    R4's (`_r4_value`), and the folder VALUE/REST does not exist now."""
+    m = _R5.match(ctx.command.lstrip(" \t"))
+    if m is None or m.group(2) != m.group(3) or ctx.here is None:
+        return False
+    w, cmds, off = m.group(2), ctx.cmds, 1 if m.group(1) else 0
+    if off:
+        a = _r4_value(m.group(1))
+        rest = _dq_use(w, a[0]) if a else None
+        if rest is None:
+            return False
+        w = a[1] + ("/" + rest if rest else "")
+    elif not _WORD_START.match(w) or ".." in w.split("/") or _norm(w) is None:
+        return False
+    if k != 2 + off or len(cmds) < 3 + off or any(c.level for c in cmds[:3 + off]) or [
+            c.name for c in cmds[off:3 + off]] != ["mkdir", "cd", "git"]:
+        return False
+    return not os.path.lexists(os.path.join(ctx.here, w))
+
+
 def _init(c, k, ctx, cell):
     """R9: `git init` or `git init-db`, aimed nowhere else, while the shell stands in a
-    checkout. A `cd` in the line is not trusted."""
+    checkout. A `cd` in the line is not trusted, but one into a folder the line made (ux2 R5);
+    the refusal holds `git -C "<the cd's word>" init -q` (ux2 R3), the word as the line wrote it
+    with each bare name as `${NAME:?}` (fix F9), else the generic line, as for a word after
+    `init` that starts with a `~` but no tilde prefix (review 4 F1)."""
     g = _git(c)
     if g is None or g[1] not in ("init", "init-db") or _elsewhere(c, g[0]):
         return None
+    move = _last_move(c, k, ctx)
+    word = _cd_word(move[1]) if move else None
+    if word is not None and _no_folder(g[2]) and _made(k, ctx):
+        return None
+    raw = _raw_args(move[1], ctx) if word is not None else None
+    there = _rewrite(raw[move[1].args.index(word)], set()) if raw else None
+    if any(w.startswith("~") and not _TILDE.match(w) for w in g[2]):
+        there = None                        # review 4 F1: `~$S` after init, as `_rewrite` does
+    if there is not None:                   # fix F9: the cd word as written, its names guarded
+        rest = [_shown(w) for w in g[2] if w not in ("-q", "--quiet")]
+        fix = " ".join([f"git -C {there} init -q", *rest])
+        ctx.fix = None if _ESCAPED.search(fix) else fix     # review 2 F9: the generic line
     return ctx.at_here(cell)
 
 
@@ -302,6 +835,8 @@ def sweeping(sub: str, rest: list) -> bool:
 
 _ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)\Z", re.S)
 _EXPORTS = frozenset({"export", "local", "readonly", "declare", "typeset"})
+_LOCALS = frozenset({"local", "declare", "typeset"})
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ONEVAR = re.compile(r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})\Z")
 _HOLDS_VAR = re.compile(r"\$(?:[A-Za-z_]|\{)")
 _SAFE_VAR = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:\?")
@@ -328,10 +863,17 @@ def _assigns(cmds) -> dict:
                 out.setdefault(m.group(1), []).append((k, m.group(2), c.level,
                                                        clean and c.name == ""))
         if c.name in _EXPORTS:
+            # ux2 fix F3: a flag but `-x` or `-r` (`-n`, a nameref; `-a`, `-i`) makes no fixed
+            # value, nor does a bare name after `local`, `declare` or `typeset` (a local, unset)
+            odd = c.name != "export" and any(a[:1] in "-+" and a not in ("-x", "-r")
+                                              for a in c.args if not _ASSIGN.match(a))
             for a in c.args:
                 m = _ASSIGN.match(a)
                 if m:
-                    out.setdefault(m.group(1), []).append((k, m.group(2), c.level, clean))
+                    out.setdefault(m.group(1), []).append(
+                        (k, None if odd else m.group(2), c.level, clean and not odd))
+                elif c.name in _LOCALS and _NAME.fullmatch(a):
+                    out.setdefault(a, []).append((k, None, c.level, False))
         if c.name in ("for", "select") and c.args:
             out.setdefault(c.args[0], []).append((k, None, c.level, False))
         if c.name in ("read", "mapfile", "readarray", "getopts", "printf"):
@@ -1061,15 +1603,30 @@ def _armed_by(got) -> str:
     return f"entry {n} (`{{}}`) of {f}, line {line}"
 
 
-def _reason(name: str, cell: str, top, got, how: str, unread=None) -> str:
+def _empty_says(first) -> str:
+    """ux2 R2: what the first refused word is with its variables empty."""
+    word, names, empty = first
+    who = " and ".join(names)
+    if not empty:
+        return f"with {who} empty, `{word}` is an empty word"
+    where = ", an absolute path" if empty.startswith("/") else ""
+    return f"with {who} empty, `{word}` is `{empty}`{where}"
+
+
+def _reason(name: str, cell: str, top, got, how: str, unread=None, fix=None) -> str:
     by = _armed_by(got).replace("{}", cell)
-    if name == "rm":
+    if name == "rm" and fix:                                # ux2 R1, R2
+        text = (f"{HEAD} the rm rule, {by}: a recursive rm of a variable that may be empty; "
+                f"{_empty_says(fix[1])}. Write `{fix[0]}`, which stops on an empty variable.")
+    elif name == "rm":
         text = (f"{HEAD} the rm rule, {by}: a recursive rm of a variable that may be empty "
-                "removes from where the shell stands. Write `rm -rf \"${T:?}\"`, which stops "
-                "when T is empty.")
+                "may name a path from the root: with X empty, `$X/sub` is `/sub`. Write "
+                "`rm -rf \"${T:?}\"`, which stops when T is empty.")
     elif name == "init":
+        how_to = (f" A `cd` in the line is not followed: write `{fix}`." if fix else
+                  " Name the folder: `git -C <folder> init`.")
         text = (f"{HEAD} the git init rule, {by}: the shell stands in the checkout {top}, "
-                "where a new repository would be made. Name the folder: `git -C <folder> init`.")
+                f"where a new repository would be made.{how_to}")
     elif name == "identity":
         text = (f"{HEAD} the identity rule, {by}: this sets a git identity in the checkout "
                 f"{top}. Pass it per command: `git -c user.name=<name> -c user.email=<address> "
@@ -1160,12 +1717,14 @@ def _judge(payload: dict, env, command: str) -> list:
         got = None
         for k, c in enumerate(cmds):
             ctx.unread = None                   # ux1 fix F3: never a word another cell read
+            ctx.fix = None
             got = judge(c, k, ctx, cell)
             if got:
+                fix = ctx.fix
                 veil = ctx.unread if name == "push" else None
                 if veil and _read_push(cmds, k, ctx, cell, judge):
                     veil = None
-                hits.append((name, cell, got[0], got[1], STRICT, veil))
+                hits.append((name, cell, got[0], got[1], STRICT, veil, fix))
                 break
         if got:
             continue
