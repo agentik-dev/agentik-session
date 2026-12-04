@@ -89,3 +89,12 @@ def test_r1_each_refusal_holds_its_rewrite_and_the_rewrite_passes(box):
 def test_r1_a_word_with_no_name_to_guard_keeps_the_generic_example(box):
     reason = _refused(box, 'rm -rf "$(mktemp -d)"/x', box.p)
     assert 'rm -rf "${T:?}"' in reason, reason
+
+
+def test_r2_the_refusal_names_the_path_an_empty_variable_leaves(box):
+    reason = _refused(box, "rm -rf $X/sub", box.p)
+    assert "`/sub`" in reason and "absolute" in reason, reason
+    assert "where the shell stands" not in reason, reason
+    reason = _refused(box, "rm -rf $S/scratch/x build/$T", box.p)
+    assert "`/scratch/x`" in reason, reason
+    assert "where the shell stands" not in _refused(box, "rm -rf $T", box.p)

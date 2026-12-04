@@ -1140,18 +1140,25 @@ def _armed_by(got) -> str:
     return f"entry {n} (`{{}}`) of {f}, line {line}"
 
 
+def _empty_says(first) -> str:
+    """ux2 R2: what the first refused word is with its variables empty."""
+    word, names, empty = first
+    who = " and ".join(names)
+    if not empty:
+        return f"with {who} empty, `{word}` is an empty word"
+    where = ", an absolute path" if empty.startswith("/") else ""
+    return f"with {who} empty, `{word}` is `{empty}`{where}"
 
 
 def _reason(name: str, cell: str, top, got, how: str, unread=None, fix=None) -> str:
     by = _armed_by(got).replace("{}", cell)
-    if name == "rm" and fix:                                # ux2 R1
-        text = (f"{HEAD} the rm rule, {by}: a recursive rm of a variable that may be empty "
-                f"removes from where the shell stands. Write `{fix[0]}`, which stops on an "
-                "empty variable.")
+    if name == "rm" and fix:                                # ux2 R1, R2
+        text = (f"{HEAD} the rm rule, {by}: a recursive rm of a variable that may be empty; "
+                f"{_empty_says(fix[1])}. Write `{fix[0]}`, which stops on an empty variable.")
     elif name == "rm":
         text = (f"{HEAD} the rm rule, {by}: a recursive rm of a variable that may be empty "
-                "removes from where the shell stands. Write `rm -rf \"${T:?}\"`, which stops "
-                "when T is empty.")
+                "may name a path from the root: with X empty, `$X/sub` is `/sub`. Write "
+                "`rm -rf \"${T:?}\"`, which stops when T is empty.")
     elif name == "init":
         text = (f"{HEAD} the git init rule, {by}: the shell stands in the checkout {top}, "
                 "where a new repository would be made. Name the folder: `git -C <folder> init`.")
