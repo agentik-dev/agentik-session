@@ -371,9 +371,9 @@ def test_report_prints_each_window_held_or_idle_and_under_90():
 
 def test_report_with_a_session_ledger_keeps_its_table_and_exit():
     ledger.append(config.state_dir(os.environ), {"session": "s1", "ended": "2026-10-12T01:00:00+00:00"})
-    rc, out, _ = run("report")
+    rc, out, _ = run("report", "--all")               # ux10 R1: a fixed day is past the window
     assert rc == 0 and out.splitlines()[-1] == "admission: no ledger" and "s1" in out
-    rc, out, _ = run("report", "--json")
+    rc, out, _ = run("report", "--json", "--all")
     assert rc == 0 and "admission" not in out
 
 

@@ -327,10 +327,10 @@ def _chain_lines(state):
 def test_s19_report_ignores_chain_lines():
     state = resolver.state_dir(os.environ)
     ledger.append(state, {"session": "s1", "ended": "2026-10-10T01:00:00+00:00", "turns": 3})
-    before = [run("report"), run("report", "--json")]
+    before = [run("report", "--all"), run("report", "--json", "--all")]    # ux10 R1: a fixed day
     assert before[0][0] == 0 and before[1][0] == 0
     _chain_lines(state)
-    assert [run("report"), run("report", "--json")] == before
+    assert [run("report", "--all"), run("report", "--json", "--all")] == before
 
 
 def test_s19_report_chains():

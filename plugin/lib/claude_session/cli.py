@@ -203,6 +203,7 @@ def profile_flags(model, effort, args) -> list:
 
 # The profiles whose description says they respawn: a start of one that no launcher holds says so.
 RESPAWNS = ("orchestrator", "orchestrator-opus")
+REPORT_DAYS = 7              # `report`'s window with no --since and no --all (packet ux10, R1)
 
 
 def start_prompt(cwd, env) -> str:
@@ -688,15 +689,23 @@ def cmd_report(args) -> int:
             return 2
         print(json.dumps(rows, indent=2) if args.json else ledger.chain_table(rows))
         return 0
+    # Packet ux10 R1: no --since and no --all reads the last REPORT_DAYS days alone.
+    from datetime import datetime, timedelta, timezone
+    if args.all and args.since:
+        _die("report: --all reads the whole ledger and --since from a day; name one", 2)
+    since = args.since or (None if args.all else (
+        datetime.now(timezone.utc) - timedelta(days=REPORT_DAYS)).strftime("%Y-%m-%d"))
+    window = (f"the last {REPORT_DAYS} days, since {since}; --all reads the whole ledger"
+              if since and not args.since else None)
     # Packet S54 R4, R5: `read`'s rows, each session's last, and the count folded, in one read.
-    rows, folded = ledger.fold(ledger.lines(resolver.state_dir(os.environ)), args.since)
+    rows, folded = ledger.fold(ledger.lines(resolver.state_dir(os.environ)), since)
     note = (f"folded: {folded} earlier rows; a resumed session reads as its last"
             if folded > 0 else None)
     # The admission section (packet S27b ruling 5) follows the plain table, and stands alone
     # when the session ledger is empty: an idle window is reported, never hidden (§3.6).
     if not rows:
-        print("the ledger is empty" + (f" since {args.since}" if args.since else ""),
-              file=sys.stderr)
+        print("the ledger is empty" + (f" in {window}" if window else
+                                       f" since {since}" if since else ""), file=sys.stderr)
         if not args.json:
             print(admission.report(os.environ))
         return 2
@@ -708,6 +717,8 @@ def cmd_report(args) -> int:
     print(ledger.table(rows))
     if note:
         print(note)
+    if window:
+        print(window)
     print()
     print(admission.report(os.environ))
     return 0
@@ -3373,7 +3384,10 @@ def build_parser() -> argparse.ArgumentParser:
     mr.set_defaults(func=cmd_measure)
 
     rp = sub.add_parser("report", help="the ledger: one row per ended session")
-    rp.add_argument("--since", metavar="YYYY-MM-DD")
+    rp.add_argument("--since", metavar="YYYY-MM-DD",
+                    help=f"the rows ended on or after this day (default: the last {REPORT_DAYS} "
+                         "days)")
+    rp.add_argument("--all", action="store_true", help="the whole ledger")
     rp.add_argument("--json", action="store_true")
     rw = rp.add_mutually_exclusive_group()
     rw.add_argument("--chains", action="store_true",

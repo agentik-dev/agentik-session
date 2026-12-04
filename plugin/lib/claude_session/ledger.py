@@ -260,10 +260,17 @@ def entry_for(m: dict, *, project, profile, cwd, exit_reason, claude_md_bytes=No
 def table(rows: list[dict]) -> str:
     head = ("ended", "session", "project", "turns", "tokens", "max_ctx", "zone", "exit")
     body = [(str(r.get("ended") or "")[:16], str(r.get("session") or "")[:8],
-             str(r.get("project") or "")[-24:], str(r.get("turns")), str(r.get("tokens")),
+             _project(r), str(r.get("turns")), str(r.get("tokens")),
              str(r.get("max_context")), str(r.get("zone_at_end")), str(r.get("exit_reason")))
             for r in rows]
     return _columns(head, body)
+
+
+def _project(r: dict) -> str:
+    """Packet ux10 R1: the base name of the row's `repo`, else its project's last 24 bytes."""
+    repo = r.get("repo")
+    base = os.path.basename(repo.rstrip("/")) if isinstance(repo, str) else ""
+    return base or str(r.get("project") or "")[-24:]
 
 
 def chain_table(rows: list[dict]) -> str:

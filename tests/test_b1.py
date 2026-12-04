@@ -428,7 +428,7 @@ def test_t11_report_json_carries_both_keys_on_a_new_row(env, tmp_path, monkeypat
     from claude_session import cli as c
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
-        rc = c.main(["report", "--json"])
+        rc = c.main(["report", "--json", "--all"])    # ux10 R1: a fixed day
     rows = json.loads(out.getvalue())
     assert rc == 0 and len(rows) == 2
     assert "effort" not in rows[0] and "effort_from" not in rows[0]      # S49: as written
