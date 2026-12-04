@@ -207,6 +207,29 @@ def test_r3_a_close_at_t_of_a_moved_line_reaches_the_sender(four, capsys, monkey
     assert back in ctx(call("UserPromptSubmit", beta))
 
 
+def test_r3_the_line_back_to_a_mapped_sender_with_no_session_goes_to_its_answerer(four,
+                                                                                    monkeypatch):
+    alpha, beta, gamma, delta = four
+    lid = send(delta, gamma)                               # delta, mapped, sends; no session
+    assert lines._carry(state(), r(gamma)) == 1
+    back, why = lines.close(state(), r(gamma), lid, "done")
+    assert why is None
+    _, ptr = files(alpha)[back]
+    assert ptr["for"] == r(delta) and ptr["closes"] == lid
+    assert ptr["head"] == f"for delta: line {lid} closed as done"
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", r(alpha))
+    assert ctx(call("UserPromptSubmit", alpha)) == said(back, "gamma", ptr["head"])
+
+
+def test_r3_a_moved_line_is_closed_at_t_alone(four):
+    alpha, beta, gamma, _ = four
+    lid = send(beta, gamma)
+    lines._carry(state(), r(gamma))
+    with pytest.raises(lines.Refused, match="not addressed to this checkout"):
+        lines.close(state(), r(alpha), lid, "done")
+    assert lines.close(state(), r(gamma), lid, "declined")[1] is None
+
+
 # Acceptance 4, R4: the map's other rules stand.
 
 def test_r4_a_mapped_repo_with_no_session_is_answered_for(four, monkeypatch):
