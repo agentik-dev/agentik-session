@@ -148,6 +148,7 @@ class _Ctx:
                                                                       here, cmds)
         self.tops, self.arms, self.passes, self.plan = {}, {}, [], None
         self.assigns = _assigns(cmds)
+        self.unread = None              # ux1 R2: (kind, word) of the push hit's veiled word
 
     def armed(self, cell: str, top):
         """What arms a rule for a checkout: (`product`,) for a product rule, else the title's
@@ -640,20 +641,23 @@ def _takes(w: str) -> bool:
     return len(w) > 2 and "=" not in w and any(o.startswith(w) for o in _LAND_TAKES)
 
 
-def _pushing_verb(words: list, veil: bool = True, split=None):
+def _pushing_verb(words: list, veil: bool = True, split=None, seen=None):
     """R3: the repo operands of `gate publish`, or of `gate land` or `gate train` (sq2b) with
     `--push` (or an abbreviation argparse takes) before a `--`, each at the verb's position as
     the tool's parser places it; None for any other verb. Without `veil` (review 2 F2), a word
     the shell expands is never the verb's or the flag's. Where `split()` holds (sq2b review 2 F1:
     the line has an expansion outside quotes; no `split`, it holds), a train's veiled operand
-    may be several words."""
+    may be several words. ux1 R2: `seen` (a list) takes ("verb" or "flag", the word) for a
+    veiled word it reads as a push."""
     i = 0
     for want in ("gate", None):
         while i < len(words) and words[i].startswith("-"):
             if _veiled(words[i]):
+                _saw(seen, veil, "flag", words[i])
                 return [] if veil else None             # review 1 fix 2: a word the shell expands
             i += 1                                      # global and gate's options: no operand
         if i < len(words) and _veiled(words[i]):
+            _saw(seen, veil, "verb", words[i])
             return [] if veil else None
         if i >= len(words) or (want and words[i] != want):
             return None
@@ -661,7 +665,7 @@ def _pushing_verb(words: list, veil: bool = True, split=None):
     verb, rest = words[i - 1], words[i:]
     if verb not in ("publish", "land", "train"):
         return None
-    ops, push, done, j, hid = [], False, False, 0, False
+    ops, push, done, j, hid, read = [], False, False, 0, False, False
     while j < len(rest):
         w = rest[j]
         if done or not w.startswith("-") or w == "-":
@@ -669,10 +673,11 @@ def _pushing_verb(words: list, veil: bool = True, split=None):
         elif w == "--":
             done = True
         elif w in _LAND_PUSH:
-            push = True
+            push = read = True
         if veil and not done and _veiled(w) and (
                 w.startswith("-") or (verb != "train" and len(ops) > 4)):
             push = True             # review 1 fix 2, review 2 F1: a flag, or past land's 4 operands
+            _saw(seen, veil, "flag", w)
         elif verb in ("land", "train") and _takes(w):
             j += 1
         elif verb == "train" and veil and not done and _veiled(w):
@@ -682,7 +687,15 @@ def _pushing_verb(words: list, veil: bool = True, split=None):
         return ops
     if hid and (len(ops) < 4 or (len(ops) - 1) % 3 or split is None or split()):
         push = True                 # split, or not one repo and whole triples: it may hide one
+    if read and seen:               # ux1 fix F3: a `--push` it read decides; no word is named
+        seen.clear()
     return ops[:1] if push else None
+
+
+def _saw(seen, veil: bool, kind: str, w: str) -> None:
+    """ux1 R2: keep the first veiled word a push was read from, as the shell's line spells it."""
+    if veil and seen is not None and not seen:
+        seen.append((kind, w.replace(shellreader._SUB_OUT, "$(...)")))
 
 
 def _pathlike(w: str) -> bool:
@@ -861,14 +874,20 @@ def _run_folders(c, k, ctx) -> list:
 def _pushes(c, k, ctx, cell, veil: bool = True, extra=()):
     """g10 R2, R3: a git push or its plumbing, or the tool's `gate publish` or `gate land
     --push`, in an armed checkout; `veil` as in `_tool_words`, `extra` as in `_pushed`."""
+    seen = []                               # ux1 R2: the veiled word a push was read from
     g = _git(c)
     if g is not None:
         sub = g[1].lower()
         if (veil and _veiled(sub)) or sub in _PUSHES or (sub == "subtree" and "push" in g[2]):
-            return _pushed(c, k, ctx, cell, g[0], extra)
+            if veil and _veiled(sub):
+                _saw(seen, veil, "verb", g[1])
+            got = _pushed(c, k, ctx, cell, g[0], extra)
+            if got and seen:
+                ctx.unread = seen[0]
+            return got
         return None
     words = _tool_words(c, veil)
-    ops = _pushing_verb(words, veil, lambda: c.level > 0 or _line_splits(ctx)) \
+    ops = _pushing_verb(words, veil, lambda: c.level > 0 or _line_splits(ctx), seen) \
         if words is not None else None      # review 3 F1: a shell's `-c` text reads as bare
     if ops is None:
         return None
@@ -885,6 +904,8 @@ def _pushes(c, k, ctx, cell, veil: bool = True, extra=()):
         top = top_of(f, ctx.tops)
         got = ctx.armed(cell, top) if top else None
         if got:
+            if seen:
+                ctx.unread = seen[0]
             return (top, got)
     return None
 
@@ -1040,7 +1061,7 @@ def _armed_by(got) -> str:
     return f"entry {n} (`{{}}`) of {f}, line {line}"
 
 
-def _reason(name: str, cell: str, top, got, how: str) -> str:
+def _reason(name: str, cell: str, top, got, how: str, unread=None) -> str:
     by = _armed_by(got).replace("{}", cell)
     if name == "rm":
         text = (f"{HEAD} the rm rule, {by}: a recursive rm of a variable that may be empty "
@@ -1070,6 +1091,8 @@ def _reason(name: str, cell: str, top, got, how: str) -> str:
         text = (f"{HEAD} the sweep rule, {by}, arms it for the checkout {top}: this adds or "
                 "commits every changed file there, another sitting's included. Add paths by "
                 "name: `git add <path> ...`, then `git commit -m ...`.")
+    if name == "push" and unread:                           # ux1 R2
+        text += f" It may be no push: the {unread[0]} is {unread[1]}, which it cannot read; name it."
     if how == LOOSE:
         text += (" Part of the line could not be read as commands and holds the rule's words: "
                  "write it more simply.")
@@ -1136,9 +1159,13 @@ def _judge(payload: dict, env, command: str) -> list:
             continue
         got = None
         for k, c in enumerate(cmds):
+            ctx.unread = None                   # ux1 fix F3: never a word another cell read
             got = judge(c, k, ctx, cell)
             if got:
-                hits.append((name, cell, got[0], got[1], STRICT))
+                veil = ctx.unread if name == "push" else None
+                if veil and _read_push(cmds, k, ctx, cell, judge):
+                    veil = None
+                hits.append((name, cell, got[0], got[1], STRICT, veil))
                 break
         if got:
             continue
@@ -1154,6 +1181,16 @@ def _judge(payload: dict, env, command: str) -> list:
     for why in ctx.passes:
         instructionguard.log(payload, env, "pass", here, why=why)
     return hits
+
+
+def _read_push(cmds, k, ctx, cell, judge) -> bool:
+    """ux1 fix F3: whether a command after the k-th pushes in the cell with no veiled word, so
+    the refusal names none (`git $V; git push`)."""
+    for j in range(k + 1, len(cmds)):
+        ctx.unread = None
+        if judge(cmds[j], j, ctx, cell) and ctx.unread is None:
+            return True
+    return False
 
 
 def check(payload: dict, env) -> dict:

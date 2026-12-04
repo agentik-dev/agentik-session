@@ -72,13 +72,233 @@ _CHARTER_WORD = re.compile(r"(?<![\w-])charter(?![\w.-])")
 _CHARTER_READ = re.compile(r"[ \t]+(?:" + "|".join(CHARTER_READS) + r")(?![\w.-])")
 
 
+CHARTER_HELP = ("-h", "--help")     # ux1 R1: `charter --help` prints and writes nothing
+CHARTER_READ_BOUND = 64 * 1024      # ux1 R1: a longer line is judged by the pin's text rule
+_LAUNCHER_NAMES = frozenset({"agentik-session", "claude-session", "claude_session"})
+_TOOL_MODULES = ("claude_session", "claude_session.cli", "claude_session.__main__")
+# Fix of review 4, the coordinator's ruling S1: the list names what passes, word by word. A line
+# the pin's text rule refuses passes only as one or more simple commands joined by `|`, `;` or
+# `&&`, each word the command's name, an operand that does not start with `-`, or a flag of that
+# command's exact list below, none of which takes the word after it (a value is glued, as `-A3`).
+# No `{ } $ ` * ? [ ~ #` and no newline in the line, no unquoted `^`, paren or `<`, and no
+# redirect but `>/dev/null` and `2>/dev/null`. Each row: the letters that stand alone or cluster
+# (`-rn`), the exact words, a pattern of glued values.
+_READ_OFF = frozenset("{}$`*?[~#\n\r")
+_GREP_WORDS = ("nilrRwvFEhHosq", frozenset({"--"}), re.compile(r"-[ABC][0-9]+|--max-count=[0-9]+"))
+_GIT_WORDS = ("", frozenset({"--oneline", "--stat", "--name-only", "--name-status", "-p",
+                             "--no-color", "--no-patch"}),
+              re.compile(r"-[0-9]+|-U[0-9]+|--unified=[0-9]+"))
+_READ_WORDS = {
+    "grep": _GREP_WORDS, "rg": _GREP_WORDS,
+    "git grep": ("nilwvFEhHosq",) + _GREP_WORDS[1:],
+    "git log": _GIT_WORDS, "git show": _GIT_WORDS, "git diff": _GIT_WORDS,
+    "wc": ("lwm", frozenset(), None),
+    "head": ("", frozenset(), re.compile(r"-n[0-9]+|-[0-9]+|-c[0-9]+")),
+    "cat": ("", frozenset(), None),
+    "ls": ("lad1hR", frozenset(), None),
+}
+_READ_WORDS["tail"] = _READ_WORDS["head"]
+_SED_PRINT = re.compile(r"[0-9]+(?:,[0-9$]+)?p\Z|\$p\Z")
+_CHARTER_DOORS = {"agentik": ["session", "charter"], "agentik-session": ["charter"]}
+
+
 class _HelperCharter:
-    """The rule, with a compiled pattern's `search`: the first `charter` it denies (a match in
-    the plain text), else None."""
+    """The rule. Packet ux1-charter-reads R1: `denies` judges the words `shellreader.commands`
+    reads (a first-level shell's script included): a command whose words are the launcher, then
+    `charter`, then a verb other than CHARTER_READS or CHARTER_HELP. The pin's text rule
+    (`search`, a compiled pattern's: the first `charter` it denies, else None) still judges what
+    the reader leaves unread, a python's code that runs no file, and a line it cannot read.
+    The fix of review 2, the coordinator's ruling: the words let through a line the text rule
+    refuses only when every command in it is a read of the closed list (`_reads`)."""
 
     @staticmethod
     def plain(cmd: str) -> str:
         return cmd.replace("\\\n", "").replace("'", "").replace('"', "").replace("\\", "")
+
+    def denies(self, cmd: str) -> bool:
+        if len(cmd) > CHARTER_READ_BOUND:               # n33 T21: the reader takes 1.3 s at
+            return self.search(cmd) is not None         # 950 KB; the pin's text rule is linear
+        try:
+            cmds, unread = shellreader.commands(cmd, None, {"HOME": "/nonexistent"})
+        except Exception:                               # noqa: BLE001 - fail-closed: the pin's
+            return self.search(cmd) is not None
+        named = []                                      # the line's text names a writing verb
+
+        def mentions() -> bool:
+            if not named:
+                line = self.plain(cmd)
+                named.append(any(_CHARTER_READ.match(line, w.end()) is None
+                                 for w in _CHARTER_WORD.finditer(line)))
+            return named[0]
+        for c in cmds:
+            if self._command(c, mentions):
+                return True
+            if c.name.lower() in lineguard._PRINTERS:
+                continue
+            args, n = c.args, len(c.args)
+            nxt = [n] * (n + 2)                         # the first word at or after i no flag
+            for i in range(n - 1, -1, -1):
+                w = args[i]
+                nxt[i] = nxt[i + 1] if w.startswith("-") and not lineguard._veiled(w) else i
+            for i, w in enumerate(args):                # `timeout 9 <launcher> ...`, `xargs ...`
+                b = os.path.basename(w).lower()
+                if not (b in _LAUNCHER_NAMES or b == "agentik" or lineguard._PY_NAME.match(b)) \
+                        or any(ch.isspace() for ch in w):
+                    continue
+                end = i + 1                             # three words past the flags, and one:
+                for _ in range(3):                      # the door's `session`, a module, a
+                    end = nxt[min(end, n)] + 1          # script, then `charter` and its verb
+                if self._command(c._replace(name=w, args=args[i + 1:min(end + 1, n)]), mentions):
+                    return True
+        return self.search(cmd) is not None and not self._reads(cmd)
+
+    @staticmethod
+    def _reads(cmd: str) -> bool:
+        """Fix of review 4, S1: whether the line is one or more commands of the word table
+        (`_READ_WORDS`, `sed -n '<n>[,<n>]p'`, the launcher's `charter` read), joined by `|`, `;`
+        or `&&`, with no write but to /dev/null and no character the shell expands."""
+        cmds = _HelperCharter._simple(cmd)
+        return bool(cmds) and all(_HelperCharter._read(words) for words in cmds)
+
+    @staticmethod
+    def _simple(cmd: str):
+        """The line's simple commands as word lists, or None where it holds anything but words,
+        the joins `|`, `;` and `&&`, and a `>/dev/null` or `2>/dev/null`. The shell's quoting is
+        read here (a `'...'`, a `"..."`, a backslash), so a quoted `|` stays a word."""
+        if any(ch in _READ_OFF for ch in cmd):
+            return None
+        cmds, words, word, n, i, last = [], [], None, len(cmd), 0, ""
+        while i < n:
+            ch = cmd[i]
+            if ch in " \t|;&<>()":
+                start = word is None                    # no word glued before this character
+                if word is not None:
+                    words.append(word)
+                word = None
+                if ch in " \t":
+                    i += 1
+                    continue
+                j = i
+                while j < n and cmd[j] in "|;&<>()":
+                    j += 1
+                op, i = cmd[i:j], j
+                if op == ">":                           # `>/dev/null`, or `2>` glued
+                    if not start and words and words[-1].isdigit():
+                        if words[-1] != "2" or glued2 is False:
+                            return None
+                        words.pop()
+                    while i < n and cmd[i] in " \t":
+                        i += 1
+                    k = i
+                    while k < n and cmd[k] not in " \t|;&<>()":
+                        k += 1
+                    if cmd[i:k] != "/dev/null":
+                        return None
+                    i = k
+                    continue
+                if op not in ("|", ";", "&&") or not words:
+                    return None
+                cmds.append(words)
+                words, last = [], op
+                continue
+            if word is None:                            # a word starts: is it a bare `2`?
+                word, glued2 = "", cmd[i:i + 2] == "2>"
+            last = ""
+            if ch == "'":
+                k = cmd.find("'", i + 1)
+                if k < 0:
+                    return None
+                word, i = word + cmd[i + 1:k], k + 1
+                glued2 = False
+            elif ch == '"':
+                i += 1
+                while i < n and cmd[i] != '"':
+                    if cmd[i] == "\\" and i + 1 < n and cmd[i + 1] in '"\\':
+                        i += 1
+                    word, i = word + cmd[i], i + 1
+                if i >= n:
+                    return None
+                i, glued2 = i + 1, False
+            elif ch == "\\":
+                if i + 1 >= n:
+                    return None
+                word, i, glued2 = word + cmd[i + 1], i + 2, False
+            elif ch == "^":                             # zsh's EXTENDED_GLOB reads it bare
+                return None
+            else:
+                word, i = word + ch, i + 1
+        if word is not None:
+            words.append(word)
+        if words:
+            cmds.append(words)
+        elif last in ("|", "&&"):
+            return None
+        return cmds
+
+    @staticmethod
+    def _read(words: list) -> bool:
+        """One command of the word table: its name as written (never a path), then each word an
+        operand that does not start with `-` or a flag of its row; `sed -n` with one print
+        script first; the launcher's door, a read verb, then operands."""
+        name, args = words[0], words[1:]
+        if name in _CHARTER_DOORS:
+            door = _CHARTER_DOORS[name]
+            k = len(door)
+            return (args[:k] == door and len(args) > k
+                    and args[k] in CHARTER_READS + CHARTER_HELP
+                    and not any(a.startswith("-") for a in args[k + 1:]))
+        if name == "sed":
+            return (len(args) >= 2 and args[0] == "-n" and _SED_PRINT.match(args[1]) is not None
+                    and not any(a.startswith("-") for a in args[2:]))
+        if name == "git":
+            if not args:
+                return False
+            name, args = f"git {args[0]}", args[1:]
+        row = _READ_WORDS.get(name)
+        if row is None:
+            return False
+        letters, exact, glued = row
+        i = 0
+        while i < len(args):
+            a, i = args[i], i + 1
+            if not a.startswith("-"):
+                continue
+            if a in exact or glued is not None and glued.fullmatch(a):
+                continue
+            if name in ("head", "tail") and a == "-n" and i < len(args) and args[i].isdigit():
+                i += 1                                  # `-n 5`: the one two-word form
+                continue
+            if len(a) < 2 or not letters or any(ch not in letters for ch in a[1:]):
+                return False
+        return True
+
+    def _command(self, c, mentions) -> bool:
+        """Whether one command is the launcher's `charter` with a writing verb."""
+        if lineguard._veiled(c.name):                   # `$T charter open`: may be the launcher
+            words = list(c.args)
+        elif c.name.lower() == "charter":               # a substitution's output was the word
+            words = [c.name, *c.args]
+        else:
+            got = lineguard._launched(c)
+            if got is None:                             # a python's `-c` or input: `_unseen`
+                return False
+            base, words = got
+            if base not in _LAUNCHER_NAMES:
+                if base != "agentik":
+                    return False
+                i = lineguard._past_door(words)
+                if i >= len(words) or not (words[i] == "session" or lineguard._veiled(words[i])):
+                    return False
+                words = words[i + 1:]
+        i = 0
+        while i < len(words) and words[i].startswith("-") and not lineguard._veiled(words[i]):
+            i += 1                                      # flags before the verb, as at the pin
+        if i >= len(words):
+            return False
+        if words[i] != "charter":
+            return lineguard._veiled(words[i]) and mentions()
+        verb = words[i + 1] if i + 1 < len(words) else None
+        return verb not in CHARTER_READS + CHARTER_HELP
 
     def search(self, cmd: str):
         for line in self.plain(cmd).split("\n"):
@@ -439,7 +659,7 @@ def _helper_charter(payload: dict) -> bool:
     if not payload.get("agent_id") or payload.get("tool_name") != "Bash":
         return False
     cmd = (payload.get("tool_input") or {}).get("command")
-    return isinstance(cmd, str) and HELPER_CHARTER.search(cmd) is not None
+    return isinstance(cmd, str) and HELPER_CHARTER.denies(cmd)
 
 
 # Packet nw3-helper-wait: an agent is never the wait. Under the session's resolved
