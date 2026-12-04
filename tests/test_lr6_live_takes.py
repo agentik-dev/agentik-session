@@ -1,0 +1,233 @@
+"""Packet lr6-live-takes: the map applies only while the repo has no live session; a session that
+starts in a mapped repo takes its own lines and those waiting for it in its answerer's box.
+
+Every case runs in the per-test temp HOME and state root (conftest) with temp checkouts under
+`tmp_path`; no live state, box or map is read. The names are made up: `alpha` answers for
+`gamma` and `delta`; `beta` is a sender."""
+
+import json
+import os
+import time
+
+import pytest
+
+from claude_session import answers, cli, doctor, lines, standing
+
+from test_in3_line import SID, call, checkout, ctx, said, send, state  # noqa: F401
+from test_lr2_answers import files, map_file, write_map
+from test_lr3_standing import dead_pid, made_up, mine, verb  # noqa: F401
+
+
+@pytest.fixture(autouse=True)
+def plain(monkeypatch):
+    for k in ("CLAUDE_CODE_ENTRYPOINT", "CLAUDE_PROJECT_DIR", "CLAUDE_SESSION_HELPER",
+              "CLAUDE_CODE_SESSION_ID"):
+        monkeypatch.delenv(k, raising=False)
+
+
+@pytest.fixture
+def four(tmp_path, monkeypatch):
+    """alpha, the answerer; beta, a sender; gamma and delta, answered for by alpha."""
+    alpha, beta, gamma, delta = (checkout(tmp_path, n) for n in ("alpha", "beta", "gamma",
+                                                                    "delta"))
+    write_map({"answer": (alpha, [gamma, delta])})
+    return alpha, beta, gamma, delta
+
+
+def r(co) -> str:
+    return str(co.resolve())
+
+
+def own(ptr: dict, co) -> None:
+    """Written in `co`'s own box, as a line to it with no map."""
+    assert ptr["to"] == r(co) and "for" not in ptr and not ptr["head"].startswith("for ")
+
+
+def live(co, sid="s-live"):
+    return made_up(co, sid, time.time())
+
+
+# Acceptance 1, R1: a mapped T with a live record gets its lines in its own box.
+
+def test_r1_send_to_a_mapped_repo_with_a_live_session_goes_to_its_own_box(four):
+    alpha, beta, gamma, _ = four
+    live(gamma)
+    lid = send(beta, gamma)
+    assert files(alpha) == {}
+    own(files(gamma)[lid][1], gamma)
+
+
+def test_r1_send_text_and_told_say_its_own_box_live(four, capsys):
+    alpha, beta, gamma, _ = four
+    live(gamma)
+    rc, out, err = verb(capsys, "send", str(gamma), "--text", "a word")
+    assert rc == 0 and files(alpha) == {}
+    lid = out.strip()
+    _, ptr = files(gamma)[lid]
+    own(ptr, gamma)
+    assert ptr["head"] == "a word"
+    assert err == f"line send: box of {r(gamma)}: live\n"
+
+
+def test_r1_a_close_s_line_back_to_a_live_mapped_sender_is_its_own(four):
+    alpha, beta, gamma, _ = four
+    lid = send(gamma, beta)
+    live(gamma)
+    back, why = lines.close(state(), r(beta), lid, "done")
+    assert why is None and files(alpha) == {}
+    _, ptr = files(gamma)[back]
+    own(ptr, gamma)
+    assert ptr["closes"] == lid and ptr["head"] == f"line {lid} closed as done"
+
+
+def test_r1_a_report_to_a_live_mapped_sender_is_its_own(four):
+    alpha, beta, gamma, _ = four
+    live(gamma)
+    p = lines.box(state(), r(beta)) / "0123456789ab.json"
+    p.parent.mkdir(parents=True)
+    p.write_text(json.dumps({"id": "0123456789ab", "from": r(gamma), "to": r(beta),
+                             "file": "/nowhere/x.md", "head": "a plain head",
+                             "sent": time.time()}))
+    lines.take(state(), {"session_id": "s", "cwd": r(beta)}, {"CLAUDE_PROJECT_DIR": r(beta)})
+    assert (p.parent / "aside" / p.name).exists() and files(alpha) == {}
+    ((rid, (_, ptr)),) = [(k, v) for k, v in files(gamma).items() if v[0] != "sessions"]
+    own(ptr, gamma)
+    assert ptr["head"] == "line 0123456789ab to beta was set aside (its file is outside)"
+
+
+def test_r1_with_no_live_record_the_line_goes_to_the_answerer(four, capsys):
+    alpha, beta, gamma, _ = four
+    f = made_up(gamma, "s-gone", time.time(), pid=dead_pid())
+    lid = send(beta, gamma)
+    assert lid in files(alpha) and files(alpha)[lid][1]["for"] == r(gamma)
+    assert not f.exists() and lid not in files(gamma)
+
+
+def test_r1_the_senders_own_session_is_left_out(four, capsys, monkeypatch):
+    alpha, beta, gamma, _ = four
+    live(gamma, SID)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SID)
+    rc, out, err = verb(capsys, "send", str(gamma), "--text", "a word")
+    assert rc == 0 and out.strip() in files(alpha) and "which answers for" in err
+
+
+# Acceptance 2, R2: a session at T takes its own box and its answerer's pointers for T.
+
+def _three_for_gamma(beta, gamma):
+    ids = []
+    for i, word in enumerate(("one", "two", "three")):
+        ids.append(send(beta, gamma, word))
+        p = next(lines.box(state(), "/").parent.glob(f"*/{ids[-1]}.json"))
+        os.utime(p, (1000.0 + i, 1000.0 + i))            # oldest first, by its file's time
+    return ids
+
+
+def test_r2_taker_is_a_mapped_repos_top(four):
+    alpha, beta, gamma, _ = four
+    assert lines.taker({"cwd": r(gamma)}, {"CLAUDE_PROJECT_DIR": r(gamma)}) == r(gamma)
+
+
+def test_r2_three_lines_for_t_move_to_t_and_leave_h(four, capsys, monkeypatch):
+    alpha, beta, gamma, delta = four
+    ids = _three_for_gamma(beta, gamma)
+    other = send(beta, delta, "for another repo")
+    assert set(files(alpha)) == {*ids, other} and files(gamma) == {}
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", r(gamma))
+    got = ctx(call("UserPromptSubmit", gamma))
+    assert got == said(ids[0], "beta", "for gamma: one")
+    assert set(files(gamma)) == set(ids) and set(files(alpha)) == {other}
+    assert files(gamma)[ids[0]][0] == "taken" and files(gamma)[ids[1]][0] == ""
+    assert files(gamma)[ids[1]][1]["for"] == r(gamma)        # never rewritten
+    rc, out, _ = verb(capsys, "list", "--json")
+    rows = {x["id"]: x["state"] for x in json.loads(out)["to"]}
+    assert rc == 0 and rows == {ids[0]: "taken", ids[1]: "waiting", ids[2]: "waiting"}
+    held = lines.listing(state(), r(alpha))["to"]
+    assert [x["id"] for x in held] == [other]
+    assert ctx(call("UserPromptSubmit", gamma)) == said(ids[1], "beta", "for gamma: two")
+
+
+def test_r2_one_the_answerer_has_taken_stays_its_own(four, monkeypatch):
+    alpha, beta, gamma, _ = four
+    lid = send(beta, gamma)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", r(alpha))
+    assert lid in ctx(call("UserPromptSubmit", alpha))
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", r(gamma))
+    assert ctx(call("UserPromptSubmit", gamma)) == ""
+    assert files(alpha)[lid][0] == "taken" and files(gamma) == {}
+
+
+def test_r2_a_move_never_overwrites_and_a_cut_move_ends_at_the_next_take(four, monkeypatch):
+    alpha, beta, gamma, _ = four
+    lid, cut = send(beta, gamma, "one"), send(beta, gamma, "two")
+    hb, tb = lines.box(state(), r(alpha)), lines.box(state(), r(gamma))
+    tb.mkdir(parents=True)
+    (tb / f"{lid}.json").write_text("{}")                   # the id is there: no overwrite
+    (hb / "moving").mkdir()
+    os.rename(hb / f"{cut}.json", hb / "moving" / f"{cut}.json")   # a move cut after its claim
+    assert lines._carry(state(), r(gamma)) == 1
+    assert (hb / f"{lid}.json").exists() and (tb / f"{lid}.json").read_text() == "{}"
+    assert (tb / f"{cut}.json").exists() and not (hb / "moving" / f"{cut}.json").exists()
+
+
+def test_r2_an_opened_marker_goes_with_its_pointer(four, monkeypatch):
+    alpha, beta, gamma, _ = four
+    lid = send(beta, gamma)
+    lines.mark_opened(state(), lid, r(alpha))
+    assert (lines.box(state(), r(alpha)) / f"{lid}.opened").exists()
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", r(gamma))
+    assert lid in ctx(call("UserPromptSubmit", gamma))
+    assert (lines.box(state(), r(gamma)) / f"{lid}.opened").exists()
+    assert lines.show(state(), lid)["state"] == "opened"
+
+
+def test_r2_a_moved_line_counts_and_is_opened_at_t(four, monkeypatch):
+    alpha, beta, gamma, _ = four
+    ids = _three_for_gamma(beta, gamma)
+    assert lines._carry(state(), r(gamma)) == 3
+    assert lines.open_here(state(), r(gamma))["open"] == 3
+    lines.mark_opened(state(), ids[1], r(gamma))
+    assert lines.show(state(), ids[1])["state"] == "opened"
+
+
+# Acceptance 3, R3: a close at T of a moved line goes back to its sender.
+
+def test_r3_a_close_at_t_of_a_moved_line_reaches_the_sender(four, capsys, monkeypatch):
+    alpha, beta, gamma, _ = four
+    lid = send(beta, gamma)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", r(gamma))
+    assert lid in ctx(call("UserPromptSubmit", gamma))
+    rc, out, _ = verb(capsys, "close", lid, "--as", "done")
+    back = out.strip()
+    assert rc == 0 and lines.ID.match(back)
+    _, ptr = files(beta)[back]
+    assert ptr["to"] == r(beta) and ptr["from"] == r(gamma) and ptr["closes"] == lid
+    assert files(gamma)[lid][0] == "closed" and lines.show(state(), lid)["state"] == \
+        "closed as done"
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", r(beta))
+    assert back in ctx(call("UserPromptSubmit", beta))
+
+
+# Acceptance 4, R4: the map's other rules stand.
+
+def test_r4_a_mapped_repo_with_no_session_is_answered_for(four, monkeypatch):
+    alpha, beta, gamma, _ = four
+    lid = send(beta, gamma)
+    assert files(alpha)[lid][1]["for"] == r(gamma)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", r(alpha))
+    assert ctx(call("UserPromptSubmit", alpha)) == said(lid, "beta", "for gamma: fix the gate's wall")
+
+
+def test_r4_doctor_names_a_faulty_map_and_it_routes_nothing(four, capsys):
+    alpha, beta, gamma, _ = four
+    map_file().write_text(map_file().read_text() + f"again:\n  checkout: \"{beta}\"\n  for:\n"
+                          f"    - \"{gamma}\"\n")
+    lid = send(beta, gamma)
+    assert "no line is routed" in capsys.readouterr().err and lid in files(gamma)
+    row = doctor._check_answers(os.environ)
+    assert row is not None and not row.ok
+
+
+def test_r4_the_docstrings_say_the_rule():
+    for mod in (answers, lines):
+        assert "lr6" in mod.__doc__ and "live session" in mod.__doc__
+    assert standing.live is not None

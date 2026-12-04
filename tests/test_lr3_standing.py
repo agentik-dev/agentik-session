@@ -379,7 +379,7 @@ def test_a2_the_newest_of_two_with_the_count(two, capsys):
 def test_a2_the_answerers_rule_is_said_where_the_map_routed(three, capsys):
     alpha, beta, gamma = three
     made_up(alpha, "s-1", time.time())
-    made_up(gamma, "s-2", time.time() - DAY)
+    made_up(gamma, "s-2", time.time() - DAY, pid=dead_pid())    # lr6 R1: a live one keeps it
     line = one_line(verb(capsys, "send", str(gamma), "--text", "a word")[2])
     assert line == (f"line send: box of {alpha.resolve()}, which answers for {gamma.resolve()} "
                     "by the map: live")

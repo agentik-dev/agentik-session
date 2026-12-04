@@ -285,19 +285,29 @@ def _answerer(t: str) -> tuple[str | None, str | None]:
     return answers.answerer(t)
 
 
+def _live(root, t: str, by=None) -> bool:
+    """lr6 R1: whether checkout `t` has a live session record, `by`'s own left out, as `told`
+    reads it."""
+    from . import standing                  # standing reads this module
+    return bool(standing.live(root, t, time.time(), but=by if isinstance(by, str) else None))
+
+
 def _opening(t: str) -> str:
     """lr2 A2: the stored head's opening for a pointer routed for `t`: `for <its name>: `."""
     return f"for {_cut(_clean(spelling(t)), NAME).strip() or '?'}: "
 
 
-def _route(ptr: dict, verb: str, say: bool = True) -> dict:
+def _route(ptr: dict, verb: str, say: bool = True, root=None, by=None) -> dict:
     """lr2 A2: `ptr` as it is written: where the map names H for its `to` T, `to` is H, `for`
     is T and the head opens `for <T's name>: `; else `ptr` itself. A fault routes nothing and,
-    with `say`, is said on stderr."""
+    with `say`, is said on stderr. lr6 R1: with `root`, a T with a live session record
+    (`standing.live`, the session `by` left out) keeps its own line: the map is not applied."""
     h, fault = _answerer(ptr["to"])
     if fault and say and sys.stderr is not None:    # closed: a print would go to stdout
         print(f"{verb}: {fault}; no line is routed by the map", file=sys.stderr)
     if h is None or same(h, ptr["to"]):
+        return ptr
+    if root is not None and _live(root, ptr["to"], by):
         return ptr
     head = _opening(ptr["to"]) + ptr["head"]
     return dict(ptr, to=h, head=head if ptr.get("form") == TEXT else _cut_bytes(head, STORED),
@@ -406,7 +416,8 @@ def send(root, target: str, file: str, start: str, now=None, by=None, wrote=None
     if _bad(real) or _bad(frm) or _bad(to):
         raise Refused("line send: a path holds a line break, a control or format character, "
                       "or a lone surrogate")
-    ptr = _route(_pointer(to, frm, real, _first_line(real), now=now) | _by(by), "line send")
+    ptr = _route(_pointer(to, frm, real, _first_line(real), now=now) | _by(by), "line send",
+                 root=root, by=by)
     why = _ask(ptr)
     if why is not None:
         raise Refused(f"line send: the addressee's take would set it aside ({why})")
@@ -453,7 +464,7 @@ def send_text(root, target: str, text: str, now=None, by=None, wrote=None) -> st
                       "or a lone surrogate")
     ptr = _route({"id": "0" * 12, "to": to, "head": text.strip(),
                   "sent": time.time() if now is None else now, "form": TEXT} | _by(by),
-                 "line send")
+                 "line send", root=root, by=by)
     if "for" in ptr and _text_why(ptr["head"]) is not None:    # lr2 A2: the opening counts
         raise Refused(f"line send: --text is {_enc(ptr['head'])} bytes with its opening "
                       f"`{_opening(ptr['for'])}`, over {HEAD}")
@@ -750,7 +761,7 @@ def _report(root, ptr, name: str, t: str, why: str) -> str | None:
         repo = _cut(_clean(spelling(t)), min(NAME, room)).strip() or "?"
         rep = {"id": _PLACE, "to": to, "head": f"line {name} to {repo} was set aside ({why})",
                "sent": time.time(), "form": TEXT, "tool": True}
-        rep = _route(rep, "line take", say=False)
+        rep = _route(rep, "line take", say=False, root=root)
         if _ask(rep) is not None:
             return None
         return _new(root, rep, "line take")
@@ -963,7 +974,7 @@ def close(root, t: str, lid: str, how: str, note=None, now=None, by=None) -> tup
                 ok["from"], t, ok["file"], f"line {lid} closed as {how}"
                 + (f": {note}" if note else ""), closes=lid, now=now)
             if back is not None:
-                back = _route(back | _by(by), verb)         # lr2 A2: to its answerer
+                back = _route(back | _by(by), verb, root=root, by=by)  # lr2 A2, lr6 R1
                 try:
                     _pack(back, verb)
                     asked = _ask(back)                      # lr1 N3: the take's question
