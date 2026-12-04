@@ -118,7 +118,9 @@ R4_REFUSED = ["S=$(pwd); rm -rf $S/old", "S=$OTHER; rm -rf $S/old", "rm -rf $S/o
               'S=""; rm -rf $S/old', "rm -rf $S/old; S=/a", "(S=/a); rm -rf $S/old",
               "S=/a rm -rf $S/old", "S=/a; bash -c 'rm -rf $S/old'",
               "S=/a; S=$(pwd); rm -rf $S/old", "if true; then S=/a; fi; rm -rf $S/old",
-              "S=`pwd`; rm -rf $S/old", "read S; rm -rf $S/old"]
+              "S=`pwd`; rm -rf $S/old", "read S; rm -rf $S/old",
+              "S=/a; unset S; rm -rf $S/old", 'S=/a; eval "$X"; rm -rf $S/old',
+              "S=/a; . ./env.sh; rm -rf $S/old", "S=/a; source env.sh; rm -rf $S/old"]
 
 
 def test_r4_a_variable_the_line_set_to_a_fixed_value_passes(box):
@@ -138,7 +140,10 @@ R5_REFUSED = [("cd elsewhere && git init", "elsewhere"),
               ("mkdir new && cd new && cd .. && git init", ".."),
               ("(mkdir new && cd new) && git init", "new"),
               ("mkdir new | cd new && git init", "new"),
-              ("cd new && mkdir new && git init", "new")]
+              ("cd new && mkdir new && git init", "new"),
+              ("mkdir -p . && cd . && git init", "."),
+              ("mkdir -p x/.. && cd x/.. && git init", "x/.."),
+              ("mkdir -p ./ && cd ./ && git init", "./")]
 
 
 def test_r5_a_cd_into_a_folder_the_line_made_is_trusted_for_git_init(box):
@@ -147,5 +152,8 @@ def test_r5_a_cd_into_a_folder_the_line_made_is_trusted_for_git_init(box):
     for line, word in R5_REFUSED:
         reason = _refused(box, line, box.a)
         assert f'`git -C "{word}" init -q`' in reason, (line, reason)
+    reason = _refused(box, "mkdir new && cd new && git init ..", box.a)
+    assert '`git -C "new" init -q ..`' in reason, reason
+    _passed(box, "mkdir new && cd new && git init -b main --template=t", box.a)
     reason = _refused(box, "mkdir new && cd new && git config user.name x", box.a)
     assert "identity rule" in reason, reason

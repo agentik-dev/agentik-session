@@ -11,6 +11,7 @@ armed by the product, or by a title in the `CLAUDE.md` files a checkout reads.
 from __future__ import annotations
 
 import os
+import posixpath
 import re
 import shlex
 import stat
@@ -211,12 +212,15 @@ def _bare_names(w: str):
     return names, len(_RM_VAR.findall(_RM_SAFE.sub("", w))) == len(names)
 
 
+_UNSETS = re.compile(r"(?<![\w.-])(?:unset|eval|source|\.)(?=\s)")
+
+
 def _fixed(name: str, c, k: int, ctx) -> bool:
     """ux2 R4 (entry 11 as amended): every assignment of `name` in the line stands alone before
     the k-th command, at its level, with a fixed value that is not empty, and nothing on the
-    line may change its scope (`_unsure`)."""
+    line may change its scope (`_unsure`) or empty it (an `unset`, `eval`, `source` or `.`)."""
     got = ctx.assigns.get(name, [])
-    if not got:
+    if not got or _UNSETS.search(ctx.command):
         return False
     for j, val, level, alone in got:
         if j >= k or level != c.level or not alone or not val or _EXPANDS.search(val):
@@ -326,14 +330,37 @@ def _cd_word(d):
     return ops[0] if len(ops) == 1 and ops[0] != "-" else None
 
 
+def _norm(w: str):
+    """A folder word as a path, or None for one that names no new folder (`.`, `..`, `/`)."""
+    n = posixpath.normpath(w) if w else ""
+    return None if all(p in ("", ".", "..") for p in n.split("/")) else n
+
+
+_INIT_TAKES = frozenset({"-b", "--initial-branch", "--template", "--separate-git-dir",
+                         "--object-format", "--ref-format"})
+
+
+def _no_folder(rest: list) -> bool:
+    """Whether a `git init`'s own words name no folder: flags and their operands alone."""
+    i = 0
+    while i < len(rest):
+        if rest[i] in _INIT_TAKES:
+            i += 1
+        elif not rest[i].startswith("-"):
+            return False
+        i += 1
+    return True
+
+
 def _made(word: str, j: int, c, ctx) -> bool:
     """ux2 R5 (entry 11 as amended): an earlier `mkdir` of the line, at the level, made the
-    folder `word`, on a line with no subshell, pipe, backtick or background job."""
-    if _SCOPED.search(ctx.command):
+    folder `word`, on a line with no subshell, pipe, backtick or background job; a word that
+    names no new folder (`.`, `x/..`) is never made."""
+    w = _norm(word)
+    if w is None or _SCOPED.search(ctx.command):
         return False
-    w = word.rstrip("/") or word
     return any(d.level == c.level and d.name == "mkdir"
-               and any((a.rstrip("/") or a) == w for a in d.args if not a.startswith("-"))
+               and any(_norm(a) == w for a in d.args if not a.startswith("-"))
                for d in ctx.cmds[:j])
 
 
@@ -346,7 +373,7 @@ def _init(c, k, ctx, cell):
         return None
     move = _last_move(c, k, ctx)
     word = _cd_word(move[1]) if move else None
-    if word is not None and _made(word, move[0], c, ctx):
+    if word is not None and _no_folder(g[2]) and _made(word, move[0], c, ctx):
         return None
     if word is not None:
         rest = [_shown(w) for w in g[2] if w not in ("-q", "--quiet")]
