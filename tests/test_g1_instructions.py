@@ -303,23 +303,40 @@ def _sections(profile="frontier"):
 
 
 def test_r3_two_places_fires_for_effort_and_model(box):
-    p = _settings(box, {"effortLevel": "high", "model": "opus"})
+    p = _settings(box, {"effortLevel": "medium", "model": "opus"})
     rows = _rows(box, sections=_sections(), name="two-places")
     assert [k for _, _, k in rows] == ["warn", "warn"]
     effort = [d for _, d, _ in rows if d.startswith("effort")][0]
     assert "profile frontier" in effort and "says high" in effort     # mt1 R5: no xhigh
-    assert effort.endswith(f"; {p} says effortLevel high")
+    assert effort.endswith(f"; {p} says effortLevel medium")
     assert any(d.startswith("model") and d.endswith(f"{p} says model opus") for _, d, _ in rows)
 
 
 def test_r3_two_places_reads_a_per_model_effort(box):
-    _settings(box, {"modelSettings": {"opus": {"effortLevel": "high"}}})
+    _settings(box, {"modelSettings": {"opus": {"effortLevel": "low"}}})
     [(_, d, _)] = _rows(box, sections=_sections(), name="two-places")
-    assert d.endswith("says modelSettings.opus.effortLevel high")
+    assert d.endswith("says modelSettings.opus.effortLevel low")
     _settings(box, {"modelSettings": {"a": {"effortLevel": "high"}, "b": {"effortLevel": "low"},
                                       "c": {"effortLevel": "high"}, "d": {"model": "x"}}})
     [(_, d, _)] = _rows(box, sections=_sections(), name="two-places")
     assert d.endswith("says modelSettings.<model>.effortLevel for 3 models (high, low)")
+
+
+def test_ux11_two_places_quiet_when_the_values_agree(box):
+    # ux11 R3 (n247, S11): the profile frontier says opus[1m] and high; settings that say the
+    # same disagree with nothing, so doctor says nothing
+    _settings(box, {"effortLevel": "high", "model": "opus[1m]",
+                    "modelSettings": {"a": {"effortLevel": "high"}, "b": {"effortLevel": "high"}}})
+    assert _rows(box, sections=_sections(), name="two-places") == []
+    _settings(box, {"modelSettings": {"opus": {"effortLevel": "high"}}})
+    assert _rows(box, sections=_sections(), name="two-places") == []
+
+
+def test_ux11_two_places_warns_once_naming_both_values(box):
+    p = _settings(box, {"effortLevel": "high", "model": "sonnet"})
+    [(_, d, k)] = _rows(box, sections=_sections(), name="two-places")
+    assert k == "warn"
+    assert d == f"model is set in two places: profile frontier says opus[1m]; {p} says model sonnet"
 
 
 def test_r3_two_places_quiet_when_the_settings_set_neither(box):

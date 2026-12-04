@@ -1,6 +1,6 @@
 ---
 name: security-review
-description: The coordinator's steps for a security review of the repo it is started in, one session:security-reviewer per area. Use in a sitting agentik session security-review started.
+description: Steps for a security review of this repo, one session:security-reviewer per area. Use in a sitting that agentik session security-review started.
 allowed-tools:
   - Bash(git ls-files*)
   - Bash(agentik session security-review models*)
