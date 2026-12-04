@@ -98,9 +98,9 @@ Profiles ship in `plugin/lib/claude_session/profiles.yaml`. The `defaults` entry
 - `agentik session start <profile>` launches Claude Code with that profile, using flags only, never `settings.json`. `--max-turns N` sets `CLAUDE_SESSION_MAX_TURNS`, which caps the turn ceiling. `start` sets `CLAUDE_SESSION_DEPTH` to the parent's depth plus one. A nested `start` exits 2 without `--nested`.
 - `agentik session set <knob> <value>` changes this session only. Launch-time knobs print their in-session equivalent. `set tier.<role> <model>` and `set cap <model>` (each with `--until`) hold the session's tiers. `--save` writes a tier to a layer file. `posture` applies immediately. `set fill <reset|opus> [--until <zoned time>]` is the owner's word alone: it affects an orchestrator's 1M main thread, in this session, never past the week's reset. `run` hands it on. `set fill off` ends it from any seat.
 - A session's profile is its role. The SessionStart hook picks the name in this order: `CLAUDE_SESSION_PROFILE` (or `CLAUDE_SESSION_CONFIG`, which `agentik session start` sets), then `session.profile` in `config.local.yaml`, then in `config.yaml`, then the user's `defaults.profile`, else `starter`. Naming `frontier` there brings the sitting discipline with it. A helper (`CLAUDE_SESSION_HELPER=1`) inherits that variable but resolves as `builder`.
-- Claude Code's measured window (`context.window`) decides: a model change moves the window, the ceilings, and the context percentage at the next measurement. Before that first measurement, the `models:` table in `profiles.yaml` applies: fable and mythos get 1M; a bare `opus` gets 200k, or 1M when written as `opus[1m]`; sonnet and haiku get 200k. Opus's exact version comes from the SessionStart payload's `model` field, then the profile's, then `ANTHROPIC_MODEL`, then the settings'.
+- Claude Code's measured window (`context.window`) decides: a model change moves the window, the ceilings, and the context percentage at the next measurement. Before that first measurement, the `models:` table in `profiles.yaml` applies: fable and mythos get 1M; a bare `opus` gets 200k, or 1M when written as `opus[1m]`; sonnet and haiku get 200k.
 - The role decides the ceilings: `ceilings` applies on a 200k window, `ceilings_1m` on a 1M window. Every role gets 400 turns on both windows: 180000 context tokens on the 200k window and 400000 on the 1M window, except `builder`, which keeps 180000 on both.
-- Precedence order: a user or project layer that sets `ceilings` (both windows) or `ceilings_1m` (the 1M window) wins first, field by field. Next comes the role's ceilings for the resolved window, then the shipped defaults. The turn cap (`CLAUDE_SESSION_MAX_TURNS`) applies last.
+- Precedence order: a user or project layer's `ceilings` (both windows) or `ceilings_1m` (the 1M window) wins first, field by field. Next comes the role's ceilings for the window, then the shipped defaults. The turn cap (`CLAUDE_SESSION_MAX_TURNS`) applies last.
 
 Start an orchestrator session (quote `opus[1m]`, since zsh reads brackets as a glob):
 
@@ -110,6 +110,8 @@ CLAUDE_SESSION_PROFILE=orchestrator-opus claude --model 'opus[1m]'
 ```
 
 A repo that always orchestrates names the profile in `.claude/agentik/config.local.yaml`: `session: {profile: orchestrator-opus}`.
+
+House rules: by default the plugin denies `Workflow` and a helper above its session's model family. `house_rules: off` under `defaults:` in the user file turns both off, except under a profile that states `house_rules: keep`, as the suite's own six do. `agentik session rules` says which holds.
 
 ## Budget
 
@@ -182,7 +184,7 @@ Gates queue one per repo, under a load ceiling (RUNBOOK §5), and are cut at `ga
 
 - `make test` runs the whole suite, with a fake `claude` on PATH, and spends no quota.
 - For targeted runs: `.venv/bin/python -m pytest -q tests/<file>.py`; `tests/test_readme.py` checks this README.
-- `make check` is the gate: it runs test, lint, doclint, hygiene, and validate (`claude plugin validate`), then checks README freshness against `design/readme/rendered.sha256` (`readme: stale` exits 2). It is bounded: one run per tree (`.check.lock`), a 1800 s wall, and it holds off above a load of 4 x cores.
+- `make check` is the gate: it runs test, lint, doclint, hygiene, and validate (`claude plugin validate`), then checks README freshness against `design/readme/rendered.sha256` (`readme: stale` exits 2).
 - `make readme` renders this README from `design/readme/source.md`, through respeak's technical mode, and writes both sidecar lines. Edit the source file, never the README directly.
 
 ## Conventions shared with the sibling plugins
@@ -191,7 +193,6 @@ Gates queue one per repo, under a load ceiling (RUNBOOK §5), and are cut at `ga
 
 - `scripts/hygiene` (the public-hygiene scan) and `scripts/doclint` (the doc gate) stay byte-identical across the four repos.
 - The README sidecar, `design/readme/rendered.sha256`, holds two `shasum -a 256` lines.
-- The packet shape: six sections, a `verify` row, the gate line, and targeted acceptance lines.
 - Siblings are named by plugin id only.
 
 ## Status
