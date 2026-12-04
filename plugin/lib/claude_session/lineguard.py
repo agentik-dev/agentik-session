@@ -430,15 +430,27 @@ def _mkdir_ops(args: list) -> list:
     return out
 
 
+def _still(word: str, k: int, ctx) -> bool:
+    """ux2 fix F6: each variable of the cd word is a bare name, and nothing in the mkdir and the
+    cd before the k-th command assigns or reads into it, nor may unset it there."""
+    names, plain = _bare_names(word)
+    if not names:
+        return plain
+    if not plain or any(c.name in _UNSETS or _veiled(c.name) for c in ctx.cmds[k - 2:k]):
+        return False
+    return not any(k - 2 <= j < k for n in names for j, *_ in ctx.assigns.get(n, []))
+
+
 def _made(word: str, k: int, c, ctx) -> bool:
     """ux2 R5 (entry 11 as amended), fix F5: the k-th command, a `git init`, ends an unbroken
     chain `mkdir ... W && cd W && git init` at level 0: the cd and the init right after the mkdir,
     each after `&&`, none with a word before it; the mkdir after `;`, a newline or nothing, with
     no compound's word at or before it (`_always`); W one of mkdir's operands, never an option's
     value, that names a new folder (not `.` or `x/..`); and no subshell, pipe, backtick or
-    background job on the line."""
+    background job on the line. Fix F6: a variable in W is a bare name that nothing from the
+    mkdir to the cd assigns, reads into or unsets."""
     w = _norm(word)
-    if w is None or k < 2 or _SCOPED.search(ctx.command):
+    if w is None or k < 2 or _SCOPED.search(ctx.command) or not _still(word, k, ctx):
         return False
     o, m, d = ctx.ops(), ctx.cmds[k - 2], ctx.cmds[k - 1]
     if o is None or k - 1 not in o or k not in o or not _always(k - 2, ctx):

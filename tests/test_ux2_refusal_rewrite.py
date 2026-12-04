@@ -246,3 +246,18 @@ def test_fix_f5_r5_trusts_only_an_unbroken_and_chain_from_mkdir_to_git_init(box)
         _passed(box, line, box.a)
     for line in ('mkdir -p "$T"; cd "$T" && git init', "mkdir -p $d; cd $d && git init"):
         _refused(box, line, box.a)
+
+
+F6_REFUSED = ["T=/tmp/q; mkdir -p $T/sub && T=$PWD && cd $T/sub && git init",
+              "T=/tmp/q; mkdir -p $T/sub; T=.; cd $T/sub && git init",
+              "mkdir -p $T/sub && T=. cd $T/sub && git init",
+              "T=. mkdir -p $T/sub && cd $T/sub && git init",
+              "mkdir -p $T/sub && read T && cd $T/sub && git init",
+              "mkdir -p $T/sub && unset T && cd $T/sub && git init"]
+
+
+def test_fix_f6_a_cd_word_s_variable_set_again_after_the_mkdir_is_not_trusted(box):
+    for line in F6_REFUSED:
+        reason = _refused(box, line, box.a)
+        assert "init rule" in reason, (line, reason)
+    _passed(box, "mkdir -p $T/sub && cd $T/sub && git init", box.a)
