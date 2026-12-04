@@ -319,11 +319,12 @@ def _shown(w: str) -> str:
 
 def _guard(w: str, keep: set) -> str:
     """ux2 R1: the word with each bare variable outside `keep` as `${NAME:?}`, double-quoted
-    whole, or, in a word that globs, its variables alone."""
+    whole, or, in a word that globs or holds a brace list, its variables alone."""
     def one(m):
         n = m.group(2) or m.group(3)
         return m.group(0) if m.group(1) or n in keep else "${" + n + ":?}"
-    if _GLOB.search(_REF.sub("", w)):
+    rest = _REF.sub("", w)
+    if _GLOB.search(rest) or _BRACE_LIST.search(rest):       # fix F8: a brace list expands too
         return _REF.sub(lambda m: '"' + one(m) + '"', w)
     return _dq(_REF.sub(one, w))
 

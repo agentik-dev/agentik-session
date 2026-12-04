@@ -282,3 +282,20 @@ def test_fix_f7_the_rewrite_keeps_the_line_s_quotes_and_escapes(box):
         _passed(box, fix, box.p)
     reason = _refused(box, "rm -rf '$S'/x", box.p)        # a literal: no rewrite, the example
     assert 'rm -rf "${T:?}"' in reason, reason
+
+
+F8_CORPUS = [("rm -rf $S/{a,b}", 'rm -rf "${S:?}"/{a,b}'),
+             ('S=/a; rm -rf "$S"/x $T/{p,q}', 'rm -rf "$S"/x "${T:?}"/{p,q}'),
+             ("rm -rf $S/{1..3}", 'rm -rf "${S:?}"/{1..3}'),
+             ("rm -rf ${S}{a,b}", 'rm -rf "${S:?}"{a,b}')]
+
+
+def test_fix_f8_a_brace_list_stays_unquoted_and_only_its_variables_are_quoted(box):
+    from claude_session import lineguard
+    for line, fix in F8_CORPUS:
+        reason = _refused(box, line, box.p)
+        assert f"`{fix}`" in reason, (line, reason)
+        _passed(box, line[:line.index("rm ")] + fix, box.p)
+    assert lineguard._guard("$S/{a,b}", set()) == '"${S:?}"/{a,b}'
+    assert lineguard._guard("$S/{1..3}", set()) == '"${S:?}"/{1..3}'
+    assert lineguard._guard("$S/{a}", set()) == '"${S:?}/{a}"'
