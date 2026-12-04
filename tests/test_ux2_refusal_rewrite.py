@@ -110,10 +110,10 @@ def test_r3_cd_then_git_init_gets_the_line_s_own_path(box):
     assert "git -C <folder> init" in _refused(box, "git init", box.a)
 
 
-R4_FIXED = ["S=/some/path; rm -rf $S/old", 'S="/a b" && rm -rf "$S"/x',
-            "export S=/a; rm -rf $S/old", "S=~/x; rm -rf $S/old", "S=/a; S=/b; rm -rf $S/old",
+R4_FIXED = ["S=/some/path; rm -rf $S/old", "S=/a && rm -rf $S/old",
             "S=/a; for d in x y; do rm -rf $S/$d; done; echo"]
-R4_REFUSED = ["S=$(pwd); rm -rf $S/old", "S=$OTHER; rm -rf $S/old", "rm -rf $S/old",
+R4_REFUSED = ["export S=/a; rm -rf $S/old", "S=~/x; rm -rf $S/old", "S=/a; S=/b; rm -rf $S/old",
+              "S=$(pwd); rm -rf $S/old", "S=$OTHER; rm -rf $S/old", "rm -rf $S/old",
               "for S in a b; do rm -rf $S/old; done", "S=; rm -rf $S/old",
               'S=""; rm -rf $S/old', "rm -rf $S/old; S=/a", "(S=/a); rm -rf $S/old",
               "S=/a rm -rf $S/old", "S=/a; bash -c 'rm -rf $S/old'",
@@ -127,15 +127,18 @@ def test_r4_a_variable_the_line_set_to_a_fixed_value_passes(box):
     for line in R4_FIXED[:-1]:
         _passed(box, line, box.p)
     reason = _refused(box, R4_FIXED[-1], box.p)          # the loop variable d is still refused
-    assert '`rm -rf "$S/${d:?}"`' in reason, reason
+    assert '`rm -rf "${S:?}/${d:?}"`' in reason, reason  # hardening: a loop is no allowed shape
+    reason = _refused(box, 'S="/a b" && rm -rf "$S"/x', box.p)   # hardening: a quoted value
+    assert '`rm -rf "${S:?}"/x`' in reason, reason
     for line in R4_REFUSED:
         reason = _refused(box, line, box.p)
         assert '`rm -rf "${S:?}/old"`' in reason, (line, reason)
 
 
-R5_PASSED = ["mkdir new && cd new && git init", 'mkdir -p "$T/x" && cd "$T/x" && git init',
-             "mkdir -p new/ && cd new && git init -q"]
-R5_REFUSED = [("cd elsewhere && git init", "elsewhere"),
+R5_PASSED = ["mkdir new && cd new && git init", "mkdir -p new && cd new && git init -q"]
+R5_REFUSED = [('mkdir -p "$T/x" && cd "$T/x" && git init', "${T:?}/x"),
+              ("mkdir -p new/ && cd new && git init -q", "new"),
+              ("cd elsewhere && git init", "elsewhere"),
               ("mkdir new && cd other && git init", "other"),
               ("mkdir new && cd new && cd .. && git init", ".."),
               ("(mkdir new && cd new) && git init", "new"),
@@ -154,7 +157,8 @@ def test_r5_a_cd_into_a_folder_the_line_made_is_trusted_for_git_init(box):
         assert f'`git -C "{word}" init -q`' in reason, (line, reason)
     reason = _refused(box, "mkdir new && cd new && git init ..", box.a)
     assert '`git -C "new" init -q ..`' in reason, reason
-    _passed(box, "mkdir new && cd new && git init -b main --template=t", box.a)
+    reason = _refused(box, "mkdir new && cd new && git init -b main --template=t", box.a)
+    assert '`git -C "new" init -q -b main --template=t`' in reason, reason
     reason = _refused(box, "mkdir new && cd new && git config user.name x", box.a)
     assert "identity rule" in reason, reason
 
@@ -167,8 +171,9 @@ F1_REFUSED = ["false && S=/a; rm -rf $S/x", "test -d /nope && S=/a; rm -rf $S/x"
               "case $X in y) true; S=/a;; esac; rm -rf $S/x",
               "false && { S=/a; }; rm -rf $S/x", "while false; do S=/a; done; rm -rf $S/x",
               "for i in; do S=/a; done; rm -rf $S/x"]
-F1_PASSED = ["false && echo; S=/a; rm -rf $S/x", "S=/a && rm -rf $S/x", "S=/a\nrm -rf $S/x",
-             "true || echo; S=/a; rm -rf $S/x"]
+F1_REFUSED += ["false && echo; S=/a; rm -rf $S/x", "S=/a\nrm -rf $S/x",    # hardening
+               "true || echo; S=/a; rm -rf $S/x"]
+F1_PASSED = ["S=/a && rm -rf $S/x"]
 
 
 def test_fix_f1_an_assignment_that_may_not_run_is_no_fixed_one(box):
@@ -198,8 +203,9 @@ F3_REFUSED = ["declare -n S=OTHER; rm -rf $S/x", "S=/a; local -n S=OTHER; rm -rf
               "typeset -n S=OTHER; rm -rf $S/x", "readonly -a S=/a; rm -rf $S/x",
               "declare -i S=/a; rm -rf $S/x", "declare -xn S=OTHER; rm -rf $S/x",
               "S=/a; local S; rm -rf $S/x", "S=/a; typeset -n S; rm -rf $S/x"]
-F3_PASSED = ["declare -x S=/a; rm -rf $S/x", "readonly -r S=/a; rm -rf $S/x",
-             "local S=/a; rm -rf $S/x", "export -n S=/a; rm -rf $S/x"]
+F3_REFUSED += ["declare -x S=/a; rm -rf $S/x", "readonly -r S=/a; rm -rf $S/x",  # hardening
+               "local S=/a; rm -rf $S/x", "export -n S=/a; rm -rf $S/x"]
+F3_PASSED = []
 
 
 def test_fix_f3_a_declaration_flag_but_x_or_r_makes_no_fixed_value(box):
@@ -234,8 +240,11 @@ F5_REFUSED = [("false && mkdir new; cd new && git init", "new"),
               ("if true; then mkdir new && cd new && git init; fi", "new"),
               ("mkdir new && true && cd new && git init", "new"),
               ("mkdir new && cd new && true && git init", "new")]
-F5_PASSED = ["true; mkdir new && cd new && git init", "mkdir -m 755 new && cd new && git init",
-             "mkdir -pm755 new && cd new && git init", "echo a\nmkdir -- new && cd new && git init"]
+F5_REFUSED += [("true; mkdir new && cd new && git init", "new"),                # hardening
+               ("mkdir -m 755 new && cd new && git init", "new"),
+               ("mkdir -pm755 new && cd new && git init", "new"),
+               ("echo a\nmkdir -- new && cd new && git init", "new")]
+F5_PASSED = []
 
 
 def test_fix_f5_r5_trusts_only_an_unbroken_and_chain_from_mkdir_to_git_init(box):
@@ -260,7 +269,7 @@ def test_fix_f6_a_cd_word_s_variable_set_again_after_the_mkdir_is_not_trusted(bo
     for line in F6_REFUSED:
         reason = _refused(box, line, box.a)
         assert "init rule" in reason, (line, reason)
-    _passed(box, "mkdir -p $T/sub && cd $T/sub && git init", box.a)
+    _refused(box, "mkdir -p $T/sub && cd $T/sub && git init", box.a)    # hardening: a variable
 
 
 # (the line, the rewrite the refusal prints): quotes and escapes kept, each bare name in place
@@ -285,7 +294,7 @@ def test_fix_f7_the_rewrite_keeps_the_line_s_quotes_and_escapes(box):
 
 
 F8_CORPUS = [("rm -rf $S/{a,b}", 'rm -rf "${S:?}"/{a,b}'),
-             ('S=/a; rm -rf "$S"/x $T/{p,q}', 'rm -rf "$S"/x "${T:?}"/{p,q}'),
+             ('S=/a; rm -rf "$S"/x $T/{p,q}', 'rm -rf "${S:?}"/x "${T:?}"/{p,q}'),
              ("rm -rf $S/{1..3}", 'rm -rf "${S:?}"/{1..3}'),
              ("rm -rf ${S}{a,b}", 'rm -rf "${S:?}"{a,b}')]
 
@@ -315,3 +324,84 @@ def test_fix_f9_the_init_rewrite_guards_the_cd_word_s_variables(box):
         _passed(box, fix, box.a)
     reason = _refused(box, "cd $(mktemp -d) && git init", box.a)
     assert "git -C <folder> init" in reason, reason
+
+
+# ---- the hardening round of review 2: R4 and R5 as allowlists, each red at 002e4ada -------------
+
+ALLOW_R4 = ["S=/tmp/x; rm -rf $S/old", "S=/a/b && mkdir -p $S/c && rm -rf ${S}/c",
+            "S='/a/b'; cd /tmp && echo go; rm -rf -- $S/c ${S}/d.log",
+            "S=/a/b; git -C $S status && test -d $S/c && rm -rf $S/c",
+            "S=/a/b; [ -d $S/c ] && touch $S/c/x; rm -rf $S/c"]
+# one character off the shape: each judged as main judges it, refused with R1's rewrite
+NEAR_R4 = ["S=/tmp/../x; rm -rf $S/old", "S=/tmp/x; rm -rf $S/../old", "S=~/x; rm -rf $S/old",
+           'S="/tmp/x"; rm -rf $S/old', 'S=/tmp/x; rm -rf "$S"/old', "S=/tmp/x || rm -rf $S/old",
+           "S=/tmp/x\nrm -rf $S/old", "S=/tmp/x; S=/y; rm -rf $S/old", "S=/; rm -rf $S/old",
+           "S=//; rm -rf $S/old", "S=tmp/x; rm -rf $S/old", "S=/tmp/x; rm -rf $S/ol*",
+           "S=/tmp/x; echo S=y; rm -rf $S/old", "S=/tmp/x; true; rm -rf $S/old",
+           "x=1; S=/tmp/x; rm -rf $S/old", "S=/tmp/x; rm -rf $S/old; echo",
+           "S=/tmp/x; rm -rf $S/old >/dev/null", "S=/tmp/x& rm -rf $S/old",
+           "S=/tmp/x; rm -rf $S/old #", "S=/tmp/x; echo $(unset S); rm -rf $S/old",
+           "S=/tmp/x; rm -rf $S/ol\\d", "S=/tmp/x; X=1 echo; rm -rf $S/old",
+           "S=/tmp/x;\nrm -rf $S/old", "S=/tmp/x; rm -rf $S", "S=/tmp/x; rm -rf $S/",
+           "S=/a'b'; rm -rf $S/old", "S=/tmp/x; mkdir -p $S || rm -rf $S/old"]
+SPECIAL_R4 = ["IFS=/a; rm -rf $IFS/x", "SECONDS=/a; rm -rf $SECONDS/x",
+              "RANDOM=/a; rm -rf $RANDOM/x", "path=/a; rm -rf $path/x", "_=/a; rm -rf $_/x"]
+# review 2's repros of R4, F1 to F5: each passed at 002e4ada
+REVIEW2_R4 = ["false &&\nS=/a; rm -rf $S/x", "true ||\nS=/a; rm -rf $S/x",
+              "false && # c\nS=/a; rm -rf $S/x", "false &&\\\nS=/a; rm -rf $S/x",
+              "[ -d /nope ] &&\nS=/a\nrm -rf $S/x", "local S=/a; rm -rf $S/x",
+              "S=/a; S[0]=; rm -rf $S/x", 'S=/a; S[0]=""; rm -rf $S/x',
+              "S=/a; : ${S::=}; rm -rf $S/x", "S=/a; trap 'unset S' DEBUG; rm -rf $S/x",
+              'S=/a; trap "S=" DEBUG; rm -rf $S/x', "S=/a; noglob unset S; rm -rf $S/x",
+              "S=/a; nocorrect unset S; rm -rf $S/x", "S=/a; wait -p S; rm -rf $S/x"]
+
+
+def test_allowlist_r4_the_one_shape_passes(box):
+    for line in ALLOW_R4:
+        _passed(box, line, box.p)
+
+
+def test_allowlist_r4_a_near_miss_and_review_2_s_repros_are_refused(box):
+    for line in NEAR_R4 + REVIEW2_R4:
+        reason = _refused(box, line, box.p)
+        assert "${S:?}" in reason or 'rm -rf "${T:?}"' in reason, (line, reason)
+    for line in SPECIAL_R4:
+        _refused(box, line, box.p)
+    reason = _refused(box, "IFS=x; S=x; rm -rf $S/y", box.p)      # review 2 F5
+    assert '`rm -rf "${S:?}/y"`' in reason, reason
+
+
+ALLOW_R5 = ["mkdir new && cd new && git init", "mkdir -p a/b && cd a/b && git init -q",
+            "mkdir -p ./n && cd ./n && git init && echo ok", "mkdir n-1.x && cd n-1.x && git init"]
+NEAR_R5 = ["mkdir -p ../n && cd ../n && git init", "mkdir -p ~/n && cd ~/n && git init",
+           'mkdir -p "n" && cd "n" && git init', "mkdir n && cd n || git init",
+           "mkdir n || cd n && git init", "mkdir n && cd n && git init\ngit init",
+           "mkdir n\ncd n && git init", "mkdir n && cd n/ && git init",
+           "mkdir /tmp/n && cd /tmp/n && git init", "mkdir -p . && cd . && git init",
+           "mkdir -p -m 700 n && cd n && git init", "mkdir n && cd n && git init -b main",
+           "x=1; mkdir n && cd n && git init", "mkdir n && cd n && git init; git init",
+           "mkdir n && cd n && git init --separate-git-dir ../x", " mkdir n && cd n && git  init q",
+           "mkdir '[n]ew2' && cd [n]ew2 && git init", "mkdir --mod 700 x && cd 700 && git init",
+           "mkdir -p sub && cd sub && git init"]
+# review 2's repros of R5, F6 and F7, run from <checkout>/sub: each passed at 002e4ada
+REVIEW2_R5 = ['mkdir -p "$PWD" && cd "$PWD" && git init', "mkdir -p ../sub && cd ../sub && git init",
+              "mkdir -p ~ && cd ~ && git init", 'mkdir -p "$HOME" && cd "$HOME" && git init',
+              "mkdir -p ~/x && cd ~/x && git init", "CDPATH=/tmp; mkdir new && cd new && git init",
+              "eval 'function mkdir { :; }'; mkdir new && cd new && git init",
+              "hash -p /usr/bin/true mkdir; mkdir new && cd new && git init",
+              'T="a b"; mkdir "$T" && cd $T && git init']
+
+
+def test_allowlist_r5_the_one_shape_passes(box):
+    for line in ALLOW_R5:
+        _passed(box, line, box.a)
+
+
+def test_allowlist_r5_a_near_miss_and_review_2_s_repros_are_refused(box):
+    (box.a / "sub").mkdir()
+    for line in NEAR_R5:
+        reason = _refused(box, line, box.a)
+        assert "init rule" in reason, (line, reason)
+    for line in REVIEW2_R5:
+        reason = _refused(box, line, box.a / "sub")
+        assert "init rule" in reason, (line, reason)

@@ -152,16 +152,6 @@ class _Ctx:
         self.assigns = _assigns(cmds)
         self.unread = None              # ux1 R2: (kind, word) of the push hit's veiled word
         self.fix = None                 # ux2 R1, R3: the rm or init hit's rewrite
-        self.parts = []                 # ux2 fix F2: the parts of the line the reader left
-        self._ops = False               # ux2 fix F1, F5: `ops()`, read once
-
-    def ops(self):
-        """ux2 fix F1, F5: {index: (the operator before it, whether it or a command before it
-        holds a compound's word)} for each command at level 0, where the reader's own split of the
-        text gives those commands one for one; else None, and nothing is trusted."""
-        if self._ops is False:
-            self._ops = _line_ops(self.command, self.cmds)
-        return self._ops
 
     def armed(self, cell: str, top):
         """What arms a rule for a checkout: (`product`,) for a product rule, else the title's
@@ -222,72 +212,119 @@ def _bare_names(w: str):
     return names, len(_RM_VAR.findall(_RM_SAFE.sub("", w))) == len(names)
 
 
-_UNSETS = frozenset({"unset", "eval", "source", "."})
+# ux2's hardening round (review 2, the coordinator's ruling): R4 and R5 are allowlists. A line
+# passes either only when its raw text has the one shape below; any other line is judged as main
+# judges it. The pieces of a shape's words: a literal, a plain `$NAME` or `${NAME}`, a single-
+# quoted text, a double-quoted text of literals and plain names. Nothing else (no newline,
+# backslash, glob, brace, tilde, `$(`, backtick, `#`, redirection, `|`, `||`, `&` or paren).
+_LIT = r"[A-Za-z0-9._/@+-]"
+_PIECE = (r"(?:[A-Za-z0-9._/@+=:,%-]|\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\}"
+          r"|'[^'\n]*'|\"(?:[A-Za-z0-9._/@+=:,% -]|\$[A-Za-z_][A-Za-z0-9_]*"
+          r"|\$\{[A-Za-z_][A-Za-z0-9_]*\})*\")")
+_SHAPE_WORD = re.compile(_PIECE + r"+|[][](?=[ \t;]|&&|\Z)")    # `[` and `]` alone: test's
+_LIT_WORD = re.compile(_LIT + r"+\Z")
+_RM_OPT = re.compile(r"-[A-Za-z]+\Z|--[a-z][a-z-]*\Z")
+_BETWEEN = frozenset({"mkdir", "cp", "mv", "touch", "ls", "echo", "cd", "git", "test", "["})
+# names a shell reads or types itself: a value set there may not read back as written
+# (one string of names, read by the shell, never from the environment: g2b's no-knob test)
+_SPECIAL = frozenset((
+    "IFS PATH CDPATH HOME PWD OLDPWD RANDOM SRANDOM SECONDS LINENO EPOCHSECONDS "
+    "EPOCHREALTIME PPID UID EUID GID EGID GROUPS SHLVL OPTIND OPTARG OPTERR HISTCMD "
+    "HISTSIZE HISTFILESIZE SAVEHIST HISTFILE HISTCHARS PS1 PS2 PS3 PS4 PROMPT RPROMPT "
+    "RPS1 RPS2 SPROMPT PROMPT_COMMAND ENV FUNCNAME DIRSTACK DIRSTACKSIZE PIPESTATUS "
+    "COLUMNS LINES TMOUT MAILCHECK LISTMAX KEYTIMEOUT REPLY MATCH MBEGIN MEND ERRNO "
+    "TTYIDLE USERNAME LOGNAME HOST TTY ARGC ARGV0 FPATH MAIL MAILPATH MANPATH MODULE_PATH "
+    "PSVAR FIGNORE FUNCNEST TRY_BLOCK_ERROR TRY_BLOCK_INTERRUPT WORDCHARS TERM TERMINFO "
+    "SHELL SHELLOPTS BASHOPTS POSIXLY_CORRECT GLOBIGNORE _ argv status pipestatus path "
+    "cdpath fpath manpath mailpath module_path psvar prompt fignore histchars match "
+    "mbegin mend reply signals options parameters functions aliases galiases saliases "
+    "commands builtins reswords dirstack history historywords jobdirs jobstates jobtexts "
+    "modules nameddirs userdirs usergroups funcstack funcfiletrace funcsourcetrace "
+    "functrace patchars widgets keymaps sysparams errnos zsh_scheduled_events "
+    "precmd_functions preexec_functions chpwd_functions periodic_functions "
+    "zshaddhistory_functions zshexit_functions").split())
+_SPECIAL_HEADS = tuple("BASH ZSH ZLE_ LC_ COMP_ READLINE_ HIST dis_".split())
 
 
-def _may_unset(ctx) -> bool:
-    """ux2 fix F2: whether the line may empty a variable it set: a command named `unset`, `eval`,
-    `source` or `.` (after `command` or `builtin` too: the reader names the command past them),
-    a command word that is veiled or computed (`$u`, a backtick's text), or a part the reader
-    left unread."""
-    if any(u.why != "data" for u in ctx.parts):
-        return True
-    for c in ctx.cmds:
-        if c.name in _UNSETS or _veiled(c.name):
-            return True
-        if any(not _ASSIGN.match(p) and _veiled(p) for p in c.pre):
-            return True
-    return False
-
-
-# a word that opens, ends or belongs to a compound command: what follows it may not run at all
-_COMPOUND = frozenset({"if", "then", "else", "elif", "fi", "while", "until", "do", "done", "for",
-                       "select", "case", "esac", "{", "}", "function", "!", "coproc"})
-_ALWAYS = (None, ";", "\n")             # the operators after which a command runs on every path
-
-
-def _line_ops(command: str, cmds):
-    """`_Ctx.ops`'s reading: each level-0 `Cmd` against `shellreader._commands`' items, which
-    carry the operator before each; a line they do not match word for word gives None."""
-    try:
-        raw = [t for t in shellreader._commands(command, ops=True) if t[1] is not None]
-    except ValueError:
-        return None
-    top = [(k, c) for k, c in enumerate(cmds) if c.level == 0]
-    if len(raw) != len(top):
-        return None
-    out, opened = {}, False
-    for (words, _outs, before, _ins, _wr), (k, c) in zip(raw, top):
-        n = len(c.pre) + bool(c.name) + len(c.args)
-        if (len(words) != n or words[:len(c.pre)] != c.pre
-                or (c.args and words[n - len(c.args):] != c.args)):
+def _shape(command: str):
+    """ux2's hardening round: the line's simple commands as written, each a list of raw words,
+    where every word is made of `_PIECE`s and every command is joined to the next by `;` or `&&`
+    alone; None for any other line (an empty command, a trailing operator, any other text)."""
+    t, cmds, cur, i = command.strip(" \t"), [], [], 0
+    while i < len(t):
+        if t[i] in " \t":
+            i += 1
+            continue
+        sep = ";" if t[i] == ";" else "&&" if t.startswith("&&", i) else None
+        if sep is None:
+            m = _SHAPE_WORD.match(t, i)
+            if m is None:
+                return None
+            cur.append(m.group(0))
+            i = m.end()
+            continue
+        if not cur:
             return None
-        heads = [w for w in c.pre if not _ASSIGN.match(w)] + [c.name]
-        opened = opened or any(w in _COMPOUND for w in heads)
-        out[k] = (before, opened)
-    return out
+        cmds.append(cur)
+        cur, i = [], i + len(sep)
+    if not cur:
+        return None
+    cmds.append(cur)
+    return cmds
 
 
-def _always(j: int, ctx) -> bool:
-    """ux2 fix F1: the j-th command runs on every path that reaches a later one: it stands at
-    level 0 after `;`, a newline or nothing, with no compound's word at or before it."""
-    o = ctx.ops()
-    return o is not None and j in o and o[j][0] in _ALWAYS and not o[j][1]
+def _absolute(v: str) -> bool:
+    """R4's VALUE: an absolute literal of `_LIT`, no `..` segment, not the root alone."""
+    parts = v.split("/")
+    return (v.startswith("/") and bool(_LIT_WORD.match(v)) and ".." not in parts
+            and any(p not in ("", ".") for p in parts))
+
+
+def _r4_name(ctx, k: int):
+    """ux2 R4 as an allowlist (the hardening round): the NAME of the line's one shape, where the
+    k-th command is its rm, else None. The shape: a first command `NAME=VALUE` alone, VALUE bare
+    or single-quoted and `_absolute`; then only commands named in `_BETWEEN`, none writing
+    `NAME=`; then the rm, last, its words options, literals of `_LIT`, or `$NAME/REST` or
+    `${NAME}/REST` with REST a literal of `_LIT` with no `..` segment and a name in it."""
+    if getattr(ctx, "_r4", (None,))[0] == k:
+        return ctx._r4[1]
+    got = None
+    sh = _shape(ctx.command)
+    cmds = ctx.cmds
+    if (sh and len(sh) >= 2 and len(sh) == len(cmds) and k == len(cmds) - 1
+            and all(c.level == 0 for c in cmds) and len(sh[0]) == 1 and sh[-1][0] == "rm"):
+        m = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)=('?)(" + _LIT + r"+)\2", sh[0][0])
+        name = m.group(1) if m else None
+        ok = (m is not None and name not in _SPECIAL and not name.startswith(_SPECIAL_HEADS)
+              and _absolute(m.group(3)))
+        sets = re.compile(r"(?<![A-Za-z0-9_])" + re.escape(name or "_") + r"=")
+        ok = ok and all(w[0] in _BETWEEN and not any(sets.search(x) for x in w)
+                        for w in sh[1:-1])
+        word = re.compile(r"\$(?:" + re.escape(name or "_") + r"(?![A-Za-z0-9_])|\{"
+                          + re.escape(name or "_") + r"\})/(" + _LIT + r"+)\Z")
+        named = False
+        for w in sh[-1][1:] if ok else ():
+            if _RM_OPT.match(w) or w == "--" or _LIT_WORD.match(w):
+                continue
+            r = word.match(w)
+            if r is None or not _rest(r.group(1)):
+                ok = False
+                break
+            named = True
+        got = name if ok and named else None
+    ctx._r4 = (k, got)
+    return got
+
+
+def _rest(r: str) -> bool:
+    parts = r.split("/")
+    return ".." not in parts and any(p not in ("", ".") for p in parts)
 
 
 def _fixed(name: str, c, k: int, ctx) -> bool:
-    """ux2 R4 (entry 11 as amended): every assignment of `name` in the line stands alone before
-    the k-th command, at its level, on every path to it (fix F1: `_always`), with a fixed value
-    that is not empty once its blanks are out (fix F4), and nothing on the line may change its
-    scope (`_unsure`) or empty it (`_may_unset`)."""
-    got = ctx.assigns.get(name, [])
-    if not got or _may_unset(ctx):
-        return False
-    for j, val, level, alone in got:
-        if (j >= k or level != c.level or not alone or not (val or "").strip()
-                or _EXPANDS.search(val) or not _always(j, ctx)):
-            return False
-    return not _unsure(name, ctx.command)
+    """ux2 R4 (entry 11 as amended), as an allowlist: `name` is the NAME of the line's one shape
+    (`_r4_name`), whose k-th command is the rm."""
+    return _r4_name(ctx, k) == name
 
 
 def _unsafe(w: str, c, k: int, ctx) -> bool:
@@ -620,50 +657,25 @@ def _no_folder(rest: list) -> bool:
     return True
 
 
-def _mkdir_ops(args: list) -> list:
-    """ux2 fix F5: mkdir's operands, past its options and their values (`-m MODE`, `-pm MODE`,
-    `--mode MODE`; `-m755` and `--mode=755` hold theirs)."""
-    out, i, done = [], 0, False
-    while i < len(args):
-        a = args[i]
-        if done or a == "-" or not a.startswith("-"):
-            out.append(a)
-        elif a == "--":
-            done = True
-        elif a == "--mode" or (not a.startswith("--") and a.find("m", 1) == len(a) - 1):
-            i += 1
-        i += 1
-    return out
+_R5 = re.compile(r"mkdir(?:[ \t]+-p)?[ \t]+(" + _LIT + r"+)[ \t]+&&[ \t]+cd[ \t]+(" + _LIT
+                 + r"+)[ \t]+&&[ \t]+git[ \t]+init(?:[ \t]+-q)?[ \t]*(?:\Z|&&)")
 
 
-def _still(word: str, k: int, ctx) -> bool:
-    """ux2 fix F6: each variable of the cd word is a bare name, and nothing in the mkdir and the
-    cd before the k-th command assigns or reads into it, nor may unset it there."""
-    names, plain = _bare_names(word)
-    if not names:
-        return plain
-    if not plain or any(c.name in _UNSETS or _veiled(c.name) for c in ctx.cmds[k - 2:k]):
+def _made(k: int, ctx) -> bool:
+    """ux2 R5 (entry 11 as amended), as an allowlist (the hardening round): the k-th command is
+    the init of a line that is `mkdir [-p] W && cd W && git init [-q]`, optionally `&& ...` after,
+    the same raw W thrice, W a relative literal of `_LIT` with no `..` segment, not `.`, that does
+    not exist under the cwd now."""
+    m = _R5.match(ctx.command.lstrip(" \t"))
+    if m is None or m.group(1) != m.group(2) or k != 2 or ctx.here is None:
         return False
-    return not any(k - 2 <= j < k for n in names for j, *_ in ctx.assigns.get(n, []))
-
-
-def _made(word: str, k: int, c, ctx) -> bool:
-    """ux2 R5 (entry 11 as amended), fix F5: the k-th command, a `git init`, ends an unbroken
-    chain `mkdir ... W && cd W && git init` at level 0: the cd and the init right after the mkdir,
-    each after `&&`, none with a word before it; the mkdir after `;`, a newline or nothing, with
-    no compound's word at or before it (`_always`); W one of mkdir's operands, never an option's
-    value, that names a new folder (not `.` or `x/..`); and no subshell, pipe, backtick or
-    background job on the line. Fix F6: a variable in W is a bare name that nothing from the
-    mkdir to the cd assigns, reads into or unsets."""
-    w = _norm(word)
-    if w is None or k < 2 or _SCOPED.search(ctx.command) or not _still(word, k, ctx):
+    w, cmds = m.group(1), ctx.cmds
+    if w.startswith("/") or ".." in w.split("/") or _norm(w) is None:
         return False
-    o, m, d = ctx.ops(), ctx.cmds[k - 2], ctx.cmds[k - 1]
-    if o is None or k - 1 not in o or k not in o or not _always(k - 2, ctx):
+    if len(cmds) < 3 or any(c.level for c in cmds[:3]) or [c.name for c in cmds[:3]] != [
+            "mkdir", "cd", "git"]:
         return False
-    if o[k - 1][0] != "&&" or o[k][0] != "&&" or m.pre or d.pre or c.pre:
-        return False
-    return m.name == "mkdir" and d.name == "cd" and any(_norm(a) == w for a in _mkdir_ops(m.args))
+    return not os.path.lexists(os.path.join(ctx.here, w))
 
 
 def _init(c, k, ctx, cell):
@@ -676,7 +688,7 @@ def _init(c, k, ctx, cell):
         return None
     move = _last_move(c, k, ctx)
     word = _cd_word(move[1]) if move else None
-    if word is not None and _no_folder(g[2]) and _made(word, k, c, ctx):
+    if word is not None and _no_folder(g[2]) and _made(k, ctx):
         return None
     raw = _raw_args(move[1], ctx) if word is not None else None
     there = _rewrite(raw[move[1].args.index(word)], set()) if raw else None
@@ -1633,7 +1645,6 @@ def _judge(payload: dict, env, command: str) -> list:
     here = cwd if isinstance(cwd, str) and os.path.isabs(cwd) and "\0" not in cwd else None
     cmds, unread = shellreader.commands(command, here, env)
     ctx = _Ctx(payload, env, command, here, cmds)
-    ctx.parts = unread
     if here is None and "git" in command.lower():
         ctx.passes.append("no absolute cwd: the git rules judge nothing")
     hits, helper = [], bool(payload.get("agent_id"))
