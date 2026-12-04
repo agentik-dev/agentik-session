@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import stat
 
 from . import instructionguard, resolver, shellreader, store
@@ -149,6 +150,7 @@ class _Ctx:
         self.tops, self.arms, self.passes, self.plan = {}, {}, [], None
         self.assigns = _assigns(cmds)
         self.unread = None              # ux1 R2: (kind, word) of the push hit's veiled word
+        self.fix = None                 # ux2 R1, R3: the rm or init hit's rewrite
 
     def armed(self, cell: str, top):
         """What arms a rule for a checkout: (`product`,) for a product rule, else the title's
@@ -196,12 +198,83 @@ def _recursive(a: str) -> bool:
                                   and bool(set("rR") & set(a)))
 
 
+_REF = re.compile(r"(\$\{[A-Za-z_][A-Za-z0-9_]*:\?[^}]*\})"
+                  r"|\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
+_GLOB = re.compile(r"[*?\[]")
+_PLAIN = re.compile(r"[A-Za-z0-9_@%+=:,./~-]+\Z")
+
+
+def _bare_names(w: str):
+    """ux2: the names of a word's bare `$NAME` and `${NAME}`, and whether these are all the
+    variables it holds once each `${NAME:?...}` is out (no `$(`, no `${NAME:-...}`)."""
+    names = [m.group(2) or m.group(3) for m in _REF.finditer(w) if not m.group(1)]
+    return names, len(_RM_VAR.findall(_RM_SAFE.sub("", w))) == len(names)
+
+
+
+
+def _unsafe(w: str, c, k: int, ctx) -> bool:
+    """R8: a word that holds a variable once each `${NAME:?...}` is out."""
+    return bool(_RM_VAR.search(_RM_SAFE.sub("", w)))
+
+
+def _dq(w: str) -> str:
+    """A word in double quotes, its `$` left to expand; a leading `~` stays outside."""
+    if w == "~" or w == "~/":
+        return w
+    if w.startswith("~/"):
+        return "~/" + _dq(w[2:])
+    return '"' + re.sub(r'(["\\`])', r"\\\1", w) + '"'
+
+
+def _shown(w: str) -> str:
+    """A word the rewrite keeps, written so the shell reads it back the same."""
+    if "$" in w:
+        return _guard(w, set(_bare_names(w)[0]))
+    if _PLAIN.match(w) or (_GLOB.search(w) and not re.search(r"[\s'\"]", w)):
+        return w
+    return shlex.quote(w)
+
+
+def _guard(w: str, keep: set) -> str:
+    """ux2 R1: the word with each bare variable outside `keep` as `${NAME:?}`, double-quoted
+    whole, or, in a word that globs, its variables alone."""
+    def one(m):
+        n = m.group(2) or m.group(3)
+        return m.group(0) if m.group(1) or n in keep else "${" + n + ":?}"
+    if _GLOB.search(_REF.sub("", w)):
+        return _REF.sub(lambda m: '"' + one(m) + '"', w)
+    return _dq(_REF.sub(one, w))
+
+
+def _rm_fix(c, k: int, ctx):
+    """ux2 R1, R2: (the line's rm with each refused word rewritten, (the first refused word,
+    its unguarded names, the word with them empty)), or None where a refused word holds a `$(`
+    or a `${...}` that is no plain name."""
+    words, first = ["rm"], None
+    for a in c.args:
+        if not _unsafe(a, c, k, ctx):
+            words.append(_shown(a))
+            continue
+        names, plain = _bare_names(a)
+        if not plain:
+            return None
+        keep = set()
+        if first is None:
+            out = [n for n in dict.fromkeys(names) if n not in keep]
+            empty = _REF.sub(lambda m: "" if (m.group(2) or m.group(3)) in out else m.group(0), a)
+            first = (a, out, empty)
+        words.append(_guard(a, keep))
+    return " ".join(words), first
+
+
 def _rm(c, k, ctx, cell):
     """R8: a recursive `rm` with a word that holds a variable once each `${NAME:?...}` is out."""
     if c.name.lower() != "rm" or not any(_recursive(a) for a in c.args):
         return None
-    if not any(_RM_VAR.search(_RM_SAFE.sub("", a)) for a in c.args):
+    if not any(_unsafe(a, c, k, ctx) for a in c.args):
         return None
+    ctx.fix = _rm_fix(c, k, ctx)
     if cell == PRODUCT:
         return (None, (PRODUCT,))
     return ctx.at_here(cell)
@@ -217,6 +290,12 @@ def _git(c):
 def _elsewhere(c, globs) -> bool:
     return (any(o.split("=", 1)[0] in _ELSEWHERE for o, _ in globs)
             or any(p.startswith(_ENV_ELSEWHERE) for p in c.pre))
+
+
+
+
+
+
 
 
 def _init(c, k, ctx, cell):
@@ -1061,9 +1140,15 @@ def _armed_by(got) -> str:
     return f"entry {n} (`{{}}`) of {f}, line {line}"
 
 
-def _reason(name: str, cell: str, top, got, how: str, unread=None) -> str:
+
+
+def _reason(name: str, cell: str, top, got, how: str, unread=None, fix=None) -> str:
     by = _armed_by(got).replace("{}", cell)
-    if name == "rm":
+    if name == "rm" and fix:                                # ux2 R1
+        text = (f"{HEAD} the rm rule, {by}: a recursive rm of a variable that may be empty "
+                f"removes from where the shell stands. Write `{fix[0]}`, which stops on an "
+                "empty variable.")
+    elif name == "rm":
         text = (f"{HEAD} the rm rule, {by}: a recursive rm of a variable that may be empty "
                 "removes from where the shell stands. Write `rm -rf \"${T:?}\"`, which stops "
                 "when T is empty.")
@@ -1160,12 +1245,14 @@ def _judge(payload: dict, env, command: str) -> list:
         got = None
         for k, c in enumerate(cmds):
             ctx.unread = None                   # ux1 fix F3: never a word another cell read
+            ctx.fix = None
             got = judge(c, k, ctx, cell)
             if got:
+                fix = ctx.fix
                 veil = ctx.unread if name == "push" else None
                 if veil and _read_push(cmds, k, ctx, cell, judge):
                     veil = None
-                hits.append((name, cell, got[0], got[1], STRICT, veil))
+                hits.append((name, cell, got[0], got[1], STRICT, veil, fix))
                 break
         if got:
             continue

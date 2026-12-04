@@ -1,0 +1,91 @@
+"""ux2-refusal-rewrite: the rm and git-init refusals print the line rewritten (R1 to R3); a
+variable the line set to a fixed value, and a cd into a folder the line made, pass (R4, R5:
+entry 11 as amended on 2026-12-03).
+
+Every case is a payload through `hooks.pre_tool_use` under a temp home H: A is `H/a`, a checkout;
+P is `H/plain`, no checkout. S, T, X, A, B, U and OTHER are variables no test sets.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugin" / "lib"))
+
+from claude_session import hooks, resolver  # noqa: E402
+
+HEAD = "agentik-session: refused by"
+
+
+@pytest.fixture
+def box(tmp_path, monkeypatch):
+    class B:
+        pass
+    b = B()
+    h = Path(os.path.realpath(tmp_path)) / "h"
+    (h / ".claude").mkdir(parents=True)
+    b.env = {"HOME": str(h), "XDG_STATE_HOME": str(tmp_path / "state"), "PATH": "/usr/bin:/bin"}
+    monkeypatch.setenv("HOME", str(h))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    b.a = h / "a"
+    (b.a / ".git").mkdir(parents=True)
+    b.p = h / "plain"
+    b.p.mkdir()
+    return b
+
+
+def _answer(b, command, cwd):
+    p = {"session_id": "s1", "transcript_path": "/t.jsonl", "hook_event_name": "PreToolUse",
+         "tool_name": "Bash", "tool_input": {"command": command}, "tool_use_id": "toolu_1",
+         "cwd": str(cwd)}
+    out = hooks.pre_tool_use(p, b.env)
+    assert '"ask"' not in json.dumps(out)
+    h = out.get("hookSpecificOutput") or {}
+    return h.get("permissionDecision"), h.get("permissionDecisionReason") or ""
+
+
+def _refused(b, command, cwd):
+    d, reason = _answer(b, command, cwd)
+    assert d == "deny" and reason.startswith(HEAD), (command, reason)
+    return reason
+
+
+def _passed(b, command, cwd):
+    d, reason = _answer(b, command, cwd)
+    assert d is None, (command, reason)
+
+
+# (the line, its rm as written, the rewrite the refusal prints)
+R1_CORPUS = [
+    ("S=$(mktemp -d); rm -rf $S/scratch/x", "rm -rf $S/scratch/x", 'rm -rf "${S:?}/scratch/x"'),
+    ("for d in a b; do rm -rf \"$d\"; done", 'rm -rf "$d"', 'rm -rf "${d:?}"'),
+    ("rm -rf $S/scratch/x", "rm -rf $S/scratch/x", 'rm -rf "${S:?}/scratch/x"'),
+    ("rm -rf $A/$B", "rm -rf $A/$B", 'rm -rf "${A:?}/${B:?}"'),
+    ('rm -rf $A "$B"/y', 'rm -rf $A "$B"/y', 'rm -rf "${A:?}" "${B:?}/y"'),
+    ('rm -rf "$S/scratch/x"', 'rm -rf "$S/scratch/x"', 'rm -rf "${S:?}/scratch/x"'),
+    ('rm -rf "$S"/x', 'rm -rf "$S"/x', 'rm -rf "${S:?}/x"'),
+    ("rm -rf ${S}/x", "rm -rf ${S}/x", 'rm -rf "${S:?}/x"'),
+    ('rm -rf "${T:?}" $U', 'rm -rf "${T:?}" $U', 'rm -rf "${T:?}" "${U:?}"'),
+    ("rm -rf $S/*.log", "rm -rf $S/*.log", 'rm -rf "${S:?}"/*.log'),
+    ('rm -r -- "$T"', 'rm -r -- "$T"', 'rm -r -- "${T:?}"'),
+    ("cd /tmp && rm -rf $S/my\\ dir", "rm -rf $S/my\\ dir", 'rm -rf "${S:?}/my dir"'),
+]
+
+
+def test_r1_each_refusal_holds_its_rewrite_and_the_rewrite_passes(box):
+    for line, rm, fix in R1_CORPUS:
+        reason = _refused(box, line, box.p)
+        assert f"`{fix}`" in reason, (line, reason)
+        _passed(box, fix, box.p)
+        _passed(box, line.replace(rm, fix), box.p)
+
+
+def test_r1_a_word_with_no_name_to_guard_keeps_the_generic_example(box):
+    reason = _refused(box, 'rm -rf "$(mktemp -d)"/x', box.p)
+    assert 'rm -rf "${T:?}"' in reason, reason

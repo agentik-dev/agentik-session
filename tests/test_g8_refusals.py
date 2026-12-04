@@ -220,7 +220,7 @@ def test_2_the_sweep_passed(box):
 def test_3_rm_refused_by_the_strict_reading(box):
     for line in RM_REFUSED:
         reason = _refused(box, line, box.p)
-        assert 'rm -rf "${T:?}"' in reason, line
+        assert ":?}" in reason, line            # ux2 R1: the line's own rm, each word guarded
 
 
 def test_4_rm_passed(box):
