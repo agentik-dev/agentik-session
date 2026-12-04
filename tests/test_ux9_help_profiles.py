@@ -4,6 +4,7 @@ first and marks the shipped default and the user's apart (R3). Every case runs i
 temp HOME, or one of its own under tmp_path; none reads the live user file or state.
 """
 import argparse
+import json
 import re
 
 import pytest
@@ -67,6 +68,14 @@ def test_r1_no_help_text_names_a_packet(capsys, monkeypatch):
     walk(parser)
     bad = [t.splitlines()[0] for t in seen if PACKET.search(t)]
     assert not bad, bad
+
+
+def test_r1_describe_lists_no_hidden_verb_and_no_empty_summary(capsys):
+    assert cli.main(["describe", "--json"]) == 0
+    verbs = json.loads(capsys.readouterr().out)["verbs"]
+    assert verbs and all(v["summary"] for v in verbs), [v["name"] for v in verbs
+                                                        if not v["summary"]]
+    assert not {v["name"] for v in verbs} & set(cli.HIDDEN_VERBS)
 
 
 # ---- R2: a typo gets the nearest verb ---------------------------------------------------

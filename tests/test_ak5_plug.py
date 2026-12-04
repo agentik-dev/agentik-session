@@ -122,7 +122,7 @@ def test_describe_json(box):
     assert all(v["top"] is (v["name"] == "guard") for v in d["verbs"])    # g9 R8: one claim
     names = [v["name"] for v in d["verbs"]]
     assert "hook" not in names and names[:3] == ["start", "config", "doctor"]
-    assert "describe" in names
+    assert "describe" not in names            # ux9 R1: hidden, as `hook`
     assert {"claude", "git"} <= {n["name"] for n in d["needs"] if n["kind"] == "program"}
     plugins = [n for n in d["needs"] if n["kind"] == "plugin"]
     assert len(plugins) == 3 and all(n["optional"] and n["why"] for n in plugins)

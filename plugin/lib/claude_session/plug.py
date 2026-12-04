@@ -141,11 +141,12 @@ def dumps(d) -> str:
 # ---- describe --json (the contract's §3) ---------------------------------------------------
 
 def describe(parser) -> dict:
-    """R3: `parser` is the CLI's own; its first-level verbs in help's order, `hook` left out."""
+    """R3: `parser` is the CLI's own; its first-level verbs in help's order. A verb help does
+    not list (`hook`, and ux9's other hidden verbs) is left out, so none has an empty summary."""
     act = parser._subparsers._group_actions[0]
     helps = {a.dest: a.help for a in act._choices_actions}
-    verbs = [{"name": n, "summary": helps.get(n) or "", "top": n in TOP}
-             for n in act.choices if n != "hook"]
+    verbs = [{"name": n, "summary": helps[n], "top": n in TOP}
+             for n in act.choices if helps.get(n)]
     needs = [{"name": "claude", "kind": "program", "optional": False,
               "why": "starts the sessions this tool configures, meters and checks"},
              {"name": "git", "kind": "program", "optional": False,
