@@ -136,3 +136,21 @@ def test_r1_a_users_keep_body_is_named(cwd):
     assert row["value"] == "on"
     assert row["source"] == {"layer": "user", "path": str(user), "line": 6}
 
+
+# ---- R2: the block shows the user file's value -----------------------------------------------
+
+
+def test_r2_under_keep_the_block_shows_the_files_off_and_value_the_resolved_on(cwd):
+    _user_file('defaults:\n  profile: orchestrator\n  house_rules: "off"\n')
+    row = _row(cwd, _env())
+    assert row["value"] == "on"
+    assert row["change"]["block"] == 'defaults:\n  house_rules: "off"'
+
+
+def test_r2_outside_keep_the_block_is_the_value(cwd):
+    _user_file('defaults:\n  profile: frontier\n  house_rules: "off"\n')
+    row = _row(cwd, _env())
+    assert row["value"] == "off" and row["change"]["block"] == 'defaults:\n  house_rules: "off"'
+    _user_file('defaults:\n  profile: orchestrator\n')
+    row = _row(cwd, _env())
+    assert row["value"] == "on" and row["change"]["block"] == 'defaults:\n  house_rules: "on"'

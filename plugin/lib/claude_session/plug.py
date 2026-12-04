@@ -489,8 +489,10 @@ def _change(f, key, path, layer, value) -> tuple[dict, bool]:
                 "note": "It changes no running session; without --save the word is this "
                         "session's alone."}, False
     if key == "house_rules":      # review 1 F2: the user file's defaults alone sets it
+        stated = f.ud.get("house_rules")     # ux-hr-source R2: the file's word, under keep too
         return {**none, "kind": "edit", "path": f.user,
-                "block": _block(("defaults", "house_rules"), value),
+                "block": _block(("defaults", "house_rules"),
+                                stated if stated in resolver.HOUSE_RULES else value),
                 "note": f"A profile that states house_rules: {resolver.HOUSE_KEEP} holds them "
                         "on whatever this says; a profile body, a repo's file or an overlay "
                         "cannot set it. It holds from the next session."}, False
