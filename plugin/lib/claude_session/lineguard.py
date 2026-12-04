@@ -211,11 +211,26 @@ def _bare_names(w: str):
     return names, len(_RM_VAR.findall(_RM_SAFE.sub("", w))) == len(names)
 
 
+def _fixed(name: str, c, k: int, ctx) -> bool:
+    """ux2 R4 (entry 11 as amended): every assignment of `name` in the line stands alone before
+    the k-th command, at its level, with a fixed value that is not empty, and nothing on the
+    line may change its scope (`_unsure`)."""
+    got = ctx.assigns.get(name, [])
+    if not got:
+        return False
+    for j, val, level, alone in got:
+        if j >= k or level != c.level or not alone or not val or _EXPANDS.search(val):
+            return False
+    return not _unsure(name, ctx.command)
 
 
 def _unsafe(w: str, c, k: int, ctx) -> bool:
-    """R8: a word that holds a variable once each `${NAME:?...}` is out."""
-    return bool(_RM_VAR.search(_RM_SAFE.sub("", w)))
+    """R8: a word that holds a variable once each `${NAME:?...}` is out, unless each is a bare
+    name the line set to a fixed value (ux2 R4)."""
+    if not _RM_VAR.search(_RM_SAFE.sub("", w)):
+        return False
+    names, plain = _bare_names(w)
+    return not (plain and all(_fixed(n, c, k, ctx) for n in names))
 
 
 def _dq(w: str) -> str:
@@ -259,7 +274,7 @@ def _rm_fix(c, k: int, ctx):
         names, plain = _bare_names(a)
         if not plain:
             return None
-        keep = set()
+        keep = {n for n in names if _fixed(n, c, k, ctx)}
         if first is None:
             out = [n for n in dict.fromkeys(names) if n not in keep]
             empty = _REF.sub(lambda m: "" if (m.group(2) or m.group(3)) in out else m.group(0), a)
@@ -269,7 +284,8 @@ def _rm_fix(c, k: int, ctx):
 
 
 def _rm(c, k, ctx, cell):
-    """R8: a recursive `rm` with a word that holds a variable once each `${NAME:?...}` is out."""
+    """R8: a recursive `rm` with a word that holds a variable once each `${NAME:?...}` is out,
+    other than one the line set to a fixed value (ux2 R4)."""
     if c.name.lower() != "rm" or not any(_recursive(a) for a in c.args):
         return None
     if not any(_unsafe(a, c, k, ctx) for a in c.args):

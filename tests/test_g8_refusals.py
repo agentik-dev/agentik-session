@@ -153,13 +153,14 @@ RM_REFUSED = [
     "rm -rf $T", 'rm -rf "$T"/x', 'rm -r -- "$T"', "rm -fR ${T}", "rm --recursive $T",
     "/bin/rm -rf $T", "sudo rm -rf $T", 'for d in a b; do rm -rf "$d"; done',
     'if true; then rm -rf "$T"; fi', "bash -c 'rm -rf $T'", 'rm -rf "$(mktemp -d)"/x',
-    'rm -rf "${T:?}" $U', "command rm -rf $T", "T=/tmp/x; rm -rf $T",
+    'rm -rf "${T:?}" $U', "command rm -rf $T",
 ]
 RM_PASSED = [
     'rm -rf "${T:?}"', 'rm -rf "${T:?}/x" "${U:?no U}"', "rm -rf /tmp/g8/x", "rm -f $T", "rm $T",
     "ls -R $T", "cp -r $T /tmp/g8/x", "echo 'rm -rf $T'", "git commit -m 'rm -rf $T'",
     "grep -rn 'rm -rf' .", "cat > run.sh <<'EOF'\nrm -rf $T\nEOF", "cat > run.sh <<EOF\nrm -rf $T\nEOF",
     "find . -name x -exec rm -rf {} +", "ls rm", "touch init",
+    "T=/tmp/x; rm -rf $T",          # ux2 R4: a variable the line set to a fixed value
 ]
 INIT_REFUSED_A = ["git init", "git init -q", "git init sub", "git init-db", "cd /tmp/g8 && git init",
                   "(cd H/plain && git init)", "bash -c 'git init'", "git init /tmp/g8/new"]

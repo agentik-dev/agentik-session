@@ -108,3 +108,24 @@ def test_r3_cd_then_git_init_gets_the_line_s_own_path(box):
     assert '`git -C "/tmp/ux2" init -q -b main`' in reason, reason
     _passed(box, 'git -C "/tmp/ux2" init -q -b main', box.a)
     assert "git -C <folder> init" in _refused(box, "git init", box.a)
+
+
+R4_FIXED = ["S=/some/path; rm -rf $S/old", 'S="/a b" && rm -rf "$S"/x',
+            "export S=/a; rm -rf $S/old", "S=~/x; rm -rf $S/old", "S=/a; S=/b; rm -rf $S/old",
+            "S=/a; for d in x y; do rm -rf $S/$d; done; echo"]
+R4_REFUSED = ["S=$(pwd); rm -rf $S/old", "S=$OTHER; rm -rf $S/old", "rm -rf $S/old",
+              "for S in a b; do rm -rf $S/old; done", "S=; rm -rf $S/old",
+              'S=""; rm -rf $S/old', "rm -rf $S/old; S=/a", "(S=/a); rm -rf $S/old",
+              "S=/a rm -rf $S/old", "S=/a; bash -c 'rm -rf $S/old'",
+              "S=/a; S=$(pwd); rm -rf $S/old", "if true; then S=/a; fi; rm -rf $S/old",
+              "S=`pwd`; rm -rf $S/old", "read S; rm -rf $S/old"]
+
+
+def test_r4_a_variable_the_line_set_to_a_fixed_value_passes(box):
+    for line in R4_FIXED[:-1]:
+        _passed(box, line, box.p)
+    reason = _refused(box, R4_FIXED[-1], box.p)          # the loop variable d is still refused
+    assert '`rm -rf "$S/${d:?}"`' in reason, reason
+    for line in R4_REFUSED:
+        reason = _refused(box, line, box.p)
+        assert '`rm -rf "${S:?}/old"`' in reason, (line, reason)
