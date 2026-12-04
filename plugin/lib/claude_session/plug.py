@@ -294,6 +294,8 @@ class _Files:
                 ("local", _dict(lc.get("session")), self.local_file, ("session",))]
         if key == ("profile",):
             return self._profile_rows(us, rp, lc)
+        if key == ("house_rules",):     # ux-hr-source R1: the layers resolver._house_rules reads
+            return self._house_rows(docs[:4])
         out = []
         for layer, doc, path, pre in docs:
             found, v = _get(doc, key)
@@ -306,6 +308,16 @@ class _Files:
         found, v = _get(self.ov, key)
         if found:
             out.append(("session", v, self.overlay, None))
+        return out
+
+    def _house_rows(self, docs) -> list:
+        """The shipped default, the user file's defaults, and a profile body (shipped or user)
+        stating keep; no repo, local, launch or overlay line sets it."""
+        out = []
+        for layer, doc, path, pre in docs:
+            found, v = _get(doc, ("house_rules",))
+            if found and (layer in ("default", "user-defaults") or v == resolver.HOUSE_KEEP):
+                out.append(self._row(layer, v, path, pre + ("house_rules",)))
         return out
 
     def _profile_rows(self, us, rp, lc) -> list:
