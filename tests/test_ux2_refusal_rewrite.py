@@ -98,3 +98,13 @@ def test_r2_the_refusal_names_the_path_an_empty_variable_leaves(box):
     reason = _refused(box, "rm -rf $S/scratch/x build/$T", box.p)
     assert "`/scratch/x`" in reason, reason
     assert "where the shell stands" not in _refused(box, "rm -rf $T", box.p)
+
+
+def test_r3_cd_then_git_init_gets_the_line_s_own_path(box):
+    reason = _refused(box, 'cd "$T/copy" && git init', box.a)
+    assert '`git -C "$T/copy" init -q`' in reason, reason
+    _passed(box, 'git -C "$T/copy" init -q', box.a)
+    reason = _refused(box, "cd /tmp/ux2 && git init -b main", box.a)
+    assert '`git -C "/tmp/ux2" init -q -b main`' in reason, reason
+    _passed(box, 'git -C "/tmp/ux2" init -q -b main', box.a)
+    assert "git -C <folder> init" in _refused(box, "git init", box.a)

@@ -234,7 +234,8 @@ def test_4_rm_passed(box):
 def test_5_git_init(box):
     for line in INIT_REFUSED_A:
         reason = _refused(box, line, box.a)
-        assert str(box.a) in reason and "git -C <folder> init" in reason, line
+        assert str(box.a) in reason, line
+        assert "git -C <folder> init" in reason or 'init -q`' in reason, line   # ux2 R3
     for line in INIT_PASSED_A:
         _passed(box, line, box.a)
     _passed(box, "git init", box.p)

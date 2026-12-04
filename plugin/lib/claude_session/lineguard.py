@@ -292,18 +292,38 @@ def _elsewhere(c, globs) -> bool:
             or any(p.startswith(_ENV_ELSEWHERE) for p in c.pre))
 
 
+def _last_move(c, k: int, ctx):
+    """ux2: the index and command of the last `cd`, `pushd` or `popd` before the k-th command,
+    at its level, or None."""
+    for j in range(k - 1, -1, -1):
+        d = ctx.cmds[j]
+        if d.level == c.level and d.name in _MOVES:
+            return j, d
+    return None
 
 
+def _cd_word(d):
+    """The one folder word of a `cd`, past its flags, else None (`cd`, `cd -`)."""
+    if d.name != "cd":
+        return None
+    ops = [a for a in d.args if a == "-" or not a.startswith("-")]
+    return ops[0] if len(ops) == 1 and ops[0] != "-" else None
 
 
 
 
 def _init(c, k, ctx, cell):
     """R9: `git init` or `git init-db`, aimed nowhere else, while the shell stands in a
-    checkout. A `cd` in the line is not trusted."""
+    checkout. A `cd` in the line is not trusted;
+    the refusal holds `git -C "<the cd's word>" init -q` (ux2 R3)."""
     g = _git(c)
     if g is None or g[1] not in ("init", "init-db") or _elsewhere(c, g[0]):
         return None
+    move = _last_move(c, k, ctx)
+    word = _cd_word(move[1]) if move else None
+    if word is not None:
+        rest = [_shown(w) for w in g[2] if w not in ("-q", "--quiet")]
+        ctx.fix = " ".join([f"git -C {_dq(word)} init -q", *rest])
     return ctx.at_here(cell)
 
 
@@ -1160,8 +1180,10 @@ def _reason(name: str, cell: str, top, got, how: str, unread=None, fix=None) -> 
                 "may name a path from the root: with X empty, `$X/sub` is `/sub`. Write "
                 "`rm -rf \"${T:?}\"`, which stops when T is empty.")
     elif name == "init":
+        how_to = (f" A `cd` in the line is not followed: write `{fix}`." if fix else
+                  " Name the folder: `git -C <folder> init`.")
         text = (f"{HEAD} the git init rule, {by}: the shell stands in the checkout {top}, "
-                "where a new repository would be made. Name the folder: `git -C <folder> init`.")
+                f"where a new repository would be made.{how_to}")
     elif name == "identity":
         text = (f"{HEAD} the identity rule, {by}: this sets a git identity in the checkout "
                 f"{top}. Pass it per command: `git -c user.name=<name> -c user.email=<address> "
