@@ -758,9 +758,9 @@ def test_s49_an_old_row_reads_as_before(capsys):
     assert ledger.read(state) == [OLD_ROW]
     before = ledger.table([OLD_ROW])
     assert before == ledger.table([{**OLD_ROW, "claude_md_bytes": 9, "rate_limits": LIMITS}])
-    assert cli.main(["report"]) == 0
+    assert cli.main(["report", "--all"]) == 0          # ux10 R1: the row is past the 7-day window
     assert before in capsys.readouterr().out
-    assert cli.main(["report", "--json"]) == 0
+    assert cli.main(["report", "--all", "--json"]) == 0
     assert json.loads(capsys.readouterr().out) == [OLD_ROW]
 
 
