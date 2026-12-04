@@ -444,6 +444,8 @@ def _choices(key, f) -> list | None:
         return list(resolver.LINES_WAKES)
     if key == "permission_mode":
         return list(sessionconfig.PERMISSION_MODES)
+    if key == "house_rules":
+        return list(resolver.HOUSE_RULES)
     if key == "profile":
         return sorted(resolver._profiles(f.doc[f.shipped], f.doc[f.user])[1])
     return None
@@ -474,6 +476,12 @@ def _change(f, key, path, layer, value) -> tuple[dict, bool]:
                 "command": f"agentik session set tier.{role} VALUE --save",
                 "note": "It changes no running session; without --save the word is this "
                         "session's alone."}, False
+    if key == "house_rules":      # review 1 F2: the user file's defaults alone sets it
+        return {**none, "kind": "edit", "path": f.user,
+                "block": _block(("defaults", "house_rules"), value),
+                "note": f"A profile that states house_rules: {resolver.HOUSE_KEEP} holds them "
+                        "on whatever this says; a profile body, a repo's file or an overlay "
+                        "cannot set it. It holds from the next session."}, False
     file = {"user-defaults": f.user, "user": f.user, "repo": f.repo,
             "local": f.local_file}.get(layer, f.user)
     if key.startswith("gate."):

@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from claude_session import hooks, resolver, rules
+from claude_session import hooks, plug, resolver, rules
 
 SID = "uxah-session-0001"
 WORKFLOW = {"tool_name": "Workflow", "session_id": SID, "tool_input": {"script": "x"}}
@@ -209,3 +209,27 @@ def test_f1_an_unclosed_block_is_no_frontmatter_in_the_three_value_shape(tmp_pat
 def test_f1_a_spawn_beside_an_unclosed_agent_file_is_not_denied(tmp_path, name, body, kind):
     _unclosed(tmp_path, name, body)
     assert not _denied(_spawn(tmp_path, kind))
+
+
+def _house_row(cwd):
+    d, rc = plug.config_read(str(cwd), dict(os.environ))
+    assert rc == 0, d
+    return [s for s in d["settings"] if s["key"] == "house_rules"][0]
+
+
+def test_f2_config_names_the_user_files_defaults_and_following_it_resolves(tmp_path):
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    row = _house_row(cwd)
+    change = row["change"]
+    user = Path(os.environ["HOME"]) / ".claude" / "agentik" / "profiles.yaml"
+    assert change["kind"] == "edit" and change["path"] == str(user)
+    assert change["block"] == 'defaults:\n  house_rules: "on"'
+    assert "profiles" not in change["block"]
+    assert "keep" in change["note"]
+    assert row["choices"] == ["on", "off"]
+    user.parent.mkdir(parents=True, exist_ok=True)
+    user.write_text(change["block"].replace('"on"', '"off"') + "\n")   # what the user does
+    r = resolver.resolve(cwd, SID, dict(os.environ), profile="frontier")
+    assert r.sections["session"]["house_rules"] == "off"
+    assert _house_row(cwd)["change"]["block"] == 'defaults:\n  house_rules: "off"'
