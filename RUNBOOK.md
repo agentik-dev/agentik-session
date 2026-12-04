@@ -107,8 +107,9 @@ them fails the doctor:
   past 1,024 B; a skill or command with `disable-model-invocation: true` is not counted.
 - `memory-index` (warn): the repo's `MEMORY.md`, in Claude Code's project folder, past 8 KiB.
 - `two-places` (warn): the repo's profile sets `effort` or `model`, and
-  `~/.claude/settings.json` sets it too (`effortLevel`, `modelSettings.<m>.effortLevel`,
-  `model`); each place is named with its value.
+  `~/.claude/settings.json` sets it to another value (`effortLevel`,
+  `modelSettings.<m>.effortLevel`, `model`); case, spacing and quotes do not count, and an
+  alias such as `opus` for `opus[1m]` does. Each place is named with its value as written.
 - `memory-notes` (note): each memory note of the project folder (not `MEMORY.md`) written
   since the newest ended session of the repo in the ledger, the logged session and the running
   one aside, by name and first line, for the owner's batch.
