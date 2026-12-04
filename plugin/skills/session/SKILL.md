@@ -263,7 +263,9 @@ whole, as resolved.
   the cache survives. On 5m (usage credits, an API key, a cloud provider, or
   `promptCacheTtl: 5m`) any wait past about 270 s misses anyway, so an idle
   wait takes the long fallback and never wakes early to keep the cache.
-  `agentik-session rules` and the prompt line name the lifetime in force.
+  `agentik-session rules` names the lifetime in force; the prompt line names
+  it at a session's first prompt and again only when the lifetime or its
+  idle-wake bound changes, without the usage figure the meter's line gives.
 - A packet or brief bounds both: a builder files what lies outside it and
   takes none. No hook enforces them. `charter check` and `close` warn when
   the Handover line is missing, or a WAITING is misshapen, short of its

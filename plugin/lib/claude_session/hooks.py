@@ -489,6 +489,7 @@ def _budget_line(zone: str) -> str:
 # that finds none writes `shown: false`, which starts the clock and says nothing; a prompt that
 # finds `shown: false` shows the line, so a session's first prompt with a meter carries it.
 METER_LINE = "meter-line.json"
+CACHE_LINE = "cache-line.json"     # row ux14 R1: the cache line's last printed (ttl, bound)
 
 
 def _now() -> float:
@@ -2027,7 +2028,10 @@ def _lifetime(cwd, env, sid=None) -> tuple:
 
 def _cache_line(payload: dict) -> str | None:
     """The prompt cache's lifetime and what it means for an idle wait (packet S30), when this
-    session's pacing is on and something names the lifetime; None otherwise."""
+    session's pacing is on and something names the lifetime; None otherwise. Row ux14 R1: said
+    at the session's first prompt and then only when the lifetime or its idle-wake bound
+    differs from the last one printed, kept in the session's CACHE_LINE (keyed on the
+    payload's id alone); with no id, or a failed write, it is said as before, every prompt."""
     try:
         env = os.environ
         sdir = _session_dir(payload.get("session_id"), env)
@@ -2035,7 +2039,19 @@ def _cache_line(payload: dict) -> str | None:
         if not rules.parts(s)[1]["enabled"]:
             return None
         cwd = payload.get("cwd") or env.get("CLAUDE_PROJECT_DIR") or os.getcwd()
-        return rules.hint(*_lifetime(cwd, env, payload.get("session_id")))
+        ttl, why = _lifetime(cwd, env, payload.get("session_id"))
+        line = rules.hint(ttl, why)
+        own = _session_dir(payload.get("session_id"), env, fallback=False)
+        if line is None or own is None:
+            return line
+        key = [ttl, rules.WARM.get(ttl)]
+        if _load_json(own / CACHE_LINE).get("printed") == key:
+            return None
+        try:
+            store._write_private(own / CACHE_LINE, json.dumps({"printed": key}))
+        except Exception:                               # noqa: BLE001 - said again next time
+            pass
+        return line
     except Exception:  # noqa: BLE001 - the line never breaks the prompt hook
         return None
 

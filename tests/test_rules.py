@@ -269,10 +269,10 @@ def test_s30_render_item_6_names_the_lifetime():
 def test_s30_hint():
     r = rules()
     assert r.hint("1h", "within plan usage, 5h 41%") == (
-        "cache 1h (within plan usage, 5h 41%): an idle wake waits at most 3300 s, so the "
+        "cache 1h (within plan usage): an idle wake waits at most 3300 s, so the "
         "cache survives")
     assert r.hint("5m", "past plan usage, 5h 100%") == (
-        "cache 5m (past plan usage, 5h 100%): a wait past about 270 s misses anyway; an idle "
+        "cache 5m (past plan usage): a wait past about 270 s misses anyway; an idle "
         "wait takes the long fallback, never an early wake to keep the cache")
     assert r.hint(None, S30_NONE) is None
 

@@ -23,7 +23,8 @@ wait on the 1h lifetime wakes at most 3300 s apart, and on 5m it takes the long 
 since any wait past about 270 s misses anyway, as it does with the cache off
 (DISABLE_PROMPT_CACHING). The block names it only when it is known
 and the whole block still fits BLOCK_MAX; `rules` prints it as pacing item 6, and the
-prompt hook as one line (`hint`).
+prompt hook as one line (`hint`), said at a session's first prompt and again only when
+the lifetime or its bound changes (row ux14).
 """
 
 from __future__ import annotations
@@ -143,6 +144,8 @@ HINT = {"1h": "cache 1h ({why}): an idle wake waits at most {warm} s, so the cac
               "the long fallback, never an early wake to keep the cache",
         "off": "cache off ({why}): no wait keeps it warm; an idle wait takes the long "
                "fallback, never an early wake to keep a cache"}
+# The usage figure `lifetime` ends a plan reason with; the prompt line drops it (row ux14).
+_FIGURE = re.compile(r", (?:5h|7d) [0-9.]+%\Z")
 TAIL = "; agentik-session rules prints both"
 # With a fill word on the block holds three parts, and `rules` prints all three; two bytes
 # shorter, so the cache part stays with either word (the FW1b refuter round's F3).
@@ -420,8 +423,11 @@ def lifetime(env, cwd, band=None, now=None) -> tuple:
 
 
 def hint(ttl, why) -> str | None:
-    """The prompt hook's line for a known lifetime; None when it is not known."""
-    return HINT[ttl].format(why=why, warm=WARM.get(ttl)) if ttl in HINT else None
+    """The prompt hook's line for a known lifetime; None when it is not known. The reason
+    goes in without its usage figure (row ux14 R1): the meter's line gives that, and the
+    hook prints this line only when the lifetime or its bound changes."""
+    return (HINT[ttl].format(why=_FIGURE.sub("", str(why)), warm=WARM.get(ttl))
+            if ttl in HINT else None)
 
 
 def handover_listed(text: str) -> bool:
