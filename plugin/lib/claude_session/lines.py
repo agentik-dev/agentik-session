@@ -37,8 +37,16 @@ that answers for the addressee T, every writer (`send`, `send_text`, `close`'s l
 `_report`) writes into H's box: `to` is H, `for` is T, and the stored head opens `for <T's
 name>: `. `for` is checked as a path's spelling, never read as a place, and widens no check by
 itself: only where the map, read at the question, names `to` as `for`'s answerer may a
-close-back's file be under `for` or its records folder too (review 1, F1, F2). A repo in the map
-takes no line (`taker`). A map's fault routes nothing, and each writer but the take says so.
+close-back's file be under `for` or its records folder too (review 1, F1, F2). A map's fault
+routes nothing, and each writer but the take says so.
+
+Packet lr6-live-takes: the map applies only while T has no live session record
+(`standing.live`, the sender's own session left out); where T has one, every writer writes in
+T's own box with no `for`. A session in a mapped repo's top takes its own box's lines
+(`taker`), and its take first moves into its own box the pointers waiting in its answerer's box
+whose `for` is that repo (`_carry`), by a link that never overwrites. A moved pointer keeps its
+bytes: a box's own pointer is one whose `to` or `for` is its checkout (`_own`), and its close
+sends the line back to its sender as any close does.
 
 Packet lr3-standing (design/42 items 6 to 9): `line show` run at the addressee writes a marker
 beside the pointer (`mark_opened`, `<box>/<id>.opened`), so `opened` is a state apart from
