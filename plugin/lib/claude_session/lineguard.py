@@ -222,7 +222,22 @@ def _bare_names(w: str):
     return names, len(_RM_VAR.findall(_RM_SAFE.sub("", w))) == len(names)
 
 
-_UNSETS = re.compile(r"(?<![\w.-])(?:unset|eval|source|\.)(?=\s)")
+_UNSETS = frozenset({"unset", "eval", "source", "."})
+
+
+def _may_unset(ctx) -> bool:
+    """ux2 fix F2: whether the line may empty a variable it set: a command named `unset`, `eval`,
+    `source` or `.` (after `command` or `builtin` too: the reader names the command past them),
+    a command word that is veiled or computed (`$u`, a backtick's text), or a part the reader
+    left unread."""
+    if any(u.why != "data" for u in ctx.parts):
+        return True
+    for c in ctx.cmds:
+        if c.name in _UNSETS or _veiled(c.name):
+            return True
+        if any(not _ASSIGN.match(p) and _veiled(p) for p in c.pre):
+            return True
+    return False
 
 
 # a word that opens, ends or belongs to a compound command: what follows it may not run at all
@@ -264,9 +279,9 @@ def _fixed(name: str, c, k: int, ctx) -> bool:
     """ux2 R4 (entry 11 as amended): every assignment of `name` in the line stands alone before
     the k-th command, at its level, on every path to it (fix F1: `_always`), with a fixed value
     that is not empty, and nothing on the
-    line may change its scope (`_unsure`) or empty it (an `unset`, `eval`, `source` or `.`)."""
+    line may change its scope (`_unsure`) or empty it (`_may_unset`)."""
     got = ctx.assigns.get(name, [])
-    if not got or _UNSETS.search(ctx.command):
+    if not got or _may_unset(ctx):
         return False
     for j, val, level, alone in got:
         if (j >= k or level != c.level or not alone or not val or _EXPANDS.search(val)
@@ -1366,6 +1381,7 @@ def _judge(payload: dict, env, command: str) -> list:
     here = cwd if isinstance(cwd, str) and os.path.isabs(cwd) and "\0" not in cwd else None
     cmds, unread = shellreader.commands(command, here, env)
     ctx = _Ctx(payload, env, command, here, cmds)
+    ctx.parts = unread
     if here is None and "git" in command.lower():
         ctx.passes.append("no absolute cwd: the git rules judge nothing")
     hits, helper = [], bool(payload.get("agent_id"))

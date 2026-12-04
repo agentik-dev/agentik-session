@@ -177,3 +177,18 @@ def test_fix_f1_an_assignment_that_may_not_run_is_no_fixed_one(box):
         assert '`rm -rf "${S:?}/x"`' in reason, (line, reason)
     for line in F1_PASSED:
         _passed(box, line, box.p)
+
+
+F2_REFUSED = ['S=/a; "unset" S; rm -rf $S/x', "S=/a; 'eval' \"$X\"; rm -rf $S/x",
+              "S=/a; u=unset; $u S; rm -rf $S/x", "S=/a; command unset S; rm -rf $S/x",
+              "S=/a; builtin unset S; rm -rf $S/x", "S=/a; \\unset S; rm -rf $S/x",
+              "S=/a; un''set S; rm -rf $S/x", 'S=/a; "$u" S; rm -rf $S/x',
+              "S=/a; `echo unset` S; rm -rf $S/x", "S=/a; $(echo unset) S; rm -rf $S/x",
+              "S=/a; command . ./env.sh; rm -rf $S/x", "S=/a; builtin source e; rm -rf $S/x"]
+
+
+def test_fix_f2_a_quoted_or_computed_unset_empties_a_fixed_variable(box):
+    for line in F2_REFUSED:
+        reason = _refused(box, line, box.p)
+        assert '`rm -rf "${S:?}/x"`' in reason, (line, reason)
+    _passed(box, "S=/a; echo unset; rm -rf $S/x", box.p)
