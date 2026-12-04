@@ -1041,7 +1041,14 @@ def _show_resolved() -> int:
 
 # Packet st1 R6: the list's mark on the profile a session runs when no launch, local or repo
 # layer names one: the user file's `defaults.profile`, else `starter`.
-FALLBACK_MARK = " (the default)"
+# Packet ux9-help-profiles R3: the list's header, each word over its column, and its marks,
+# one pair of brackets per row: the shipped default, the profile the user file names, and what
+# runs here in place of a user name that names no profile.
+PROFILE_HEADER = (f"{'profile':<17} {'model':<14} {'effort':<7} {'helpers':<20} "
+                  f"{'posture':<7} description")
+SHIPPED_MARK = "shipped default"
+USER_MARK = "your default"
+RUNS_MARK = "runs here"
 
 
 def _runs_here(profiles) -> tuple:
@@ -1163,19 +1170,24 @@ def cmd_profile(args) -> int:
         _die(str(e), 2)
     if not args.name:
         up = defaults.get("profile")       # the user's: the shipped defaults name none
-        if up is not None and not (isinstance(up, str) and up in profiles):
-            fallback, said = _runs_here(profiles)   # pf1 F3, review 1 F1: what runs here
+        user = up if isinstance(up, str) and up in profiles else None
+        runs = None
+        if up is not None and user is None:
+            runs, said = _runs_here(profiles)       # pf1 F3, review 1 F1: what runs here
             if said:
                 print(said, file=sys.stderr)
-        else:
-            fallback = up or resolver.DEFAULT_PROFILE
-        for name, body in profiles.items():
+        shipped = resolver.DEFAULT_PROFILE
+        print(PROFILE_HEADER)
+        for name in sorted(profiles, key=lambda n: n != shipped):   # R3: starter first
+            body = profiles[name]
             eff = {**defaults, **(body or {})}
             build = tiers.merge(defaults.get("tiers") or {}, (body or {}).get("tiers"))
+            marks = [m for m, on in ((SHIPPED_MARK, name == shipped), (USER_MARK, name == user),
+                                     (RUNS_MARK, name == runs)) if on]
             print(f"{name:<17} {str(eff.get('model')):<14} {str(eff.get('effort')):<7} "
                   f"build={str((build.get('build') or {}).get('model')):<14} "
                   f"{str(eff.get('posture')):<7} {eff.get('description') or ''}"
-                  f"{FALLBACK_MARK if name == fallback else ''}")
+                  f"{' (' + ', '.join(marks) + ')' if marks else ''}")
         return 0
     if args.name not in profiles:
         _die(f"unknown profile {args.name!r}. Known: {resolver.known(profiles, os.environ)}")
@@ -3122,7 +3134,7 @@ class _Parser(argparse.ArgumentParser):
     _mixing = False
 
     def error(self, message):
-        super().error(message.replace("\0", ""))
+        super().error(_listed_choices(self, message.replace("\0", "")))
 
     def _get_value(self, action, arg_string):
         return super()._get_value(action, arg_string.lstrip("\0"))
@@ -3152,6 +3164,21 @@ class _Parser(argparse.ArgumentParser):
         return namespace, [a.lstrip("\0") for a in extras]
 
 
+def _listed_choices(parser, message):
+    """ux9 review 1 N2: a verb typo's `choose from` names only the verbs help lists, so a
+    hidden one (`line wait`, `mod`) stays unnamed. Any other message is returned as it came."""
+    head, sep, tail = message.partition(" (choose from ")
+    sub = parser._subparsers
+    if not sep or "invalid choice" not in head or sub is None:
+        return message
+    act = sub._group_actions[0]
+    shown = [a.dest for a in act._choices_actions]
+    named = re.findall(r"[\w-]+", tail)
+    if not shown or not named or not set(named) <= set(act.choices):
+        return message
+    return f"{head}{sep}{', '.join(repr(n) for n in shown)})"
+
+
 class _PublishParser(_Parser):
     """`gate publish`'s parser (packet land5-publish R1): an unknown flag or a bad value is
     `publish ?: red usage exit 2`, never argparse's own line alone."""
@@ -3167,6 +3194,12 @@ class _PublishParser(_Parser):
         if outer and extras:
             self.error("unrecognized arguments: " + " ".join(extras))
         return namespace, extras
+
+
+# Packet ux9-help-profiles R1: the verbs the hooks and the suite run, never the user. Each is
+# added with no `help=`, so the top help's list leaves it out; each keeps its own --help, and a
+# typo's nearest verb (R2) is never one.
+HIDDEN_VERBS = ("mod", "admission", "measure", "describe", "heavy", "hook")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -3216,8 +3249,8 @@ def build_parser() -> argparse.ArgumentParser:
     dr.add_argument("--json", action="store_true")
     dr.set_defaults(func=cmd_doctor)
 
-    ds = sub.add_parser("describe", help="the reads the agentik suite takes: describe --json, "
-                        "describe config --json [KEY]")
+    ds = sub.add_parser("describe", description="The reads the agentik suite takes: "
+                        "describe --json, describe config --json [KEY].")
     ds.add_argument("--json", action="store_true")
     ds.add_argument("words", nargs="*", metavar="config [KEY]")
     ds.set_defaults(func=cmd_describe)
@@ -3304,7 +3337,8 @@ def build_parser() -> argparse.ArgumentParser:
     sd.add_argument("--json", action="store_true", help="print agentik.session.schedule/1")
     sd.set_defaults(func=cmd_schedule)
 
-    md = sub.add_parser("mod", help="the session plugin's hooks module's verbs: start, private")
+    md = sub.add_parser("mod", description="The session plugin's hooks module's verbs: start, "
+                        "private.")
     msub = md.add_subparsers(dest="mod_verb", required=True, metavar="start|private")
     ms = msub.add_parser("start", help="write mod.json in the session's directory and print "
                          "the directory as JSON (run by plugin/hooks/session.ts)")
@@ -3315,8 +3349,8 @@ def build_parser() -> argparse.ArgumentParser:
     mp.add_argument("--session", required=True, metavar="ID", help="the session id")
     mp.set_defaults(func=cmd_mod)
 
-    ad = sub.add_parser("admission", help="the admission module's verbs: record one line "
-                        "on the machine's admission ledger, or admit one spawn")
+    ad = sub.add_parser("admission", description="The admission module's verbs: record one "
+                        "line on the machine's admission ledger, or admit one spawn.")
     asub = ad.add_subparsers(dest="admission_verb", required=True, metavar="record|admit")
     ar = asub.add_parser("record", help="append stdin's one JSON object {kind, ...} to "
                          "admission/ledger.jsonl (run by plugin/hooks/session.ts); "
@@ -3329,8 +3363,8 @@ def build_parser() -> argparse.ArgumentParser:
     aa.add_argument("--session", required=True, metavar="ID", help="the session id")
     aa.set_defaults(func=cmd_admission)
 
-    me = sub.add_parser("measure", help="the hooks module's measure verb: record the engine's "
-                        "session.measure beside the meter")
+    me = sub.add_parser("measure", description="The hooks module's measure verb: record the "
+                        "engine's session.measure beside the meter.")
     mesub = me.add_subparsers(dest="measure_verb", required=True, metavar="record")
     mr = mesub.add_parser("record", help="write stdin's one JSON object {context, rateLimits, "
                           "cost, changed} as the session's measure.json (run by "
@@ -3450,7 +3484,7 @@ def build_parser() -> argparse.ArgumentParser:
                          "repo's job of another worktree and counts against no max_running; "
                          "not with --check or a --wall over 120")
     gr.add_argument("--cpu", type=_positive_int, metavar="N",
-                    help="the job's cores (hw6 B1); else the profile's gate.classes, the "
+                    help="the job's cores; else the profile's gate.classes, the "
                          "job's history, or 4 (1 for --light)")
     gr.add_argument("--mem", type=_positive_int, metavar="MB",
                     help="the job's memory in MB; with --jvm, its heap, granted plus a quarter")
@@ -3540,9 +3574,8 @@ def build_parser() -> argparse.ArgumentParser:
     gt.set_defaults(func=cmd_gate)
 
     ln = sub.add_parser("line", help="a line between sittings: send a file's pointer, or one "
-                                      "line of text, to a checkout; list, show, close (packet "
-                                      "in3-line)")
-    lsub = ln.add_subparsers(dest="line_verb", required=True, metavar="send|list|show|close|wait")
+                                      "line of text, to a checkout; list, show, close")
+    lsub = ln.add_subparsers(dest="line_verb", required=True, metavar="send|list|show|close")
     ls_ = lsub.add_parser("send", help="send a file of this checkout, or one line of text, "
                                        "to another checkout's sitting; print the line's id")
     ls_.add_argument("checkout", help="the checkout's top level the line is addressed to")
@@ -3571,8 +3604,8 @@ def build_parser() -> argparse.ArgumentParser:
     lc.add_argument("id")
     lc.add_argument("--as", dest="how", required=True, choices=("done", "declined", "waits"))
     lc.add_argument("--note", metavar="TEXT")
-    lsub.add_parser("wait", help="what the hooks run in the background: wait for a line and wake "
-                                 "the idle session (lines.wake)")
+    lsub.add_parser("wait", description="What the hooks run in the background: wait for a "
+                    "line and wake the idle session (lines.wake).")     # ux9 R1: unlisted
     ln.set_defaults(func=cmd_line)
 
     rk = sub.add_parser("reconcile", help="the reconciler's detectors when due "
@@ -3643,8 +3676,7 @@ def build_parser() -> argparse.ArgumentParser:
     hk.set_defaults(func=cmd_hook)
 
     mc = sub.add_parser("machine", help="the machine's meter: cores, load, memory, disks and "
-                                        "what holds the disk; whether a run fits (packet "
-                                        "hw3-machine)")
+                                        "what holds the disk; whether a run fits")
     msub = mc.add_subparsers(dest="machine_verb", required=True, metavar="status|fits|reclaim")
     mst = msub.add_parser("status", help="the snapshot, the budget against the gate's running "
                                          "jobs, the queue's depth and the three largest "
@@ -3673,9 +3705,9 @@ def build_parser() -> argparse.ArgumentParser:
     mrc.add_argument("--json", action="store_true")
     mc.set_defaults(func=cmd_machine)
 
-    hv = sub.add_parser("heavy", help="the session's tree, its heavy telling log and whether "
-                                      "its `helpers.heavy` list is judged: each entry's hits, "
-                                      "the lines after `helpers.heavy_read` (packet hw9)")
+    hv = sub.add_parser("heavy", description="The session's tree, its heavy telling log and "
+                        "whether its `helpers.heavy` list is judged: each entry's hits, the "
+                        "lines after `helpers.heavy_read`.")
     hv.add_argument("--json", action="store_true")
     hv.set_defaults(func=cmd_heavy)
     return p
@@ -3934,10 +3966,31 @@ def cmd_heavy(args) -> int:
     return 0
 
 
+def _verbs(parser: argparse.ArgumentParser) -> dict:
+    return next(a.choices for a in parser._actions
+                if isinstance(a, argparse._SubParsersAction))
+
+
+def _nearest_verb(word: str) -> str | None:
+    """Packet ux9-help-profiles R2: the listed verb nearest `word`, never a hidden one (R1),
+    else None."""
+    import difflib
+    listed = [v for v in _verbs(build_parser()) if v not in HIDDEN_VERBS]
+    near = difflib.get_close_matches(word, listed, n=1, cutoff=0.6)
+    return near[0] if near else None
+
+
 def main(argv: list[str] | None = None) -> int:
     install.restore_parent_env()    # before anything can spawn (design/04 §3)
     raw = list(sys.argv[1:] if argv is None else argv)
-    args = build_parser().parse_args(raw)
+    parser = build_parser()
+    word = (raw[1:] if raw[:1] == ["--"] else raw)[:1]
+    if word and not word[0].startswith("-") and word[0] not in _verbs(parser):
+        near = _nearest_verb(word[0])     # R2: in place of argparse's usage and choice list
+        print(f"agentik session: no verb {word[0]}\n"
+              f"next: agentik session {near or '--help'}", file=sys.stderr)
+        raise SystemExit(2)
+    args = parser.parse_args(raw)
     args.raw_argv = raw             # `run` prints its own start line from it
     return args.func(args)
 

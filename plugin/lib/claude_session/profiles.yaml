@@ -164,7 +164,7 @@ profiles:
     plugins: [respeak]
     notes: "Frontier resources. Spend them on judgement, not bulk retrieval."
   balanced:
-    description: Opus main thread, Sonnet subagents. The everyday default.
+    description: Opus main thread, Sonnet subagents.
     effort: high
     tiers:
       build: {model: sonnet}
