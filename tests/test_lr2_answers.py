@@ -161,15 +161,15 @@ def test_a2_for_is_a_spelling_never_a_place(three):
     assert (p.parent / "aside" / p.name).exists()
 
 
-# Acceptance 3, A3: a mapped repo's take takes nothing; its answers go to its answerer.
+# Acceptance 3, A3: a mapped repo's answers go to its answerer while it has no live session.
+# lr6 R2 turned A3's first test: a mapped repo's session takes its own box's lines.
 
-def test_a3_a_mapped_repos_session_takes_nothing(three, monkeypatch):
+def test_a3_a_mapped_repos_session_takes_its_own_lines(three, monkeypatch):
     alpha, beta, gamma = three
     forge(gamma, beta, name="0123456789ab")                # a line from before the map
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(gamma))
-    for event in ("SessionStart", "UserPromptSubmit", "PostToolUse"):
-        assert "0123456789ab" not in ctx(call(event, gamma))
-    assert files(gamma)["0123456789ab"][0] == ""           # still waiting, never set aside
+    assert "0123456789ab" in ctx(call("UserPromptSubmit", gamma))
+    assert files(gamma)["0123456789ab"][0] == "taken"
 
 
 def test_a3_a_mapped_repos_send_is_closed_and_the_line_back_is_its_answerers(three, monkeypatch,

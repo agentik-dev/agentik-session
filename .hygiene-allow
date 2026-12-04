@@ -180,3 +180,5 @@ tests/test_rs2_start_launcher.py: sibling
 # gs1-gate-env: four tests' made-up URL and scp addresses at the reserved `.invalid` name, four lines in 5ccd5815; the head's file builds them from parts (the coordinator's ruling).
 tests/test_gs1_gate_env.py: email
 records: out
+# The rendered decisions block names its plugin.
+CLAUDE.md: sibling
