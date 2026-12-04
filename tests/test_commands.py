@@ -9,7 +9,8 @@ from claude_session import cli
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMANDS = ROOT / "plugin" / "commands"
-VERBS = ("status", "profile", "set", "checkpoint", "doctor", "report", "gate", "install-cli")
+VERBS = ("status", "profile", "set", "checkpoint", "doctor", "report", "gate", "install-cli",
+         "setup")                  # ux3-run-starter R5: the ninth
 RUNS = {"gate": "gate status"}         # a verb whose command runs one of its sub-verbs
 SKILL = ROOT / "plugin" / "skills" / "session" / "SKILL.md"
 

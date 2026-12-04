@@ -1058,6 +1058,104 @@ def _runs_here(profiles) -> tuple:
         return ran, resolver.profile_warning(os.environ, ran, resolver.known(profiles, os.environ))
 
 
+# Packet ux3-run-starter R1 (entry 10): setup's one question, its answer's mark in the state
+# root, and the how-to a run with no terminal prints in its place.
+SETUP_QUESTION = "Restart from a written plan instead of compacting?"
+SETUP_MARK = "setup.json"
+SETUP_HOWTO = (f"setup: {SETUP_QUESTION} Answer at a terminal with agentik session setup, or "
+               "here with: agentik session setup --yes (or --no)")
+
+
+def _save_default_profile(path: Path, name: str) -> None:
+    """R1's yes, written as `_save_tier` writes the file: `profile: <name>` under the
+    top-level `defaults:` block, a line there already replaced; every other line kept."""
+    from .yamlsubset import load
+    try:
+        text = path.read_text(encoding="utf-8") if path.exists() else ""
+        if text.strip():
+            load(text)
+    except ValueError as e:
+        _die(f"{resolver.withheld(f'{path}: {e}')}; nothing written", 2)
+    lines, out, at = text.splitlines(), [], None
+    for i, ln in enumerate(lines):
+        if re.match(r"defaults:\s*(#.*)?$", ln):
+            at = i
+        elif ln.startswith("defaults:"):
+            _die(f"{path}: its defaults are on one line; write `profile: {name}` under "
+                 "`defaults:` by hand; nothing written", 2)
+    if at is None:
+        out = lines + ["defaults:", f"  profile: {name}"]
+    else:
+        body = at + 1
+        while body < len(lines) and (not lines[body].strip() or lines[body][:1] in " \t"):
+            body += 1
+        inner = [ln for ln in lines[at + 1:body] if ln.strip()
+                 and not ln.lstrip().startswith("#")]
+        pad = (re.match(r"[ \t]*", inner[0]).group(0) if inner else "") or "  "
+        kept = [ln for ln in lines[at + 1:body]
+                if not re.match(re.escape(pad) + r"profile:(\s|$)", ln)]
+        out = lines[:at + 1] + [f"{pad}profile: {name}"] + kept + lines[body:]
+    new = "\n".join(out) + "\n"
+    try:
+        d = load(new).get("defaults")
+        ok = isinstance(d, dict) and d.get("profile") == name
+    except ValueError:
+        ok = False
+    if not ok:
+        _die(f"{path}: the edit would not parse; write `profile: {name}` under `defaults:` "
+             "by hand; nothing written", 2)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(new, encoding="utf-8")
+
+
+def cmd_setup(args) -> int:
+    """`agentik session setup [--yes | --no]` (packet ux3-run-starter R1, entry 10): asks once,
+    at a terminal, whether to restart from a written plan in place of compacting. A yes
+    writes `profile: frontier` under `defaults:` in the user file; a no writes nothing there.
+    Either leaves the mark, and no later setup asks; a user file that names a profile is an
+    answer already. Off a terminal, with no flag, it prints the how-to and asks nothing."""
+    from . import chain
+    env = dict(os.environ)
+    mark = resolver.state_dir(env) / SETUP_MARK
+    user = resolver._user_file(env)
+    answer = "yes" if args.yes else "no" if args.no else None
+    if answer is None:
+        named = resolver.user_profile(env)
+        if named:
+            print(f"setup: the user file names the profile {named}; nothing asked "
+                  f"({user})")
+            return 0
+        if mark.exists():
+            print(f"setup: answered already; to turn the restart loop on, write `profile: "
+                  f"{resolver.FULL_PROFILE}` under `defaults:` in {user}, or run: "
+                  "agentik session setup --yes")
+            return 0
+        if not chain.on_tty():
+            print(SETUP_HOWTO)
+            return 0
+        try:
+            typed = input(f"{SETUP_QUESTION} [y/N] ")
+        except EOFError:
+            typed = ""
+        except KeyboardInterrupt:
+            print()
+            return 130
+        answer = "yes" if typed.strip().lower() in ("y", "yes") else "no"
+    if answer == "yes":
+        _save_default_profile(user, resolver.FULL_PROFILE)
+        print(f"setup: the profile {resolver.FULL_PROFILE} is named under defaults in {user}; "
+              "a session restarts from its charter in place of compacting")
+    else:
+        print(f"setup: nothing written; the profile stays {resolver.DEFAULT_PROFILE}, which "
+              "never restarts")
+    try:
+        mark.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        mark.write_text(json.dumps({"restart": answer, "at": int(time.time())}) + "\n")
+    except OSError as e:
+        print(f"setup: the answer's mark was not written ({e})", file=sys.stderr)
+    return 0
+
+
 def cmd_profile(args) -> int:
     try:
         defaults, profiles = resolver.load_profiles(os.environ)
@@ -2008,8 +2106,38 @@ def run_args(cwd, env, claude_args) -> list:
     return profile_flags(s.get("model"), s.get("effort"), claude_args) + list(claude_args)
 
 
-NO_SETUP = ("no agentik setup here (no history/sittings/ in a git repo); make one with: "
-            'agentik session charter open "<goal>"')
+# Packet ux3-run-starter R2 (entry 10): what `run` under starter says in place of akt-run
+# R2's refusal: the profile, and the two lines that turn the restart loop on.
+STARTER_WARNING = ("warning: the profile is starter, which never restarts: this chain ends "
+                   "with its first sitting; to turn the restart loop on: agentik session setup")
+
+
+def starter_lines(env) -> list:
+    """R2: `run`'s words under starter, the setup line and the user-file line last."""
+    return [f"{RUN}: the profile here is starter, which never restarts; to restart from a "
+            "written plan instead of compacting, run the first line below, or write the "
+            "second in the user file:",
+            "  agentik session setup",
+            f"  {resolver._user_file(env)}: defaults: {{profile: {resolver.FULL_PROFILE}}}"]
+
+
+def run_starter(cwd, env) -> bool:
+    """R2: whether `run` here is under starter: a layer (or `--profile`, or the launch's
+    variable) names `starter`, or none names a profile and the folder is no agentik setup
+    (a set-up folder keeps st1 C4: its chain runs frontier)."""
+    from . import chain
+    prof = env.get("CLAUDE_SESSION_PROFILE") or None
+    try:
+        as_chain = resolver.resolve(cwd, chain._GUARD_SESSION, env, profile=prof, overlay={},
+                                    chain=True).provider["profile"]
+        alone = resolver.resolve(cwd, chain._GUARD_SESSION, env, profile=prof, overlay={},
+                                 chain=False).provider["profile"]
+    except resolver.ResolveError as e:
+        _die(f"{RUN}: {e}", 2)
+    if as_chain == resolver.DEFAULT_PROFILE:
+        return True
+    return (as_chain == resolver.FULL_PROFILE and alone == resolver.DEFAULT_PROFILE
+            and not agentik_setup(cwd))
 
 
 def agentik_setup(cwd) -> bool:
@@ -2056,7 +2184,8 @@ def _rejoin(args) -> int:
     from . import chain
     name = f"{RUN}: --rejoin"
     if args.claude_args or args.dry_run or any(
-            getattr(args, k) is not None for k in ("chain", "cap", "floor", "settle")):
+            getattr(args, k, None) is not None for k in ("chain", "cap", "floor", "settle",
+                                                    "profile")):
         _die(f"{name} takes a session id alone: what the chain runs is what was saved", 2)
     if not chain.on_tty():
         _die(f"{name}: stdin or stdout is not a terminal; run it at a terminal", 2)
@@ -2079,7 +2208,8 @@ def _rejoin(args) -> int:
                        lambda: chain.run_guards(cwd, env, start["flags"]),
                        argv=start["argv"], names={k: str(v) for k, v in start["names"].items()},
                        again=(start["args_again"], start["argv_again"]),
-                       flags=start["flags"], rejoin=got).run()
+                       flags=start["flags"], rejoin=got,
+                       resolved=start.get("profile_resolved") is True).run()
 
 
 def cmd_run(args, extra_env=None) -> int:
@@ -2091,22 +2221,32 @@ def cmd_run(args, extra_env=None) -> int:
     if getattr(args, "rejoin", None) is not None:
         return _rejoin(args)
     env = dict(os.environ)
+    prof = getattr(args, "profile", None)
+    if prof is not None:                # packet ux3-run-starter R3: the chain's profile
+        if not prof:
+            _die(f"{RUN}: --profile takes a profile's name", 2)
+        env["CLAUDE_SESSION_PROFILE"] = prof
     flags = {k: _respawn_flag(k, getattr(args, k)) for k in resolver.RESPAWN_KEYS
              if getattr(args, k, None) is not None}       # nw6b: hold_max has no flag
     dry = getattr(args, "dry_run", False)
     cwd = os.getcwd()
+    starter = run_starter(cwd, env)                    # packet ux3-run-starter R2
+    named = dict(env)                   # the default chain name reads what was named
+    if starter and not env.get("CLAUDE_SESSION_PROFILE"):
+        env["CLAUDE_SESSION_PROFILE"] = resolver.DEFAULT_PROFILE   # R4: not st1 C4's frontier
     given, defaulted, swallow = run_defaults(cwd, env, args.claude_args)
     why = chain.refusal(given, env, where=False)       # the arguments' own refusals first
     if why:
         _die(f"{RUN}: {why}", 2)
-    if defaulted and not agentik_setup(cwd):           # packet akt-run R2, R2a
-        _die(f"{RUN}: {NO_SETUP}", 2)
+    if defaulted and starter:           # R2: in place of akt-run R2's refusal, `-n` alike
+        print("\n".join(starter_lines(env)), file=sys.stderr)
+        return 2
     if not dry and not chain.on_tty():
         _die(f"{RUN}: stdin or stdout is not a terminal; run akt at a terminal", 2)
     why = chain.refusal(given, env, where=not dry)
     if why:
         _die(f"{RUN}: {why}", 2)
-    name = args.chain if args.chain is not None else chain.default_name(cwd, env)
+    name = args.chain if args.chain is not None else chain.default_name(cwd, named)
     if not hooks.CHAIN_RE.match(name):
         _die(f"{RUN}: chain name {name[:80]!r} refused; use 1 to 64 characters of "
              "A-Z a-z 0-9 . _ -", 2)
@@ -2114,7 +2254,7 @@ def cmd_run(args, extra_env=None) -> int:
         chain.guards(cwd, env, flags)
     except resolver.ResolveError as e:
         _die(f"{RUN}: {e}", 2)
-    warnings = []
+    warnings = [STARTER_WARNING] if starter else []    # R2: said once, at the chain's start
     if swallow is not None:             # mt1 R7: refused (S31 warned): each restart would idle
         why = (f", since {swallow} takes every argument after it as its value; write "
                f"{swallow}=<value>, or" if swallow else ";")
@@ -2130,16 +2270,22 @@ def cmd_run(args, extra_env=None) -> int:
         for w in warnings:
             print(w, file=sys.stderr)
         program = shutil.which("claude", path=env.get("PATH")) or "claude"
-        names = "".join(f"{k}={shlex.quote(str(v))} " for k, v in (extra_env or {}).items())
+        set_here = env.get("CLAUDE_SESSION_PROFILE") != os.environ.get("CLAUDE_SESSION_PROFILE")
+        names = "".join(f"{k}={shlex.quote(str(v))} " for k, v in {     # R3, R4: run's own
+            **({"CLAUDE_SESSION_PROFILE": env["CLAUDE_SESSION_PROFILE"]} if set_here else {}),
+            **(extra_env or {})}.items())
         print(f"{names}{hooks.CHAIN_VAR}={shlex.quote(name)} "
               + shlex.join([program, "--session-id", chain.Effects().uuid(), *claude_args]))
         return 0
+    if env.get("CLAUDE_SESSION_PROFILE"):      # R3, R4: every start, and the saved start
+        os.environ["CLAUDE_SESSION_PROFILE"] = env["CLAUDE_SESSION_PROFILE"]
     for k, v in (extra_env or {}).items():      # sr1a A4: the chain's one copy carries them
         os.environ[k] = str(v)
     return chain.Chain(name, claude_args, resolver.state_dir(env),
                        chain.Effects(), lambda: chain.run_guards(cwd, env, flags),
                        argv=["agentik", "session", *args.raw_argv], warnings=warnings,
-                       flags=flags, added=extra_env).run()
+                       flags=flags, added=extra_env,
+                       resolved=starter and not named.get("CLAUDE_SESSION_PROFILE")).run()
 
 
 def _security_models(args) -> int:
@@ -3088,6 +3234,15 @@ def build_parser() -> argparse.ArgumentParser:
     pf.add_argument("name", nargs="?")
     pf.set_defaults(func=cmd_profile)
 
+    su = sub.add_parser("setup", help="ask once whether to restart from a written plan in "
+                                       "place of compacting; a yes names frontier in the "
+                                       "user file")
+    sa = su.add_mutually_exclusive_group()
+    sa.add_argument("--yes", action="store_true", help="answer yes: name frontier under "
+                                                        "defaults in the user file")
+    sa.add_argument("--no", action="store_true", help="answer no: write nothing there")
+    su.set_defaults(func=cmd_setup)
+
     se = sub.add_parser("set", help="adjust a setting for this session only")
     se.add_argument("key")
     se.add_argument("value")
@@ -3248,6 +3403,10 @@ def build_parser() -> argparse.ArgumentParser:
                          "within 24 h)")
     rn.add_argument("--chain", metavar="NAME",
                     help="the chain's name (default: <cwd name>-<profile or none>)")
+    rn.add_argument("--profile", metavar="NAME",
+                    help="the chain's profile, at every start (as CLAUDE_SESSION_PROFILE); "
+                         "with none named, in a folder with no history/sittings/, `run` "
+                         "is under starter, which never restarts")
     rn.add_argument("--cap", metavar="N", help="restarts in any 24 h (respawn.cap)")
     rn.add_argument("--floor", metavar="S",
                     help="seconds a sitting runs before it may restart (respawn.floor)")

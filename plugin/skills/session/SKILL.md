@@ -14,7 +14,8 @@ The user starts sessions from named profiles (`frontier`, `balanced`, `local`,
 `local-only`, `scratch`, `review`, `packets`, `builder`, `orchestrator`,
 `orchestrator-opus`, `starter`). `starter` runs when nothing names one: the
 meter alone, with no charter, priority or pacing; a user takes up the sitting
-discipline by naming `frontier` under `defaults.profile`. At SessionStart the
+discipline by naming `frontier` under `defaults.profile`, which a yes to
+`agentik session setup` writes. At SessionStart the
 plugin resolves every layer (the shipped profiles, the user's, the repo's
 `.claude/agentik/config.yaml` and `config.local.yaml`, the launch
 profile, this session's overlay) into one file. Read it before assuming the
@@ -311,6 +312,8 @@ it for the owner; the line still waits, and `--stranded` finds it.
 
 ```bash
 akt [ARGS...]                   # `agentik session run -- ARGS`, the repo's chain: bare, it sends run.model and run.prompt (the newest charter's Next act); `akt --dry-run` prints the first start's command
+agentik session run --profile NAME   # the chain under NAME; under starter (nothing named, no history/sittings/) a bare run prints the two lines that turn the loop on, exit 2
+agentik session setup [--yes|--no]  # asks once: restart from a written plan instead of compacting? a yes names frontier in the user file
 agentik-session doctor          # the setup, the plugin, its dependencies; exit 2 names the failing check
 agentik-session budget          # the zone and checkpoint cadence
 agentik-session checkpoint      # mark a handoff-ready point (`-m`; `--commit <paths...>` commits the named paths alone, no sweep)
