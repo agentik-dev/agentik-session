@@ -1555,7 +1555,7 @@ def _front(path: str, want: str | None = None) -> tuple:
     body = text[m.end():]
     end = _FM_CLOSE.search(body)
     if end is None and len(raw) < _FM_BOUND:
-        return None, None                               # no closing line: no frontmatter
+        return None, None, None                         # no closing line: no frontmatter
     name = model = tools = None
     for line in body[:end.start() if end else len(body)].splitlines():
         k = _FM_KEY.fullmatch(line.rstrip())

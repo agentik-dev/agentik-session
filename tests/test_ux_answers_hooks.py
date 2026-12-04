@@ -181,3 +181,31 @@ def test_r2_an_agent_file_with_bash_or_no_list_on_one_line_gets_it(tmp_path, fro
     _refuse()
     _agent(tmp_path, "worker", front)
     assert _start("worker", tmp_path)
+
+
+# ---- fix of review 1 ------------------------------------------------------------------------
+def _unclosed(tmp_path, name, body):
+    (tmp_path / ".git").mkdir(exist_ok=True)
+    d = tmp_path / ".claude" / "agents"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / name).write_text(body)
+    return d / name
+
+
+def _spawn(tmp_path, kind):
+    return hooks.pre_tool_use({"tool_name": "Agent", "session_id": SID, "cwd": str(tmp_path),
+                               "tool_input": {"prompt": "p", "description": "d",
+                                              "subagent_type": kind}}, dict(os.environ))
+
+
+def test_f1_an_unclosed_block_is_no_frontmatter_in_the_three_value_shape(tmp_path):
+    p = _unclosed(tmp_path, "notes.md", "---\nUse general-purpose for searches.\n")
+    assert hooks._front(str(p)) == (None, None, None)
+
+
+@pytest.mark.parametrize("name,body,kind", [
+    ("notes.md", "---\nUse general-purpose for searches.\n", "general-purpose"),
+    ("scout.md", "---\nname: scout\nmodel: haiku\n", "scout")])
+def test_f1_a_spawn_beside_an_unclosed_agent_file_is_not_denied(tmp_path, name, body, kind):
+    _unclosed(tmp_path, name, body)
+    assert not _denied(_spawn(tmp_path, kind))
