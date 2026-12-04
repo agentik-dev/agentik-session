@@ -88,6 +88,17 @@ def test_r1_describe_lists_no_hidden_verb_and_no_empty_summary(capsys):
     assert not {v["name"] for v in verbs} & set(cli.HIDDEN_VERBS)
 
 
+def test_r1_a_subverb_typo_names_no_hidden_subverb(capsys):
+    with pytest.raises(SystemExit) as e:
+        cli.main(["line", "wiat"])
+    err = capsys.readouterr().err
+    assert e.value.code == 2 and "invalid choice" in err
+    assert "'send'" in err and "'close'" in err and not re.search(r"\bwait\b", err), err
+    with pytest.raises(SystemExit):
+        cli.main(["gate", "wiat"])              # a listed subverb named wait stays named
+    assert "'wait'" in capsys.readouterr().err
+
+
 # ---- R2: a typo gets the nearest verb ---------------------------------------------------
 
 def test_r2_typo_names_the_nearest_verb(capsys):

@@ -3134,7 +3134,7 @@ class _Parser(argparse.ArgumentParser):
     _mixing = False
 
     def error(self, message):
-        super().error(message.replace("\0", ""))
+        super().error(_listed_choices(self, message.replace("\0", "")))
 
     def _get_value(self, action, arg_string):
         return super()._get_value(action, arg_string.lstrip("\0"))
@@ -3162,6 +3162,21 @@ class _Parser(argparse.ArgumentParser):
         finally:
             self._mixing = False
         return namespace, [a.lstrip("\0") for a in extras]
+
+
+def _listed_choices(parser, message):
+    """ux9 review 1 N2: a verb typo's `choose from` names only the verbs help lists, so a
+    hidden one (`line wait`, `mod`) stays unnamed. Any other message is returned as it came."""
+    head, sep, tail = message.partition(" (choose from ")
+    sub = parser._subparsers
+    if not sep or "invalid choice" not in head or sub is None:
+        return message
+    act = sub._group_actions[0]
+    shown = [a.dest for a in act._choices_actions]
+    named = re.findall(r"[\w-]+", tail)
+    if not shown or not named or not set(named) <= set(act.choices):
+        return message
+    return f"{head}{sep}{', '.join(repr(n) for n in shown)})"
 
 
 class _PublishParser(_Parser):
