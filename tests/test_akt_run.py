@@ -20,8 +20,10 @@ MODEL = "opus[1m]"                  # sd1-opus-default D1: the shipped run.model
 NO_SETUP = "no agentik setup here"
 MAKE_ONE = 'agentik session charter open "<goal>"'
 # R4a: the respoken lines, whole, as `_die` prints them.
-SAID_NO_SETUP = ('error: akt: no agentik setup here (no history/sittings/ in a git repo); '
-                 'make one with: agentik session charter open "<goal>"')
+# Packet ux3-run-starter R2: what `run` under starter says in place of the no-setup line.
+SAID_STARTER = ("akt: the profile here is starter, which never restarts; to restart from a "
+                "written plan instead of compacting, run the first line below, or write the "
+                "second in the user file:")
 SAID_TTY = "error: akt: stdin or stdout is not a terminal; run akt at a terminal"
 
 
@@ -103,8 +105,9 @@ def test_akt_2_a_list_option_that_would_swallow_the_prompt_is_still_refused(box)
 def test_akt_3_no_setup_refuses_the_default_prompt(box, where, dry):
     rc, out, err = _run(box, box[where], "run", *dry)
     assert rc == 2 and out == "", (out, err)
-    assert len(err.splitlines()) == 1, err
-    assert err.strip() == SAID_NO_SETUP and MAKE_ONE in err
+    lines = err.splitlines()
+    assert len(lines) == 3 and lines[0] == SAID_STARTER, err      # ux3 R2
+    assert lines[1].strip() == "agentik session setup" and MAKE_ONE not in err
     assert "init" not in err
 
 
@@ -192,7 +195,7 @@ def test_akt_5_install_cli_writes_the_link_and_akt_dry_run_prints_r1s_command(bo
     assert d.returncode == 2 and d.stderr.strip() == SAID_TTY, d.stderr
     d = subprocess.run([str(akt)], cwd=box["loose"], env=_akt_env(box),
                        capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
-    assert d.returncode == 2 and d.stderr.strip() == SAID_NO_SETUP, d.stderr
+    assert d.returncode == 2 and d.stderr.splitlines()[0] == SAID_STARTER, d.stderr
 
 
 def test_akt_5_a_second_install_changes_nothing(box):

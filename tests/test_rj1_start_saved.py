@@ -31,6 +31,15 @@ SID = "11111111-2222-3333-4444-555555555555"
 
 
 @pytest.fixture(autouse=True)
+def _nothing_named_runs_as_at_the_pin(monkeypatch):
+    """Packet ux3-run-starter R2, R4: these chains start in a temp folder with no
+    history/sittings/ and nothing named, which `run` now reads as starter (its own tests are
+    test_ux3_run_starter.py); here each runs as before, as in a set-up folder (st1 C4)."""
+    from claude_session import cli
+    monkeypatch.setattr(cli, "run_starter", lambda cwd, env: False)
+
+
+@pytest.fixture(autouse=True)
 def plain(monkeypatch):
     for k in ("CLAUDE_CODE_ENTRYPOINT", "CLAUDE_PROJECT_DIR", "CLAUDE_SESSION_HELPER", "RELAY_ROW"):
         monkeypatch.delenv(k, raising=False)

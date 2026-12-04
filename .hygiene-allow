@@ -92,10 +92,11 @@ design/packets/s9-hygiene-and-charters.md: sibling
 # agentik-r1 §6.1, §6.3 (packet ruling 12): `renamed` is allowed where the old name is load-
 # bearing until r2: the alias and its note (Makefile), the fallbacks to the
 # old state, repo and user folders, section key, plugin IDs, checkout folders and local lane
-# (config, resolver, doctor, launch), the respawn match's old spelling (hooks), the hook
+# (config, resolver, doctor, launch), the respawn match's old spelling (hooks) and the start line's (chain), the hook
 # shim's and module's old CLI (c11), and each one's test. The rows above carry it beside
 # `sibling`; the rows below are the files `sibling` never needed.
 plugin/lib/claude_session/hooks.py: renamed
+plugin/lib/claude_session/chain.py: renamed
 plugin/hooks/run: renamed
 plugin/hooks/session.ts: renamed
 tests/test_hooks.py: renamed
