@@ -13,6 +13,9 @@ from claude_session import cli
 
 HIDDEN = ("mod", "admission", "measure", "describe", "heavy")
 PACKET = re.compile(r"\bpacket [a-z0-9]")
+# Review 1 B2: an id with no word "packet", such as `(hw6 B1)`, inside parentheses; a
+# percentile such as `p50` is no id.
+BARE_ID = re.compile(r"\([^()]*?\b(?!p\d+\b)[A-Za-z]{1,4}\d+[a-z]?\b[^()]*\)")
 
 
 def _help(capsys, monkeypatch, *argv):
@@ -68,6 +71,13 @@ def test_r1_no_help_text_names_a_packet(capsys, monkeypatch):
     walk(parser)
     bad = [t.splitlines()[0] for t in seen if PACKET.search(t)]
     assert not bad, bad
+    bare = [(t.splitlines()[0], m.group(0)) for t in seen for m in BARE_ID.finditer(t)]
+    assert not bare, bare
+
+
+def test_r1_the_bare_id_pattern_reads_an_id_and_no_percentile():
+    assert BARE_ID.search("the job's cores (hw6 B1); else") is not None
+    assert BARE_ID.search("the waits (p50, p95) of the last day") is None
 
 
 def test_r1_describe_lists_no_hidden_verb_and_no_empty_summary(capsys):

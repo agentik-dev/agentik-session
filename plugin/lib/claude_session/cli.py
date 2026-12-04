@@ -3469,7 +3469,7 @@ def build_parser() -> argparse.ArgumentParser:
                          "repo's job of another worktree and counts against no max_running; "
                          "not with --check or a --wall over 120")
     gr.add_argument("--cpu", type=_positive_int, metavar="N",
-                    help="the job's cores (hw6 B1); else the profile's gate.classes, the "
+                    help="the job's cores; else the profile's gate.classes, the "
                          "job's history, or 4 (1 for --light)")
     gr.add_argument("--mem", type=_positive_int, metavar="MB",
                     help="the job's memory in MB; with --jvm, its heap, granted plus a quarter")
