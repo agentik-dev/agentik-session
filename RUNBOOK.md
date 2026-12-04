@@ -628,6 +628,14 @@ agent type whose definition names its own (packet b1 R6). And a Fable `Agent` or
 meter both read Fable; its line says to name `model: 'opus'`, or use an agent
 type that names its own model.
 
+Both are the house rules (hq entry 20; packet ux-answers-hooks R1), with the h6
+rule that a helper runs at or below its session's family. The user file's
+`defaults.house_rules: off` turns all of them off, unless the session's profile
+states `house_rules: keep`: `orchestrator`, `orchestrator-opus`, `builder`,
+`packets`, `review` and `security-review` do. A repo's file cannot turn them
+off. The resolved file carries `house_rules` and `house_rules_source`, and
+`agentik session rules` prints both; with no resolved file they hold.
+
 - With the plugin off or its hook timed out nothing denies: a timed-out hook
   does not block the call, and the tool's own caps alone hold, 16 agents at
   once and 1000 a run.
@@ -784,7 +792,9 @@ prompt cache's lifetime.
   foreground call (not `run_in_background`) is judged for three clauses alone: `gate run
   --wait`, a `gate wait` with no bound of 100 s or less, and sleeps adding to a minute; denied
   under `refuse`, told under `say` (mw1). Under `say` or `refuse` the SubagentStart hook gives
-  each helper the rule once, at its start. `helpers.heavy`, a list of patterns (none ship), matched with
+  each helper the rule once, at its start; a read-only type (`Explore`, `Plan`, or one whose
+  agent files state a `tools:` list with no `Bash`) gets none, and the rule never says it
+  outranks the helper's brief (ux-answers-hooks R2). `helpers.heavy`, a list of patterns (none ship), matched with
   `fnmatch` on a command's words joined by one space, tells a helper's run of one to queue it
   through the gate; that run is told, never denied.
 - A sitting is told its room at each launch. In a session that keeps the sitting discipline

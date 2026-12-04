@@ -161,6 +161,10 @@ handoff.
   session, as both `model.json` and the meter read it; else name `model: 'opus'`, or
   use an agent type that names its own model.
   "Not known" (no record yet, or a switch not yet seen) clears after one tool call.
+- Both, with the rule that a helper runs at or below its session's family, are the
+  house rules: the user file's `defaults.house_rules: off` turns them off, except under a
+  profile that states `house_rules: keep` (the suite's own six). `agentik session rules`
+  says which is in force.
 
 **The edit gates** (packet g2b): an edit, or a Bash line that writes it, of a file named in
 a checkout's `.claude/edit-gates` or the user's `edit-gates` (and of either list) is refused in

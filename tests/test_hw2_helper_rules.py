@@ -38,7 +38,7 @@ START = (
     "result reaches your coordinator. Start no background shell and no sleep loop. If the "
     "engine moves a call of yours to the background, never wait on it and never kill by a "
     "command's text: stop it with TaskStop and the id it printed if you have that tool, else "
-    "write that id in your hand-back. This overrides a brief that bars the verb.")
+    "write that id in your hand-back.")       # ux-answers-hooks R2: no override sentence
 LAST = ("Your last message is at most six lines: where your record is, the head, the gate job and "
         "its state, how many blocks, and one line for each block or thing not done. If you could "
         "not finish, its first line is \"stopped: <why>\".")    # bs3 H1
