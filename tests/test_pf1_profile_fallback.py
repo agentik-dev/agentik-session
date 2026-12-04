@@ -253,14 +253,14 @@ def test_f3_profile(tmp_path, monkeypatch, capsys):
     assert cli.main(["profile"]) == 0
     got = capsys.readouterr()
     assert got.err.strip() == words()
-    marked = [ln.split()[0] for ln in got.out.splitlines() if ln.endswith(cli.FALLBACK_MARK)]
+    marked = [ln.split()[0] for ln in got.out.splitlines() if ln.endswith(cli.RUNS_MARK + ")")]
     assert marked == ["starter"]
     monkeypatch.setenv(resolver.CHAIN_VAR, "chain-one")
     assert cli.main(["profile"]) == 0
     got = capsys.readouterr()
     assert got.err.strip() == words("frontier")
     assert [ln.split()[0] for ln in got.out.splitlines()
-            if ln.endswith(cli.FALLBACK_MARK)] == ["frontier"]
+            if ln.endswith(cli.RUNS_MARK + ")")] == ["frontier"]
 
 
 def test_f3_profile_under_a_good_repo_name(tmp_path, monkeypatch, capsys):
@@ -275,7 +275,7 @@ def test_f3_profile_under_a_good_repo_name(tmp_path, monkeypatch, capsys):
     got = capsys.readouterr()
     assert got.err == ""
     assert [ln.split()[0] for ln in got.out.splitlines()
-            if ln.endswith(cli.FALLBACK_MARK)] == ["frontier"]
+            if ln.endswith(cli.RUNS_MARK + ")")] == ["frontier"]
 
 
 @pytest.mark.parametrize("case", ["pd_file", "cfg_dir", "cfg_unreadable", "cwd_gone"])
@@ -311,7 +311,7 @@ def test_f3_profile_where_the_resolve_cannot_be_made(tmp_path, monkeypatch, caps
             held.chmod(0o600)
     assert got.err.strip() == words()
     assert [ln.split()[0] for ln in got.out.splitlines()
-            if ln.endswith(cli.FALLBACK_MARK)] == ["starter"]
+            if ln.endswith(cli.RUNS_MARK + ")")] == ["starter"]
 
 
 def test_f3_profile_of_a_good_name(capsys):
@@ -320,7 +320,7 @@ def test_f3_profile_of_a_good_name(capsys):
     got = capsys.readouterr()
     assert got.err == ""
     assert [ln.split()[0] for ln in got.out.splitlines()
-            if ln.endswith(cli.FALLBACK_MARK)] == ["frontier"]
+            if ln.endswith(f" ({cli.USER_MARK})")] == ["frontier"]
 
 
 @pytest.mark.parametrize("config", [False, True])

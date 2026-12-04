@@ -143,7 +143,7 @@ def test_checkpoint_commit_takes_the_named_paths_only(tmp_path, monkeypatch):
 def test_every_subcommand_has_help_or_is_internal():
     parser = cli.build_parser()
     sub = next(a for a in parser._actions if hasattr(a, "choices") and a.choices)
-    internal = {"hook"}
+    internal = set(cli.HIDDEN_VERBS)  # hidden on purpose (ux9 R1): no help summary; --help below still runs for them
     for name, sp in sub.choices.items():
         if name in internal:
             continue
