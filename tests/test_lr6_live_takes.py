@@ -311,3 +311,33 @@ def test_f1_a_carry_that_raises_never_fails_the_take(four, monkeypatch):
     (lines.box(state(), r(alpha)) / "moving" / "abcdefabcdef.json").write_text("{}")
     assert ctx(call("UserPromptSubmit", gamma)) == said(mine_, "beta", "its own")
 
+
+
+# F2: a line the taking session sent to its own repo stays in the answerer's box.
+
+def test_f2_the_senders_session_leaves_its_line_with_the_answerer(four, capsys, monkeypatch):
+    alpha, beta, gamma, _ = four
+    live(gamma, SID)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", SID)
+    rc, out, err = verb(capsys, "send", str(gamma), "--text", "a word")
+    lid = out.strip()
+    assert rc == 0 and files(alpha)[lid][0] == "" and "which answers for" in err
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", r(gamma))
+    assert ctx(call("UserPromptSubmit", gamma)) == ""       # the sender's session, SID
+    assert lines._carry(state(), r(gamma), SID) == 0
+    assert files(alpha)[lid][0] == "" and lid not in files(gamma)
+    assert [x["id"] for x in lines.listing(state(), r(alpha))["to"]] == [lid]
+    got = ctx(call("UserPromptSubmit", gamma, session_id="s-second"))
+    assert got == said(lid, "no checkout", "for gamma: a word")
+    assert files(gamma)[lid][0] == "taken" and lid not in files(alpha)
+
+
+def test_f2_a_claim_of_the_senders_session_goes_back_to_the_answerer(four):
+    alpha, beta, gamma, _ = four
+    lid = lines.send_text(state(), str(gamma), "a word", by=SID)
+    hb = lines.box(state(), r(alpha))
+    (hb / "moving").mkdir()
+    os.rename(hb / f"{lid}.json", hb / "moving" / f"{lid}.json")
+    assert lines._carry(state(), r(gamma), SID) == 0
+    assert files(alpha)[lid][0] == "" and lid not in files(gamma)
+

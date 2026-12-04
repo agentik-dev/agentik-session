@@ -707,7 +707,7 @@ def take(root, payload: dict, env, start: bool = False) -> str | None:
     t = taker(payload, env)
     if t is None:
         return None
-    _carry(root, t)                         # lr6 R2: its lines from its answerer's box first
+    _carry(root, t, payload.get("session_id"))   # lr6 R2: its answerer's lines for it first
     b = box(root, t)
     if not b.is_dir():
         return None
@@ -741,16 +741,18 @@ def take(root, payload: dict, env, start: bool = False) -> str | None:
     return None
 
 
-def _for(ptr, name: str, t: str) -> bool:
+def _for(ptr, name: str, t: str, sid=None) -> bool:
     """lr6 R2: a pointer of the file named `name` that `_carry` moves to `t`: well named, not
-    closed, its `for` spelt as `t`'s path. A file that loads as no mapping (unparseable, past the
+    closed, its `for` spelt as `t`'s path, and not sent (`by`) by the taking session `sid`, which
+    R1 routed to the answerer since that session was `t`'s only live one (review 1, F2). A file that loads as no mapping (unparseable, past the
     read bound, unread, or gone to a racing session) is none (review 1, F1)."""
     if not isinstance(ptr, dict):
         return False
     f = ptr.get("for")
     return ID.match(name) is not None and ptr.get("id") == name and "closed" not in ptr \
         and isinstance(f, str) and not _bad(f) and os.path.isabs(f) \
-        and os.path.normpath(f) == f and same(f, t)
+        and os.path.normpath(f) == f and same(f, t) \
+        and not (isinstance(sid, str) and sid and ptr.get("by") == sid)
 
 
 def _link(src: Path, dest: Path) -> bool:
@@ -767,12 +769,17 @@ def _link(src: Path, dest: Path) -> bool:
     return True
 
 
-def _land(claim: Path, hb: Path, tb: Path, t: str) -> int:
+def _land(claim: Path, hb: Path, tb: Path, t: str, sid=None) -> int:
     """lr6 R2: one claim in the answerer's `moving/` linked into `t`'s box, its `opened` marker
     with it; 1 where it moved. A claim whose id `t`'s box holds as another file, or any failed
-    link, goes back to the answerer's waiting folder; one already linked there is dropped."""
-    if not _for(_load(claim), claim.stem, t):
+    link, goes back to the answerer's waiting folder; one already linked there is dropped. A
+    claim the taking session `sid` sent goes back too (review 1, F2)."""
+    ptr = _load(claim)
+    if not _for(ptr, claim.stem, t):
         return 0                            # no claim of `_carry`'s: left as it is
+    if not _for(ptr, claim.stem, t, sid):
+        _link(claim, hb / claim.name)       # F2: the answerer's, never over another
+        return 0
     _mkdir(tb)
     dest = tb / claim.name
     if _link(claim, dest):
@@ -788,13 +795,14 @@ def _land(claim: Path, hb: Path, tb: Path, t: str) -> int:
     return 0
 
 
-def _carry(root, t: str) -> int:
+def _carry(root, t: str, sid=None) -> int:
     """lr6 R2: the pointers waiting in the box of `t`'s answerer by the map whose `for` is `t`,
     moved into `t`'s own box, oldest first; the count moved. Each is claimed by a rename into the
     answerer's `moving/`, so its take cannot print it meanwhile, then linked into `t`'s box by a
     link that never overwrites (`_land`); a claim a cut move left is landed first. Its bytes are
     never rewritten: `to` stays the answerer's, and `_own` reads it as `t`'s. One taken, opened
-    or closed by the answerer stays its own. Never raises: a pointer whose move fails in any way is
+    or closed by the answerer stays its own, and so does one the taking session `sid` sent
+    (review 1, F2). Never raises: a pointer whose move fails in any way is
     skipped alone, as `_oldest` skips an entry it cannot stat, so the take of `t`'s own box goes
     on (review 1, F1)."""
     try:
@@ -809,16 +817,16 @@ def _carry(root, t: str) -> int:
     n = 0
     for p in claims:
         try:
-            n += _land(p, hb, tb, t)
+            n += _land(p, hb, tb, t, sid)
         except Exception:                   # closed: this one alone is skipped
             continue
     for p in waiting:
         try:
-            if not _for(_load(p), p.stem, t):
+            if not _for(_load(p), p.stem, t, sid):
                 continue
             claim = _move(p, hb / MOVING)
             if claim is not None:
-                n += _land(claim, hb, tb, t)
+                n += _land(claim, hb, tb, t, sid)
         except Exception:                   # closed: this one alone is skipped
             continue
     return n
