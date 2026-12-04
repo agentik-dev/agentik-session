@@ -537,7 +537,7 @@ def test_band_line_none_in_the_prompt_hook_with_its_cache_clause(monkeypatch):
     bits = out["hookSpecificOutput"]["additionalContext"].split("\n\n")
     [line] = [x for x in bits if x.startswith("no 5h window")]
     assert re.fullmatch(r"no 5h window · 7d 62% · week resets Fri 13:00 \(\d+d\d+h\) · 3 helpers", line), line
-    assert bits[bits.index(line) + 1].startswith("cache 1h (within plan usage, 7d 62%): ")
+    assert bits[bits.index(line) + 1].startswith("cache 1h (within plan usage): ")
 
 
 # ---- packet S51: a new login's week before its first five-hour reading ----------------------
@@ -578,7 +578,7 @@ def test_s51_the_cache_line_reads_the_new_login_s_week(monkeypatch):
     [line] = [x for x in bits if x.startswith("5h no reading")]
     day = admission._WEEKDAYS[week.weekday()]
     assert re.match(rf"5h no reading · 7d 3% · week resets {day} 23:00 \(\d+d\d+h\) · 0 helpers", line), line
-    assert bits[bits.index(line) + 1].startswith("cache 1h (within plan usage, 7d 3%): ")
+    assert bits[bits.index(line) + 1].startswith("cache 1h (within plan usage): ")
 
 
 def test_s51_week_only_line_draws_the_module_s_fixture():
