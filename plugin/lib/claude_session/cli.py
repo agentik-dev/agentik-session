@@ -2208,7 +2208,8 @@ def _rejoin(args) -> int:
                        lambda: chain.run_guards(cwd, env, start["flags"]),
                        argv=start["argv"], names={k: str(v) for k, v in start["names"].items()},
                        again=(start["args_again"], start["argv_again"]),
-                       flags=start["flags"], rejoin=got).run()
+                       flags=start["flags"], rejoin=got,
+                       resolved=start.get("profile_resolved") is True).run()
 
 
 def cmd_run(args, extra_env=None) -> int:
@@ -2283,7 +2284,8 @@ def cmd_run(args, extra_env=None) -> int:
     return chain.Chain(name, claude_args, resolver.state_dir(env),
                        chain.Effects(), lambda: chain.run_guards(cwd, env, flags),
                        argv=["agentik", "session", *args.raw_argv], warnings=warnings,
-                       flags=flags, added=extra_env).run()
+                       flags=flags, added=extra_env,
+                       resolved=starter and not named.get("CLAUDE_SESSION_PROFILE")).run()
 
 
 def _security_models(args) -> int:

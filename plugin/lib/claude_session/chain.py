@@ -170,6 +170,14 @@ def start_line(argv, env) -> str:
     return shlex.join(words[:at + 1] + ["--profile", prof] + words[at + 1:])
 
 
+def named_env(env, resolved) -> dict:
+    """The env a printed start line reads: without the profile where the launch named none
+    and the resolution chose it (review 1's B1 of ux3-run-starter), so the line resolves it
+    again and starts the same chain."""
+    return ({k: v for k, v in env.items() if k != "CLAUDE_SESSION_PROFILE"} if resolved
+            else env)
+
+
 def default_name(cwd, env) -> str:
     """`<cwd basename>-<profile or none>`, cut to the chain-name alphabet and 64."""
     raw = f"{Path(cwd).name}-{env.get('CLAUDE_SESSION_PROFILE') or 'none'}"
@@ -422,7 +430,8 @@ def saved_start(state, name: str) -> dict | None:
     ok = (_num(d.get("launched")) and isinstance(d.get("cwd"), str)
           and all(words(d.get(k)) for k in ("argv", "argv_again", "args", "args_again"))
           and all(isinstance(d.get(k), dict) for k in ("names", "flags"))
-          and all(d.get(k) is None or isinstance(d[k], str) for k in ("profile", "config_dir")))
+          and all(d.get(k) is None or isinstance(d[k], str) for k in ("profile", "config_dir"))
+          and isinstance(d.get("profile_resolved", False), bool))
     return d if ok else None
 
 
@@ -597,7 +606,8 @@ class Rejoin:
         if self.closed(env, now):
             argv = self.start["argv_again" if self.restarts else "argv"]
             return ("the sitting had closed, so the chain goes on with a fresh start: "
-                    + start_line(argv, self.env(env)))
+                    + start_line(argv, named_env(self.env(env),
+                                                 self.start.get("profile_resolved") is True)))
         return None
 
     def closed(self, env, now) -> bool:
@@ -1217,7 +1227,7 @@ class Chain:
     def __init__(self, name, args, state, effects, guards, *, poll=2, grace=10,
                  kill_grace=30, argv=None, warnings=(), stale_call=STALE_CALL,
                  names=None, again=None, unheld=None, flags=None, added=None,
-                 rejoin=None):
+                 rejoin=None, resolved=False):
         self.name, self.args, self.state, self.fx = name, list(args), Path(state), effects
         self.warnings = list(warnings)  # said once, after the lock and the guards hold
         self._guards = guards
@@ -1231,6 +1241,7 @@ class Chain:
         self.names, self.unheld = dict(names or {}), unheld
         self.flags, self.added = dict(flags or {}), dict(added or {})
         self.rejoin = rejoin
+        self.resolved = bool(resolved)  # B1: the profile was the resolution's, not named
         self._first_start: dict[str, float] = {}    # rj2 A5: the rejoined sitting's first start
         self.again, self.argv_again = map(list, again or (self.args, self.argv))
         self.home = self.state / "respawn" / name
@@ -1283,7 +1294,8 @@ class Chain:
             "args": [str(a) for a in self.args], "args_again": [str(a) for a in self.again],
             "names": {**self.added, **self.names},
             "profile": env.get("CLAUDE_SESSION_PROFILE"),
-            "config_dir": env.get("CLAUDE_CONFIG_DIR"), "flags": self.flags})
+            "config_dir": env.get("CLAUDE_CONFIG_DIR"), "flags": self.flags,
+            **({"profile_resolved": True} if self.resolved else {})})   # B1: only then
 
     # ---- the run -----------------------------------------------------------------------
 
@@ -1901,7 +1913,8 @@ class Chain:
                             f"{gate.chain_inbox(self.state, self.name)}")
             self.fx.say(f"{self.name}: the chain stopped ({reason}) after {self.restarts} "
                         "restart(s); to start it again:")
-            self.fx.say(start_line(self.argv_again if self.restarts else self.argv, env))
+            self.fx.say(start_line(self.argv_again if self.restarts else self.argv,
+                                   named_env(env, self.resolved)))
 
     def _stopping(self) -> bool:
         return signal.SIGHUP in self.got or signal.SIGTERM in self.got

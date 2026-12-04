@@ -272,3 +272,40 @@ def test_r4_a_starter_chain_s_session_is_told_nothing_of_the_loop(box):
     assert "profile 'starter'" in ctx, ctx
     assert "charter" not in ctx.lower() and "respawn" not in ctx.lower(), ctx
     assert not PRIORITY.search(ctx) and not PACING.search(ctx), ctx
+
+
+# ---- review 1's B1: the printed line starts the same chain ---------------------------------
+
+def _stopped(capsys):
+    """The chain's name and its "to start it again" line, from what the launcher said."""
+    out = capsys.readouterr()
+    lines = (out.out + out.err).splitlines()
+    at = next(i for i, ln in enumerate(lines) if "to start it again:" in ln)
+    return lines[at].split(":", 1)[0], lines[at + 1]
+
+
+@pytest.mark.parametrize("named", [{}, {"CLAUDE_SESSION_PROFILE": "starter"},
+                                   {"--profile": "starter"}])
+def test_b1_the_printed_line_starts_the_same_chain(box, monkeypatch, capsys, named):
+    for k, v in box["env"].items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.chdir(box["fresh"])
+    monkeypatch.setattr(chain, "on_tty", lambda: True)
+    flag = ["--profile", named["--profile"]] if "--profile" in named else []
+
+    def launch(argv, env):
+        monkeypatch.delenv("CLAUDE_SESSION_PROFILE", raising=False)   # a fresh shell
+        for k, v in env.items():
+            monkeypatch.setenv(k, v)
+        cli.main(argv)
+        return _stopped(capsys)
+    first, line = launch(["run", *flag, "--", "do X"],
+                         {k: v for k, v in named.items() if not k.startswith("-")})
+    assert ("--profile" in line) == bool(named), line
+    state = resolver.state_dir(dict(os.environ))      # a rejoin's fresh start reads it too
+    assert chain.saved_start(state, first).get("profile_resolved", False) is not bool(named)
+    words = shlex.split(line)
+    assert words[:3] == ["agentik", "session", "run"], line
+    again, _ = launch(words[2:], {})
+    assert again == first, (first, line)
+    assert sorted(chain.chain_names(state)) == [first]
