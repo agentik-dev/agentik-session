@@ -1,6 +1,6 @@
 ---
 name: read
-description: Read a markdown record by sections, never whole. Use before opening any design record, packet, charter or long markdown file; prints the section map, or the named sections under a read cap.
+description: Read a long markdown file by sections, never whole; prints its section map, or named sections under a cap. Use before opening a design record, packet or charter.
 argument-hint: <file> [SPEC]
 allowed-tools:
   - Bash(${CLAUDE_PLUGIN_ROOT}/scripts/record *)

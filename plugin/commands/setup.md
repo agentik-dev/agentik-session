@@ -2,6 +2,7 @@
 description: "Answer once whether sessions restart from a written plan instead of compacting"
 argument-hint: "[--yes | --no]"
 allowed-tools: [Bash(agentik-session *)]
+disable-model-invocation: true
 ---
 
 !`agentik-session setup $ARGUMENTS`

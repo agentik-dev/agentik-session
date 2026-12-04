@@ -1,6 +1,6 @@
 ---
 name: session
-description: Session profiles, session-only settings, the sitting's budget (the meter, the zones, CHECKPOINT and EXIT) and the charter (open, check, close).
+description: Session profiles and settings, the sitting's budget (meter, zones, CHECKPOINT, EXIT) and the charter (open, check, close).
 allowed-tools:
   - Bash(agentik-session *)
   - Read

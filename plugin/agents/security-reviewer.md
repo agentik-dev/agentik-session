@@ -1,6 +1,6 @@
 ---
 name: security-reviewer
-description: Read-only security review of one area of the repo it is started in, at its owner's ask; writes one report. Started by session:security-review.
+description: Read-only security review of one area of this repo; writes one report. Started by session:security-review.
 model: claude-opus-4-8
 effort: high
 tools: Read, Grep, Glob, Write

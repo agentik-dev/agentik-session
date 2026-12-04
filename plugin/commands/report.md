@@ -2,6 +2,7 @@
 description: "The ledger: one row per ended session"
 argument-hint: "[--since YYYY-MM-DD] [--json] [--hooks]"
 allowed-tools: [Bash(agentik-session *)]
+disable-model-invocation: true
 ---
 
 !`agentik-session report $ARGUMENTS`

@@ -2,6 +2,7 @@
 description: "List the session profiles, or show one resolved for this repo"
 argument-hint: "[name]"
 allowed-tools: [Bash(agentik-session *)]
+disable-model-invocation: true
 ---
 
 !`agentik-session profile $ARGUMENTS`

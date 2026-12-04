@@ -1,6 +1,6 @@
 ---
 name: unattended
-description: The unattended loop's state and its report, read from the run's ledger. Use when the user asks how the last run went or what runs now; it never starts a run.
+description: The unattended loop's state and report, from the run's ledger. Use when asked how the last run went or what runs now; it never starts one.
 allowed-tools:
   - Bash(agentik-session unattended *)
 ---

@@ -2,6 +2,7 @@
 description: "Mark a handoff-ready point in this session"
 argument-hint: "[-m message] [--commit <paths...>]"
 allowed-tools: [Bash(agentik-session *)]
+disable-model-invocation: true
 ---
 
 !`agentik-session checkpoint $ARGUMENTS`

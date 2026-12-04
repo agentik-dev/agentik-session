@@ -2,8 +2,8 @@
 description: "The gate queue: what runs, what waits, the last five done"
 argument-hint: "[--json]"
 allowed-tools: [Bash(agentik-session *)]
+disable-model-invocation: true
 ---
-
 !`agentik-session gate status $ARGUMENTS`
 
 The output lists the running gate and its start, each queued gate with its position and any lock
