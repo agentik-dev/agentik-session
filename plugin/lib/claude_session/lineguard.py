@@ -278,14 +278,14 @@ def _always(j: int, ctx) -> bool:
 def _fixed(name: str, c, k: int, ctx) -> bool:
     """ux2 R4 (entry 11 as amended): every assignment of `name` in the line stands alone before
     the k-th command, at its level, on every path to it (fix F1: `_always`), with a fixed value
-    that is not empty, and nothing on the
-    line may change its scope (`_unsure`) or empty it (`_may_unset`)."""
+    that is not empty, and nothing on the line may change its
+    scope (`_unsure`) or empty it (`_may_unset`)."""
     got = ctx.assigns.get(name, [])
     if not got or _may_unset(ctx):
         return False
     for j, val, level, alone in got:
-        if (j >= k or level != c.level or not alone or not val or _EXPANDS.search(val)
-                or not _always(j, ctx)):
+        if (j >= k or level != c.level or not alone or not val
+                or _EXPANDS.search(val) or not _always(j, ctx)):
             return False
     return not _unsure(name, ctx.command)
 
@@ -517,6 +517,8 @@ def sweeping(sub: str, rest: list) -> bool:
 
 _ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)\Z", re.S)
 _EXPORTS = frozenset({"export", "local", "readonly", "declare", "typeset"})
+_LOCALS = frozenset({"local", "declare", "typeset"})
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _ONEVAR = re.compile(r"\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})\Z")
 _HOLDS_VAR = re.compile(r"\$(?:[A-Za-z_]|\{)")
 _SAFE_VAR = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:\?")
@@ -543,10 +545,17 @@ def _assigns(cmds) -> dict:
                 out.setdefault(m.group(1), []).append((k, m.group(2), c.level,
                                                        clean and c.name == ""))
         if c.name in _EXPORTS:
+            # ux2 fix F3: a flag but `-x` or `-r` (`-n`, a nameref; `-a`, `-i`) makes no fixed
+            # value, nor does a bare name after `local`, `declare` or `typeset` (a local, unset)
+            odd = c.name != "export" and any(a[:1] in "-+" and a not in ("-x", "-r")
+                                              for a in c.args if not _ASSIGN.match(a))
             for a in c.args:
                 m = _ASSIGN.match(a)
                 if m:
-                    out.setdefault(m.group(1), []).append((k, m.group(2), c.level, clean))
+                    out.setdefault(m.group(1), []).append(
+                        (k, None if odd else m.group(2), c.level, clean and not odd))
+                elif c.name in _LOCALS and _NAME.fullmatch(a):
+                    out.setdefault(a, []).append((k, None, c.level, False))
         if c.name in ("for", "select") and c.args:
             out.setdefault(c.args[0], []).append((k, None, c.level, False))
         if c.name in ("read", "mapfile", "readarray", "getopts", "printf"):

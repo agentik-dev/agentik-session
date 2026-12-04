@@ -192,3 +192,20 @@ def test_fix_f2_a_quoted_or_computed_unset_empties_a_fixed_variable(box):
         reason = _refused(box, line, box.p)
         assert '`rm -rf "${S:?}/x"`' in reason, (line, reason)
     _passed(box, "S=/a; echo unset; rm -rf $S/x", box.p)
+
+
+F3_REFUSED = ["declare -n S=OTHER; rm -rf $S/x", "S=/a; local -n S=OTHER; rm -rf $S/x",
+              "typeset -n S=OTHER; rm -rf $S/x", "readonly -a S=/a; rm -rf $S/x",
+              "declare -i S=/a; rm -rf $S/x", "declare -xn S=OTHER; rm -rf $S/x",
+              "S=/a; local S; rm -rf $S/x", "S=/a; typeset -n S; rm -rf $S/x"]
+F3_PASSED = ["declare -x S=/a; rm -rf $S/x", "readonly -r S=/a; rm -rf $S/x",
+             "local S=/a; rm -rf $S/x", "export -n S=/a; rm -rf $S/x"]
+
+
+def test_fix_f3_a_declaration_flag_but_x_or_r_makes_no_fixed_value(box):
+    for line in F3_REFUSED:
+        reason = _refused(box, line, box.p)
+        assert '`rm -rf "${S:?}/x"`' in reason, (line, reason)
+    for line in F3_PASSED:
+        _passed(box, line, box.p)
+
