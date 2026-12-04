@@ -3939,10 +3939,31 @@ def cmd_heavy(args) -> int:
     return 0
 
 
+def _verbs(parser: argparse.ArgumentParser) -> dict:
+    return next(a.choices for a in parser._actions
+                if isinstance(a, argparse._SubParsersAction))
+
+
+def _nearest_verb(word: str) -> str | None:
+    """Packet ux9-help-profiles R2: the listed verb nearest `word`, never a hidden one (R1),
+    else None."""
+    import difflib
+    listed = [v for v in _verbs(build_parser()) if v not in HIDDEN_VERBS]
+    near = difflib.get_close_matches(word, listed, n=1, cutoff=0.6)
+    return near[0] if near else None
+
+
 def main(argv: list[str] | None = None) -> int:
     install.restore_parent_env()    # before anything can spawn (design/04 §3)
     raw = list(sys.argv[1:] if argv is None else argv)
-    args = build_parser().parse_args(raw)
+    parser = build_parser()
+    word = (raw[1:] if raw[:1] == ["--"] else raw)[:1]
+    if word and not word[0].startswith("-") and word[0] not in _verbs(parser):
+        near = _nearest_verb(word[0])     # R2: in place of argparse's usage and choice list
+        print(f"agentik session: no verb {word[0]}\n"
+              f"next: agentik session {near or '--help'}", file=sys.stderr)
+        raise SystemExit(2)
+    args = parser.parse_args(raw)
     args.raw_argv = raw             # `run` prints its own start line from it
     return args.func(args)
 
