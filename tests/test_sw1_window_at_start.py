@@ -147,20 +147,20 @@ def test_w3_meter_180000_and_resolved_400000_give_one_answer(launched):
 
 
 def test_w3_past_the_line_on_400000_names_400000(launched):
-    sdir = _burst_state(120000)             # 30% of 400000
+    sdir = _burst_state(220000)             # 55% of 400000, past the shipped half (bl1)
     said = hooks._burst_checkpoint({"session_id": SID}, os.environ, sdir)
-    assert "(120000/400000)" in said and "30.0% context" in said, said
+    assert "(220000/400000)" in said and "55.0% context" in said, said
 
 
 def test_w3_a_transcript_is_read_again_against_the_ceiling(launched, tmp_path):
     from test_models import transcript
     sdir = _burst_state(91850)
-    tp = transcript(tmp_path, OPUS, 120000)
+    tp = transcript(tmp_path, OPUS, 220000)                    # bl1: past the shipped half
     said = hooks._burst_checkpoint({"session_id": SID, "transcript_path": str(tp)}, os.environ,
                                    sdir)
-    assert "(120000/400000)" in said, said
+    assert "(220000/400000)" in said, said
     m = meter.load(sdir)
-    assert (m["context"], m["ceilings"]["context"]) == (120000, 400000), m
+    assert (m["context"], m["ceilings"]["context"]) == (220000, 400000), m
 
 
 # ---- W4: the percent line names the burst line -----------------------------------------------

@@ -101,9 +101,9 @@ Two lines arrive as hook context; act on them, do not argue with them:
 
 - **`CHECKPOINT: ...`** at the profile's `checkpoint_at` (80% by default), then
   every tenth tool, and under a launcher after a burst's `ALL IN` once
-  the context is past `burst.line` (25% by default) and no background call of the
+  the context is past `burst.line` (50% by default) and no background call of the
   last 90 minutes is still out, where it opens `CHECKPOINT at a burst's end (ALL IN
-  past burst.line 25% context): ...`, a planned line and no fault: bring the
+  past burst.line 50% context): ...`, a planned line and no fault: bring the
   charter current, commit, and run
   `agentik-session checkpoint`. Tell the owner you are winding down at the meter's
   line, with the percent. The session must be handed off at any moment

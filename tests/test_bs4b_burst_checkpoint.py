@@ -1,5 +1,5 @@
 """Packet bs4b-burst-checkpoint: under a launcher, where bs4a says ALL IN and the context is at
-or past `burst.line` (0.25), the CHECKPOINT line `_speaking` gives follows it, at a prompt and
+or past `burst.line` (0.5; bl1), the CHECKPOINT line `_speaking` gives follows it, at a prompt and
 at a held Stop; the daily cap of restarts is 40 (rulings C1 to C5).
 
 The state is bs4a's: the admission ledger's lines, the `ended/` records, `resolved.json` and a
@@ -16,7 +16,7 @@ from test_bs4a_burst_line import (BURST, M, NOW, SID, _ctx, _done, _ended, _ledg
                                   _sdir, _session, _spawn, _stop_p, fixed_now)  # noqa: F401
 
 CHAIN = "bs4b-chain"
-HEAD = "CHECKPOINT at a burst's end (ALL IN past burst.line 25% context): "     # bs5 W1
+HEAD = "CHECKPOINT at a burst's end (ALL IN past burst.line 50% context): "     # bs5 W1, bl1
 
 
 def _meter(ctx_pct, turns_pct=4.0):
@@ -43,7 +43,7 @@ def _state(ctx_pct, turns_pct=4.0, burst=None, **kw):
     return sdir, m
 
 
-def _said(sdir, m, payload, line="25"):
+def _said(sdir, m, payload, line="50"):
     """The CHECKPOINT line `_speaking` gives at that meter, its head naming the burst (bs5 W1)."""
     resolved = json.loads((sdir / "resolved.json").read_text())
     said = _ctx(hooks._speaking(payload, os.environ, sdir, m, resolved, None))
@@ -60,16 +60,16 @@ def launched(monkeypatch):
 # ---- C2: the checkpoint at ALL IN -------------------------------------------------------------
 
 def test_c2_prompt_all_in_then_the_checkpoint(launched):
-    sdir, m = _state(30.0)
+    sdir, m = _state(55.0)                                  # bl1: past the shipped half
     want = _said(sdir, m, {"session_id": SID})
-    assert want.startswith(HEAD + "30.0% context"), want
+    assert want.startswith(HEAD + "55.0% context"), want
     ctx = _ctx(_prompt())
     assert ctx.endswith("ALL IN: none out\n\n" + want), ctx
     assert (sdir / BURST).exists()
 
 
 def test_c2_stop_all_in_then_the_checkpoint(launched):
-    sdir, m = _state(30.0)
+    sdir, m = _state(55.0)                                  # bl1: past the shipped half
     store._write_private(sdir / BURST, json.dumps({"at": (NOW - 60 * M).timestamp()}))
     want = _said(sdir, m, _stop_p())
     out = hooks.stop(_stop_p(), os.environ)
@@ -77,14 +77,14 @@ def test_c2_stop_all_in_then_the_checkpoint(launched):
     assert hooks.stop(_stop_p(), os.environ) == {}
 
 
-@pytest.mark.parametrize("pct, past", [(25.0, True), (24.99, False)])
+@pytest.mark.parametrize("pct, past", [(50.0, True), (49.99, False)])
 def test_c2_prompt_at_the_line_itself(pct, past, launched):
-    """A context exactly at `burst.line` (0.25) is past it; one just under is not."""
+    """A context exactly at `burst.line` (0.5, bl1) is past it; one just under is not."""
     sdir, m = _state(pct)
     ctx = _ctx(_prompt())
     if past:
         want = _said(sdir, m, {"session_id": SID})
-        assert want.startswith(HEAD + "25.0% context"), want
+        assert want.startswith(HEAD + "50.0% context"), want
         assert ctx.endswith("ALL IN: none out\n\n" + want), ctx
     else:
         assert ctx.endswith("ALL IN: none out") and "CHECKPOINT" not in ctx, ctx
@@ -125,7 +125,8 @@ def _resolve(tmp_path, body):
 
 def test_c1_key_defaults_a_layer_and_the_refusals(tmp_path, monkeypatch):
     assert resolver.resolve(tmp_path, "bs4b-key", dict(os.environ)).sections["session"][
-        "burst"] == {"line": 0.25}
+        "burst"] == {"line": 0.5}                              # bl1 B1: half, no user layer
+    assert _resolve(tmp_path, "session:\n  burst: {line: 0.3}\n")["burst"] == {"line": 0.3}
     s = _resolve(tmp_path, "session:\n  burst: {line: 0.5}\n")
     assert s["burst"] == {"line": 0.5}
     monkeypatch.setenv(hooks.CHAIN_VAR, CHAIN)
@@ -146,8 +147,8 @@ def test_c1_key_defaults_a_layer_and_the_refusals(tmp_path, monkeypatch):
 def test_c1_key_in_defaults_frontier_and_plug():
     from claude_session import plug
     defaults, profiles = resolver.load_profiles({"HOME": "/nonexistent"})    # the shipped file alone
-    assert defaults["burst"] == {"line": 0.25}
-    assert profiles["frontier"]["burst"] == {"line": 0.25}
+    assert defaults["burst"] == {"line": 0.5}                           # bl1 B1
+    assert profiles["frontier"]["burst"] == {"line": 0.5}
     assert "burst" in resolver.SESSION_KEYS
     assert plug.TYPES["burst.line"] == "number"
     assert plug.SUMMARIES["burst.line"]
