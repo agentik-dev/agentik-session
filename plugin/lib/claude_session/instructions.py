@@ -284,10 +284,20 @@ def _user_settings(env) -> tuple[Path, dict]:
     return base / "settings.json", (docs[0] if docs else {})
 
 
+def _same_form(value) -> str:
+    """A setting's value as Claude Code reads it, for comparison only (n594 R1): `str`, the
+    whitespace stripped, one pair of surrounding quotes (`"` or `'`) stripped, lowercased."""
+    v = str(value).strip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+        v = v[1:-1]
+    return v.lower()
+
+
 def two_places(env, sections) -> list[str]:
     """A knob set in two places to different values: the repo's profile sets `effort` or
     `model`, and the user's settings set it otherwise (design/09 §7.3). Each place is named with
-    its value; a place that says what the profile says is no disagreement (ux11 R3, n247)."""
+    its value; a place that says what the profile says is no disagreement (ux11 R3, n247), the
+    two compared after `_same_form` and with no alias resolved (n594 R1)."""
     name = ((sections or {}).get("session") or {}).get("profile")
     if not isinstance(name, str):
         return []
@@ -304,12 +314,12 @@ def two_places(env, sections) -> list[str]:
         if mine is None:
             continue
         theirs = ([f"{key} {doc[key]}"] if isinstance(doc.get(key), str)
-                  and doc[key] != str(mine) else [])
+                  and _same_form(doc[key]) != _same_form(mine) else [])
         ms = doc.get("modelSettings") if isinstance(doc.get("modelSettings"), dict) else {}
         per = sorted((m, s["effortLevel"]) for m, s in ms.items()
                      if knob == "effort" and isinstance(s, dict)
                      and isinstance(s.get("effortLevel"), str))
-        if all(v == str(mine) for _, v in per):
+        if all(_same_form(v) == _same_form(mine) for _, v in per):
             per = []
         if len(per) == 1:
             theirs.append(f"modelSettings.{per[0][0]}.effortLevel {per[0][1]}")
