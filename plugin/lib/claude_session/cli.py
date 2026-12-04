@@ -2230,6 +2230,9 @@ def cmd_run(args, extra_env=None) -> int:
     dry = getattr(args, "dry_run", False)
     cwd = os.getcwd()
     starter = run_starter(cwd, env)                    # packet ux3-run-starter R2
+    named = dict(env)                   # the default chain name reads what was named
+    if starter and not env.get("CLAUDE_SESSION_PROFILE"):
+        env["CLAUDE_SESSION_PROFILE"] = resolver.DEFAULT_PROFILE   # R4: not st1 C4's frontier
     given, defaulted, swallow = run_defaults(cwd, env, args.claude_args)
     why = chain.refusal(given, env, where=False)       # the arguments' own refusals first
     if why:
@@ -2242,7 +2245,7 @@ def cmd_run(args, extra_env=None) -> int:
     why = chain.refusal(given, env, where=not dry)
     if why:
         _die(f"{RUN}: {why}", 2)
-    name = args.chain if args.chain is not None else chain.default_name(cwd, env)
+    name = args.chain if args.chain is not None else chain.default_name(cwd, named)
     if not hooks.CHAIN_RE.match(name):
         _die(f"{RUN}: chain name {name[:80]!r} refused; use 1 to 64 characters of "
              "A-Z a-z 0-9 . _ -", 2)
