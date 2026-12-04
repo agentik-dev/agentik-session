@@ -743,8 +743,11 @@ def take(root, payload: dict, env, start: bool = False) -> str | None:
 
 def _for(ptr, name: str, t: str) -> bool:
     """lr6 R2: a pointer of the file named `name` that `_carry` moves to `t`: well named, not
-    closed, its `for` spelt as `t`'s path."""
-    f = ptr.get("for") if isinstance(ptr, dict) else None
+    closed, its `for` spelt as `t`'s path. A file that loads as no mapping (unparseable, past the
+    read bound, unread, or gone to a racing session) is none (review 1, F1)."""
+    if not isinstance(ptr, dict):
+        return False
+    f = ptr.get("for")
     return ID.match(name) is not None and ptr.get("id") == name and "closed" not in ptr \
         and isinstance(f, str) and not _bad(f) and os.path.isabs(f) \
         and os.path.normpath(f) == f and same(f, t)
@@ -791,23 +794,34 @@ def _carry(root, t: str) -> int:
     answerer's `moving/`, so its take cannot print it meanwhile, then linked into `t`'s box by a
     link that never overwrites (`_land`); a claim a cut move left is landed first. Its bytes are
     never rewritten: `to` stays the answerer's, and `_own` reads it as `t`'s. One taken, opened
-    or closed by the answerer stays its own. Never raises."""
+    or closed by the answerer stays its own. Never raises: a pointer whose move fails in any way is
+    skipped alone, as `_oldest` skips an entry it cannot stat, so the take of `t`'s own box goes
+    on (review 1, F1)."""
     try:
         h, fault = _answerer(t)
         if h is None or fault or same(h, t):
             return 0
-        hb, tb, n = box(root, h), box(root, t), 0
-        for p in _oldest(hb / MOVING):
+        hb, tb = box(root, h), box(root, t)
+        claims = _oldest(hb / MOVING)
+        waiting = _oldest(hb)
+    except Exception:                       # closed: a carry never fails the take
+        return 0
+    n = 0
+    for p in claims:
+        try:
             n += _land(p, hb, tb, t)
-        for p in _oldest(hb):
+        except Exception:                   # closed: this one alone is skipped
+            continue
+    for p in waiting:
+        try:
             if not _for(_load(p), p.stem, t):
                 continue
             claim = _move(p, hb / MOVING)
             if claim is not None:
                 n += _land(claim, hb, tb, t)
-        return n
-    except (OSError, ValueError):
-        return 0
+        except Exception:                   # closed: this one alone is skipped
+            continue
+    return n
 
 
 def _take_why(p: Path, ptr, t: str | None) -> str | None:

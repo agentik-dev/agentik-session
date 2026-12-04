@@ -254,3 +254,60 @@ def test_r4_the_docstrings_say_the_rule():
     for mod in (answers, lines):
         assert "lr6" in mod.__doc__ and "live session" in mod.__doc__
     assert standing.live is not None
+
+
+# Fix round 1 of review 1, F1: a pointer that fails to load in the answerer's box is skipped
+# alone; `_carry` never stops the take of the session's own box.
+
+def _bad_and_good(alpha, beta, gamma):
+    """A line for gamma waiting in alpha's box, one in gamma's own (live), and a file in alpha's
+    box that loads as no mapping."""
+    routed = send(beta, gamma, "routed")
+    os.utime(next(lines.box(state(), r(alpha)).glob(f"{routed}.json")), (1000.0, 1000.0))
+    live(gamma)
+    mine_ = send(beta, gamma, "its own")
+    (lines.box(state(), r(alpha)) / "abcdefabcdef.json").write_text("[]")
+    return routed, mine_
+
+
+def test_f1_a_file_that_is_no_mapping_in_h_s_box_stops_no_take(four, monkeypatch):
+    alpha, beta, gamma, _ = four
+    routed, mine_ = _bad_and_good(alpha, beta, gamma)
+    assert lines._carry(state(), r(gamma)) == 1
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", r(gamma))
+    assert ctx(call("UserPromptSubmit", gamma)) == said(routed, "beta", "for gamma: routed")
+    assert ctx(call("UserPromptSubmit", gamma)) == said(mine_, "beta", "its own")
+    assert files(alpha)["abcdefabcdef"][0] == ""            # left where it is, for alpha's take
+
+
+def test_f1_a_claim_a_racing_session_landed_is_skipped_alone(four, monkeypatch):
+    alpha, beta, gamma, _ = four
+    routed, other = send(beta, gamma, "routed"), send(beta, gamma, "another")
+    live(gamma)
+    mine_ = send(beta, gamma, "its own")
+    tb, real = lines.box(state(), r(gamma)), lines._move
+
+    def raced(p, folder):                   # another session at gamma lands the claim first
+        got = real(p, folder)
+        if got is not None and folder.name == lines.MOVING and got.stem == routed:
+            os.rename(got, tb / got.name)
+        return got
+    monkeypatch.setattr(lines, "_move", raced)
+    assert lines._carry(state(), r(gamma)) == 1             # the other one still moves
+    assert {k: v[0] for k, v in files(gamma).items() if v[0] != "sessions"} == \
+        {routed: "", mine_: "", other: ""}
+
+
+def test_f1_a_carry_that_raises_never_fails_the_take(four, monkeypatch):
+    alpha, beta, gamma, _ = four
+    live(gamma)
+    mine_ = send(beta, gamma, "its own")
+
+    def broken(*_a, **_k):
+        raise AttributeError("a bug in the move")
+    monkeypatch.setattr(lines, "_land", broken)             # a bug past every guard of F1
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", r(gamma))
+    (lines.box(state(), r(alpha)) / "moving").mkdir(parents=True)
+    (lines.box(state(), r(alpha)) / "moving" / "abcdefabcdef.json").write_text("{}")
+    assert ctx(call("UserPromptSubmit", gamma)) == said(mine_, "beta", "its own")
+
