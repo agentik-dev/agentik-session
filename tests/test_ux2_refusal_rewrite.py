@@ -371,7 +371,7 @@ def test_allowlist_r4_a_near_miss_and_review_2_s_repros_are_refused(box):
 
 
 ALLOW_R5 = ["mkdir new && cd new && git init", "mkdir -p a/b && cd a/b && git init -q",
-            "mkdir -p ./n && cd ./n && git init && echo ok", "mkdir n-1.x && cd n-1.x && git init"]
+            "mkdir -p n && cd n && git init && echo ok", "mkdir n-1.x && cd n-1.x && git init"]
 NEAR_R5 = ["mkdir -p ../n && cd ../n && git init", "mkdir -p ~/n && cd ~/n && git init",
            'mkdir -p "n" && cd "n" && git init', "mkdir n && cd n || git init",
            "mkdir n || cd n && git init", "mkdir n && cd n && git init\ngit init",
@@ -425,3 +425,23 @@ def test_rewrites_of_review_2_keep_a_tilde_prefix_and_never_an_escaped_dollar(bo
         assert 'rm -rf "${T:?}"' in reason and "\\$b`" not in reason, (line, reason)
     reason = _refused(box, "cd $T/a\\$b && git init", box.a)
     assert "git -C <folder> init" in reason, reason
+
+
+# review 3 F1: zsh's cd reads `+N`/`-N` as a stack entry and `-` as OLDPWD, so a W that starts
+# with anything but a word character is not R5's shape
+REVIEW3_R5 = ["mkdir +0 && cd +0 && git init", "mkdir -p +1 && cd +1 && git init",
+              "mkdir -- -x && cd -- -x && git init", "mkdir -p - && cd - && git init",
+              "mkdir .x && cd .x && git init", "mkdir @x && cd @x && git init",
+              "mkdir -p -x && cd -x && git init",
+              "mkdir -p ./n && cd ./n && git init && echo ok"]
+
+
+def test_review3_f1_r5_s_folder_starts_with_a_word_character(box):
+    (box.a / "sub").mkdir()
+    for line in REVIEW3_R5:
+        reason = _refused(box, line, box.a / "sub")
+        assert "init rule" in reason, (line, reason)
+    for line in ("mkdir new && cd new && git init", "mkdir _n && cd _n && git init",
+                 "mkdir 0n && cd 0n && git init"):
+        _passed(box, line, box.a / "sub")
+

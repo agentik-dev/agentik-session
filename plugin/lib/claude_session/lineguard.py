@@ -667,16 +667,20 @@ _R5 = re.compile(r"mkdir(?:[ \t]+-p)?[ \t]+(" + _LIT + r"+)[ \t]+&&[ \t]+cd[ \t]
                  + r"+)[ \t]+&&[ \t]+git[ \t]+init(?:[ \t]+-q)?[ \t]*(?:\Z|&&)")
 
 
+_WORD_START = re.compile(r"[A-Za-z0-9_]")
+
+
 def _made(k: int, ctx) -> bool:
     """ux2 R5 (entry 11 as amended), as an allowlist (the hardening round): the k-th command is
     the init of a line that is `mkdir [-p] W && cd W && git init [-q]`, optionally `&& ...` after,
     the same raw W thrice, W a relative literal of `_LIT` with no `..` segment, not `.`, that does
-    not exist under the cwd now."""
+    not exist under the cwd now. Review 3 F1: W starts with a word character, since zsh's cd
+    reads `+N` or `-N` as a stack entry and `-` as OLDPWD."""
     m = _R5.match(ctx.command.lstrip(" \t"))
     if m is None or m.group(1) != m.group(2) or k != 2 or ctx.here is None:
         return False
     w, cmds = m.group(1), ctx.cmds
-    if w.startswith("/") or ".." in w.split("/") or _norm(w) is None:
+    if not _WORD_START.match(w) or ".." in w.split("/") or _norm(w) is None:
         return False
     if len(cmds) < 3 or any(c.level for c in cmds[:3]) or [c.name for c in cmds[:3]] != [
             "mkdir", "cd", "git"]:
