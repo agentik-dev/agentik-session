@@ -292,7 +292,8 @@ agentik session line list --stranded [--older AGE] [--all]   # requests unclosed
 close-back; that and a text line are notices: they ask nothing, uncounted.
 Once a session, at its start: `lines: <n> requests open here, ...`; close each.
 `agentik/answers.yaml` in the user's config directory maps a repo to the checkout
-that gets its lines.
+that gets its lines while no session is live there; a session that starts in the
+repo takes its own, and those waiting for it in that checkout's box.
 
 A direct message is a wake, never the record. What must outlast a restart is a
 line; the message says only `line <id> waits: agentik session line show <id>`, to
