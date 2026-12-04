@@ -218,3 +218,31 @@ def test_fix_f4_a_value_of_blanks_counts_as_empty(box):
     for line in F4_REFUSED:
         reason = _refused(box, line, box.p)
         assert '`rm -rf "${S:?}/x"`' in reason, (line, reason)
+
+
+F5_REFUSED = [("false && mkdir new; cd new && git init", "new"),
+              ("for i in; do mkdir new; done; cd new && git init", "new"),
+              ("mkdir new; cd new && git init", "new"),
+              ("mkdir -m new x; cd new && git init", "new"),
+              ("mkdir -m new x && cd new && git init", "new"),
+              ("mkdir -pm new x && cd new && git init", "new"),
+              ("mkdir --mode new x && cd new && git init", "new"),
+              ("mkdir new && cd new && git init; git init", "new"),
+              ("mkdir new && cd new; git init", "new"),
+              ("mkdir new || cd new && git init", "new"),
+              ("false && mkdir new && cd new && git init", "new"),
+              ("if true; then mkdir new && cd new && git init; fi", "new"),
+              ("mkdir new && true && cd new && git init", "new"),
+              ("mkdir new && cd new && true && git init", "new")]
+F5_PASSED = ["true; mkdir new && cd new && git init", "mkdir -m 755 new && cd new && git init",
+             "mkdir -pm755 new && cd new && git init", "echo a\nmkdir -- new && cd new && git init"]
+
+
+def test_fix_f5_r5_trusts_only_an_unbroken_and_chain_from_mkdir_to_git_init(box):
+    for line, word in F5_REFUSED:
+        reason = _refused(box, line, box.a)
+        assert f'`git -C "{word}" init -q`' in reason, (line, reason)
+    for line in F5_PASSED:
+        _passed(box, line, box.a)
+    for line in ('mkdir -p "$T"; cd "$T" && git init', "mkdir -p $d; cd $d && git init"):
+        _refused(box, line, box.a)

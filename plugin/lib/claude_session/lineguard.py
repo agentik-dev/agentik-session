@@ -414,16 +414,38 @@ def _no_folder(rest: list) -> bool:
     return True
 
 
-def _made(word: str, j: int, c, ctx) -> bool:
-    """ux2 R5 (entry 11 as amended): an earlier `mkdir` of the line, at the level, made the
-    folder `word`, on a line with no subshell, pipe, backtick or background job; a word that
-    names no new folder (`.`, `x/..`) is never made."""
+def _mkdir_ops(args: list) -> list:
+    """ux2 fix F5: mkdir's operands, past its options and their values (`-m MODE`, `-pm MODE`,
+    `--mode MODE`; `-m755` and `--mode=755` hold theirs)."""
+    out, i, done = [], 0, False
+    while i < len(args):
+        a = args[i]
+        if done or a == "-" or not a.startswith("-"):
+            out.append(a)
+        elif a == "--":
+            done = True
+        elif a == "--mode" or (not a.startswith("--") and a.find("m", 1) == len(a) - 1):
+            i += 1
+        i += 1
+    return out
+
+
+def _made(word: str, k: int, c, ctx) -> bool:
+    """ux2 R5 (entry 11 as amended), fix F5: the k-th command, a `git init`, ends an unbroken
+    chain `mkdir ... W && cd W && git init` at level 0: the cd and the init right after the mkdir,
+    each after `&&`, none with a word before it; the mkdir after `;`, a newline or nothing, with
+    no compound's word at or before it (`_always`); W one of mkdir's operands, never an option's
+    value, that names a new folder (not `.` or `x/..`); and no subshell, pipe, backtick or
+    background job on the line."""
     w = _norm(word)
-    if w is None or _SCOPED.search(ctx.command):
+    if w is None or k < 2 or _SCOPED.search(ctx.command):
         return False
-    return any(d.level == c.level and d.name == "mkdir"
-               and any(_norm(a) == w for a in d.args if not a.startswith("-"))
-               for d in ctx.cmds[:j])
+    o, m, d = ctx.ops(), ctx.cmds[k - 2], ctx.cmds[k - 1]
+    if o is None or k - 1 not in o or k not in o or not _always(k - 2, ctx):
+        return False
+    if o[k - 1][0] != "&&" or o[k][0] != "&&" or m.pre or d.pre or c.pre:
+        return False
+    return m.name == "mkdir" and d.name == "cd" and any(_norm(a) == w for a in _mkdir_ops(m.args))
 
 
 def _init(c, k, ctx, cell):
@@ -435,7 +457,7 @@ def _init(c, k, ctx, cell):
         return None
     move = _last_move(c, k, ctx)
     word = _cd_word(move[1]) if move else None
-    if word is not None and _no_folder(g[2]) and _made(word, move[0], c, ctx):
+    if word is not None and _no_folder(g[2]) and _made(word, k, c, ctx):
         return None
     if word is not None:
         rest = [_shown(w) for w in g[2] if w not in ("-q", "--quiet")]
