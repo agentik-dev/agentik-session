@@ -669,7 +669,8 @@ def _made(word: str, k: int, c, ctx) -> bool:
 def _init(c, k, ctx, cell):
     """R9: `git init` or `git init-db`, aimed nowhere else, while the shell stands in a
     checkout. A `cd` in the line is not trusted, but one into a folder the line made (ux2 R5);
-    the refusal holds `git -C "<the cd's word>" init -q` (ux2 R3)."""
+    the refusal holds `git -C "<the cd's word>" init -q` (ux2 R3), the word as the line wrote it
+    with each bare name as `${NAME:?}` (fix F9), else the generic line."""
     g = _git(c)
     if g is None or g[1] not in ("init", "init-db") or _elsewhere(c, g[0]):
         return None
@@ -677,9 +678,11 @@ def _init(c, k, ctx, cell):
     word = _cd_word(move[1]) if move else None
     if word is not None and _no_folder(g[2]) and _made(word, k, c, ctx):
         return None
-    if word is not None:
+    raw = _raw_args(move[1], ctx) if word is not None else None
+    there = _rewrite(raw[move[1].args.index(word)], set()) if raw else None
+    if there is not None:                   # fix F9: the cd word as written, its names guarded
         rest = [_shown(w) for w in g[2] if w not in ("-q", "--quiet")]
-        ctx.fix = " ".join([f"git -C {_dq(word)} init -q", *rest])
+        ctx.fix = " ".join([f"git -C {there} init -q", *rest])
     return ctx.at_here(cell)
 
 

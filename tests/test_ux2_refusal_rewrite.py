@@ -102,8 +102,8 @@ def test_r2_the_refusal_names_the_path_an_empty_variable_leaves(box):
 
 def test_r3_cd_then_git_init_gets_the_line_s_own_path(box):
     reason = _refused(box, 'cd "$T/copy" && git init', box.a)
-    assert '`git -C "$T/copy" init -q`' in reason, reason
-    _passed(box, 'git -C "$T/copy" init -q', box.a)
+    assert '`git -C "${T:?}/copy" init -q`' in reason, reason
+    _passed(box, 'git -C "${T:?}/copy" init -q', box.a)
     reason = _refused(box, "cd /tmp/ux2 && git init -b main", box.a)
     assert '`git -C "/tmp/ux2" init -q -b main`' in reason, reason
     _passed(box, 'git -C "/tmp/ux2" init -q -b main', box.a)
@@ -299,3 +299,19 @@ def test_fix_f8_a_brace_list_stays_unquoted_and_only_its_variables_are_quoted(bo
     assert lineguard._guard("$S/{a,b}", set()) == '"${S:?}"/{a,b}'
     assert lineguard._guard("$S/{1..3}", set()) == '"${S:?}"/{1..3}'
     assert lineguard._guard("$S/{a}", set()) == '"${S:?}/{a}"'
+
+
+F9_CORPUS = [("cd $T && git init", 'git -C "${T:?}" init -q'),
+             ('cd "$T/copy" && git init', 'git -C "${T:?}/copy" init -q'),
+             ("cd $T/'a b' && git init -b main", "git -C \"${T:?}\"/'a b' init -q -b main"),
+             ("cd 'a $T' && git init", "git -C 'a $T' init -q"),
+             ("cd ${T}/x && git init", 'git -C "${T:?}/x" init -q')]
+
+
+def test_fix_f9_the_init_rewrite_guards_the_cd_word_s_variables(box):
+    for line, fix in F9_CORPUS:
+        reason = _refused(box, line, box.a)
+        assert f"`{fix}`" in reason, (line, reason)
+        _passed(box, fix, box.a)
+    reason = _refused(box, "cd $(mktemp -d) && git init", box.a)
+    assert "git -C <folder> init" in reason, reason
