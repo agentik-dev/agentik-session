@@ -507,3 +507,18 @@ def test_review3_f3_r5_s_folder_under_a_name_the_line_set_passes(box):
     for line in near:
         reason = _refused(box, line, box.a)
         assert "init rule" in reason, (line, reason)
+
+
+# review 4 F1: the words after `git init` take the same tilde guard as the cd word; under zsh
+# `~$S/y` expands the name, then the tilde, so a quoted rewrite would name a literal folder
+REVIEW4_TILDE = ["cd $X && git init ~$S/y", "cd $X && git init ~${S}/y", 'cd $X && git init ~"$S"/y',
+                 "cd $X && git init -q ~$S"]
+
+
+def test_review4_f1_a_tilde_before_a_variable_after_git_init_gets_the_generic_example(box):
+    for line in REVIEW4_TILDE:
+        reason = _refused(box, line, box.a)
+        assert '"~$S/y"' not in reason and '"~${S:?}/y"' not in reason, (line, reason)
+        assert "git -C <folder> init" in reason and "~" not in reason.split("Write", 1)[-1], (line, reason)
+    reason = _refused(box, "cd $X && git init ~/y", box.a)       # a tilde prefix keeps its rewrite
+    assert 'git -C "${X:?}" init -q ~/y' in reason, reason
