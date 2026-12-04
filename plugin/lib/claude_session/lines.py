@@ -45,8 +45,9 @@ Packet lr6-live-takes: the map applies only while T has no live session record
 T's own box with no `for`. A session in a mapped repo's top takes its own box's lines
 (`taker`), and its take first moves into its own box the pointers waiting in its answerer's box
 whose `for` is that repo (`_carry`), by a link that never overwrites. A moved pointer keeps its
-bytes: a box's own pointer is one whose `to` or `for` is its checkout (`_own`), and its close
-sends the line back to its sender as any close does.
+bytes: a box's own pointer is one whose `to` is its checkout, or whose `for` is, where the map
+read now names `to` as `for`'s answerer (`_own`; `for` alone widens no check, review 1's F3),
+and its close sends the line back to its sender as any close does.
 
 Packet lr3-standing (design/42 items 6 to 9): `line show` run at the addressee writes a marker
 beside the pointer (`mark_opened`, `<box>/<id>.opened`), so `opened` is a state apart from
@@ -507,7 +508,7 @@ def _text_why_not(ptr: dict, name: str, to: str | None) -> str | None:
             or not _closed_ok(ptr.get("closed")):
         return NO_POINTER
     if to is not None and not _own(ptr, to):
-        return ELSEWHERE
+        return ELSEWHERE if _whose(ptr, to) is False else WAIT     # F3: a fault waits
     return None
 
 
@@ -526,12 +527,24 @@ def _answers(ptr: dict) -> bool | None:
     return None if fault else h is not None and same(h, ptr["to"])
 
 
-def _own(ptr: dict, t: str) -> bool:
-    """lr6 R2: whether checkout `t` is the pointer's own: its `to`, or its `for`, spelt as a path,
-    which `_carry` moved into `t`'s box with its bytes as they were written."""
+def _whose(ptr: dict, t: str) -> bool | None:
+    """lr6 R2, review 1's F3: whether checkout `t` is the pointer's own: its `to`, or its `for`,
+    spelt as a path, where the map, read now, names `to` as `for`'s answerer (`_answers`), the
+    one pointer `_carry` moves into `t`'s box with its bytes as they were written. `for` alone
+    widens no check: a `to` the map does not name is another checkout's. None where only the
+    map's fault leaves it unsaid (lr3 A5): it waits."""
+    if same(ptr["to"], t):
+        return True
     f = ptr.get("for")
-    return same(ptr["to"], t) or (isinstance(f, str) and not _bad(f) and os.path.isabs(f)
-                                  and os.path.normpath(f) == f and same(f, t))
+    if not (isinstance(f, str) and not _bad(f) and os.path.isabs(f)
+            and os.path.normpath(f) == f and same(f, t)):
+        return False
+    return _answers(ptr)
+
+
+def _own(ptr: dict, t: str) -> bool:
+    """Whether checkout `t` is the pointer's own (`_whose`); on the map's fault it is not."""
+    return _whose(ptr, t) is True
 
 
 def _routed_back(ptr) -> bool:
@@ -570,7 +583,7 @@ def _why_not(ptr, name: str, to: str | None, from_checkout: bool = True,
     if not _closed_ok(ptr.get("closed")):
         return NO_POINTER
     if to is not None and not _own(ptr, to):
-        return ELSEWHERE
+        return ELSEWHERE if _whose(ptr, to) is False else WAIT     # F3: a fault waits
     if from_checkout and (top(ptr["from"]) is None or not same(top(ptr["from"]), ptr["from"])):
         return GONE
     bases = (ptr["to"], ptr["from"]) if "closes" in ptr else (ptr["from"],)
@@ -967,8 +980,8 @@ def _aside_why(root, f: str, p: Path, ptr) -> str:
     where = p.parent.parent if f else p.parent
     if isinstance(ptr, dict) and why not in (NO_POINTER, TOO_LONG) \
             and box(root, ptr["to"]) != where \
-            and not ("for" in ptr and _spelt(ptr)
-                     and box(root, ptr["for"]) == where):      # lr6 R2: moved to its `for`
+            and not ("for" in ptr and _spelt(ptr) and box(root, ptr["for"]) == where
+                     and _answers(ptr) is not False):     # lr6 R2: moved to its `for` (F3)
         return ELSEWHERE
     return why if why in WHYS else "a take would not set it aside now"
 

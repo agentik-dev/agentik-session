@@ -341,3 +341,50 @@ def test_f2_a_claim_of_the_senders_session_goes_back_to_the_answerer(four):
     assert lines._carry(state(), r(gamma), SID) == 0
     assert files(alpha)[lid][0] == "" and lid not in files(gamma)
 
+
+
+# F3: `for` alone never widens a close-back's file check.
+
+def _wide_back(tmp_path, co, to="/"):
+    eps = checkout(tmp_path, "eps")
+    far = tmp_path / "far" / "notes.md"
+    far.parent.mkdir(parents=True)
+    far.write_text("not under any checkout\n")
+    p = lines.box(state(), r(co)) / "fedcba987654.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"id": "fedcba987654", "from": r(eps), "to": to, "for": r(co),
+                             "closes": "0123456789ab", "file": str(far.resolve()),
+                             "head": "line 0123456789ab closed as done",
+                             "sent": time.time()}))
+    return p
+
+
+@pytest.mark.parametrize("who", ["beta", "gamma"])
+def test_f3_a_close_back_to_the_root_for_t_is_set_aside(four, tmp_path, monkeypatch, who):
+    alpha, beta, gamma, _ = four
+    co = {"beta": beta, "gamma": gamma}[who]                 # unmapped, and mapped
+    p = _wide_back(tmp_path, co)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", r(co))
+    assert "fedcba987654" not in ctx(call("UserPromptSubmit", co))
+    assert files(co)["fedcba987654"][0] == "aside"
+    assert lines._own(json.loads((p.parent / "aside" / p.name).read_text()), r(co)) is False
+
+
+def test_f3_a_close_back_for_t_from_another_answerer_is_set_aside(four, tmp_path, monkeypatch):
+    alpha, beta, gamma, _ = four
+    _wide_back(tmp_path, gamma, to=r(beta))                  # beta answers for no one
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", r(gamma))
+    assert "fedcba987654" not in ctx(call("UserPromptSubmit", gamma))
+    assert files(gamma)["fedcba987654"][0] == "aside"
+
+
+def test_f3_a_moved_line_waits_on_a_map_fault_and_is_not_set_aside(four, monkeypatch):
+    alpha, beta, gamma, _ = four
+    lid = send(beta, gamma)
+    assert lines._carry(state(), r(gamma)) == 1
+    map_file().write_text(map_file().read_text() + f"again:\n  checkout: \"{beta}\"\n  for:\n"
+                          f"    - \"{gamma}\"\n")
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", r(gamma))
+    assert ctx(call("UserPromptSubmit", gamma)) == ""
+    assert files(gamma)[lid][0] == ""                         # it waits for the map's mend
+
