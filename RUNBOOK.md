@@ -720,7 +720,10 @@ prompt cache's lifetime.
   `DISABLE_PROMPT_CACHING` or a per-model form reads off, first of all: no
   wait keeps a cache warm, so an idle wait takes the long fallback.
   `agentik-session rules` prints it as pacing item 6, and the prompt line
-  adds it after the band line; SessionStart's block names it only when the
+  adds it after the band line at a session's first prompt and again only
+  when the lifetime or its idle-wake bound differs from the last one it
+  printed, kept in the session's own state, and without the usage figure,
+  which the meter's line gives; SessionStart's block names it only when the
   whole block still fits 320 bytes.
 - A packet or brief bounds both: a builder files what lies outside it and
   takes none. No hook enforces them. `charter check` and `charter close` warn
