@@ -328,24 +328,229 @@ def _guard(w: str, keep: set) -> str:
     return _dq(_REF.sub(one, w))
 
 
+_RAW_STOP = " \t\r\n;&|()<>"
+_DQ_ESC = '$`"\\\n'
+_NEVER = "\0"                           # a value that matches no word the reader gives
+
+
+def _skip_sub(t: str, i: int):
+    """The index past the `$(...)` or backtick substitution at t[i], quotes heeded, or None."""
+    if t[i] == "`":
+        while True:
+            i = t.find("`", i + 1)
+            if i < 0:
+                return None
+            if t[i - 1] != "\\":
+                return i + 1
+    depth, i = 0, i + 1
+    while i < len(t):
+        ch = t[i]
+        if ch == "\\":
+            i += 1
+        elif ch == "'":
+            i = t.find("'", i + 1)
+            if i < 0:
+                return None
+        elif ch == '"':
+            got = _raw_word(t, i)
+            if got is None:
+                return None
+            i = got[2] - 1
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return None
+
+
+def _raw_word(t: str, i: int):
+    """ux2 fix F7: (the word at t[i] as written, its value as the reader gives it, the index past
+    it), or None for a quote left open. A substitution's value is `_NEVER`; a word stops at an
+    unquoted blank, operator or redirection."""
+    raw, val, start, dq = [], [], i, False
+    while i < len(t):
+        ch = t[i]
+        if not dq and ch in _RAW_STOP:
+            break
+        if ch == "\\":
+            nxt = t[i + 1:i + 2]
+            if dq and nxt not in _DQ_ESC:
+                val.append("\\" + nxt)
+            elif nxt != "\n":
+                val.append(nxt)
+            i += 2
+            continue
+        if ch == '"':
+            dq = not dq
+            i += 1
+            continue
+        if ch == "'" and not dq:
+            end = t.find("'", i + 1)
+            if end < 0:
+                return None
+            val.append(t[i + 1:end])
+            i = end + 1
+            continue
+        if ch == "`" or (ch == "$" and t[i + 1:i + 2] == "("):
+            end = _skip_sub(t, i)
+            if end is None:
+                return None
+            val.append(_NEVER)
+            i = end
+            continue
+        if ch == "$" and t[i + 1:i + 2] in ("'", '"') and not dq:
+            val.append(_NEVER)              # `$'...'` and `$"..."`: read as no plain word
+            i += 1
+            continue
+        if ch == "$" and t[i + 1:i + 2] == "{":
+            end = t.find("}", i)
+            if end < 0:
+                return None
+            val.append(t[i:end + 1])
+            i = end + 1
+            continue
+        val.append(ch)
+        i += 1
+    if dq:
+        return None
+    raw.append(t[start:i])
+    return "".join(raw), "".join(val), i
+
+
+def _raw_cmds(t: str):
+    """ux2 fix F7: the simple commands of a text as written, each a list of (raw word, value),
+    a redirection and its word dropped, a comment skipped; None where a quote is left open."""
+    cmds, cur, i = [], [], 0
+    while i < len(t):
+        ch = t[i]
+        if ch in " \t\r" or t[i:i + 2] == "\\\n":
+            i += 1 + (ch == "\\")
+            continue
+        if ch == "#":
+            i = t.find("\n", i) if "\n" in t[i:] else len(t)
+            continue
+        if ch in "<>" or t[i:i + 2] == "&>":
+            if cur and cur[-1][0].isdigit() and i and t[i - 1] not in " \t":
+                cur.pop()                    # `2>`: the descriptor is no word
+            while i < len(t) and t[i] in "<>&|-":
+                i += 1
+            if t[i:i + 1] == "(":
+                return None                  # `<(`: a process substitution
+            while i < len(t) and t[i] in " \t":
+                i += 1
+            got = _raw_word(t, i)
+            if got is None:
+                return None
+            i = got[2]
+            continue
+        if ch in ";&|()\n":
+            if cur:
+                cmds.append(cur)
+            cur, i = [], i + 1
+            continue
+        got = _raw_word(t, i)
+        if got is None:
+            return None
+        cur.append(got[:2])
+        i = got[2]
+    if cur:
+        cmds.append(cur)
+    return cmds
+
+
+def _raw_args(c, ctx):
+    """ux2 fix F7: `c`'s args as the line wrote them: the one tail of the line's commands (a
+    level-1 command: of the commands in its words' values) that ends in `c`'s name and args;
+    None where none does, or two differ."""
+    tops = _raw_cmds(ctx.command)
+    if tops is None or not c.args:
+        return None
+    cands = tops
+    if c.level:
+        cands = [d for cmd in tops for _r, v in cmd for d in (_raw_cmds(v) or [])]
+    n, got = len(c.args), set()
+    for cmd in cands:
+        if (len(cmd) > n and [v for _r, v in cmd[-n:]] == list(c.args)
+                and posixpath.basename(cmd[-n - 1][1]) == c.name):
+            got.add(tuple(r for r, _v in cmd[-n:]))
+    return list(got.pop()) if len(got) == 1 else None
+
+
+def _in_place(raw: str, keep: set):
+    """ux2 fix F7: the raw word with each bare `$NAME` or `${NAME}` outside `keep` as `${NAME:?}`
+    where it stands, double-quoted where it stood bare; its quotes, escapes and globs kept. None
+    for a word holding a substitution, a `${...}` that is no plain name, or a `$'...'`."""
+    out, i, dq = [], 0, False
+    while i < len(raw):
+        ch = raw[i]
+        if ch == "'" and not dq:
+            end = raw.find("'", i + 1)
+            if end < 0:
+                return None
+            out.append(raw[i:end + 1])
+            i = end + 1
+            continue
+        if ch == "\\":
+            out.append(raw[i:i + 2])
+            i += 2
+            continue
+        if ch == '"':
+            dq = not dq
+        elif ch == "`":
+            return None
+        elif ch == "$":
+            m = _REF.match(raw, i)
+            if m is None:
+                if raw[i + 1:i + 2] in ("(", "{", "'", '"'):
+                    return None
+            else:
+                n = m.group(2) or m.group(3)
+                g = m.group(0) if m.group(1) or n in keep else "${" + n + ":?}"
+                out.append(g if dq or g == m.group(0) else '"' + g + '"')
+                i = m.end()
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _rewrite(raw: str, keep: set):
+    """ux2 R1, fix F7: a word rewritten with its variables guarded: a word of plain letters and
+    variables alone double-quoted whole (`"${S:?}/x"`), any other in place (`_in_place`)."""
+    rest = _REF.sub("", raw)
+    if not rest or _PLAIN.match(rest):
+        return _guard(raw, keep)
+    return _in_place(raw, keep)
+
+
 def _rm_fix(c, k: int, ctx):
     """ux2 R1, R2: (the line's rm with each refused word rewritten, (the first refused word,
     its unguarded names, the word with them empty)), or None where a refused word holds a `$(`
-    or a `${...}` that is no plain name."""
+    or a `${...}` that is no plain name. Fix F7: the words as the line wrote them; where they
+    cannot be found, or a rewrite changes nothing, None."""
+    raws = _raw_args(c, ctx)
+    if raws is None:
+        return None
     words, first = ["rm"], None
-    for a in c.args:
+    for a, r in zip(c.args, raws):
         if not _unsafe(a, c, k, ctx):
-            words.append(_shown(a))
+            words.append(r)
             continue
         names, plain = _bare_names(a)
         if not plain:
             return None
         keep = {n for n in names if _fixed(n, c, k, ctx)}
+        g = _rewrite(r, keep)
+        if g is None or g == r:
+            return None
         if first is None:
             out = [n for n in dict.fromkeys(names) if n not in keep]
             empty = _REF.sub(lambda m: "" if (m.group(2) or m.group(3)) in out else m.group(0), a)
             first = (a, out, empty)
-        words.append(_guard(a, keep))
+        words.append(g)
     return " ".join(words), first
 
 

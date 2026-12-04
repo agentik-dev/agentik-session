@@ -67,14 +67,14 @@ R1_CORPUS = [
     ("for d in a b; do rm -rf \"$d\"; done", 'rm -rf "$d"', 'rm -rf "${d:?}"'),
     ("rm -rf $S/scratch/x", "rm -rf $S/scratch/x", 'rm -rf "${S:?}/scratch/x"'),
     ("rm -rf $A/$B", "rm -rf $A/$B", 'rm -rf "${A:?}/${B:?}"'),
-    ('rm -rf $A "$B"/y', 'rm -rf $A "$B"/y', 'rm -rf "${A:?}" "${B:?}/y"'),
+    ('rm -rf $A "$B"/y', 'rm -rf $A "$B"/y', 'rm -rf "${A:?}" "${B:?}"/y'),
     ('rm -rf "$S/scratch/x"', 'rm -rf "$S/scratch/x"', 'rm -rf "${S:?}/scratch/x"'),
-    ('rm -rf "$S"/x', 'rm -rf "$S"/x', 'rm -rf "${S:?}/x"'),
+    ('rm -rf "$S"/x', 'rm -rf "$S"/x', 'rm -rf "${S:?}"/x'),
     ("rm -rf ${S}/x", "rm -rf ${S}/x", 'rm -rf "${S:?}/x"'),
     ('rm -rf "${T:?}" $U', 'rm -rf "${T:?}" $U', 'rm -rf "${T:?}" "${U:?}"'),
     ("rm -rf $S/*.log", "rm -rf $S/*.log", 'rm -rf "${S:?}"/*.log'),
     ('rm -r -- "$T"', 'rm -r -- "$T"', 'rm -r -- "${T:?}"'),
-    ("cd /tmp && rm -rf $S/my\\ dir", "rm -rf $S/my\\ dir", 'rm -rf "${S:?}/my dir"'),
+    ("cd /tmp && rm -rf $S/my\\ dir", "rm -rf $S/my\\ dir", 'rm -rf "${S:?}"/my\\ dir'),
 ]
 
 
@@ -261,3 +261,24 @@ def test_fix_f6_a_cd_word_s_variable_set_again_after_the_mkdir_is_not_trusted(bo
         reason = _refused(box, line, box.a)
         assert "init rule" in reason, (line, reason)
     _passed(box, "mkdir -p $T/sub && cd $T/sub && git init", box.a)
+
+
+# (the line, the rewrite the refusal prints): quotes and escapes kept, each bare name in place
+F7_CORPUS = [('rm -rf "$S/*.log"', 'rm -rf "${S:?}/*.log"'),
+             ("rm -rf \"$S\"/'*'", "rm -rf \"${S:?}\"/'*'"),
+             ("rm -rf $S/a\\ b/*.log", 'rm -rf "${S:?}"/a\\ b/*.log'),
+             ("rm -rf $S/a\\$b", 'rm -rf "${S:?}"/a\\$b'),
+             ("rm -rf \"$S\"/'it''s' -- x", "rm -rf \"${S:?}\"/'it''s' -- x"),
+             ("rm -rf \"$S/a b\" 2>/dev/null", 'rm -rf "${S:?}/a b"'),
+             ("S=$(mktemp -d); rm -rf \"$S\"/'*.log'", "rm -rf \"${S:?}\"/'*.log'"),
+             ("bash -c 'rm -rf \"$S\"/a\\ b'", 'rm -rf "${S:?}"/a\\ b')]
+
+
+def test_fix_f7_the_rewrite_keeps_the_line_s_quotes_and_escapes(box):
+    for line, fix in F7_CORPUS:
+        reason = _refused(box, line, box.p)
+        assert f"`{fix}`" in reason, (line, reason)
+    for line, fix in F7_CORPUS[:3]:
+        _passed(box, fix, box.p)
+    reason = _refused(box, "rm -rf '$S'/x", box.p)        # a literal: no rewrite, the example
+    assert 'rm -rf "${T:?}"' in reason, reason
