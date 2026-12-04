@@ -1058,6 +1058,104 @@ def _runs_here(profiles) -> tuple:
         return ran, resolver.profile_warning(os.environ, ran, resolver.known(profiles, os.environ))
 
 
+# Packet ux3-run-starter R1 (entry 10): setup's one question, its answer's mark in the state
+# root, and the how-to a run with no terminal prints in its place.
+SETUP_QUESTION = "Restart from a written plan instead of compacting?"
+SETUP_MARK = "setup.json"
+SETUP_HOWTO = (f"setup: {SETUP_QUESTION} Answer at a terminal with agentik session setup, or "
+               "here with: agentik session setup --yes (or --no)")
+
+
+def _save_default_profile(path: Path, name: str) -> None:
+    """R1's yes, written as `_save_tier` writes the file: `profile: <name>` under the
+    top-level `defaults:` block, a line there already replaced; every other line kept."""
+    from .yamlsubset import load
+    try:
+        text = path.read_text(encoding="utf-8") if path.exists() else ""
+        if text.strip():
+            load(text)
+    except ValueError as e:
+        _die(f"{resolver.withheld(f'{path}: {e}')}; nothing written", 2)
+    lines, out, at = text.splitlines(), [], None
+    for i, ln in enumerate(lines):
+        if re.match(r"defaults:\s*(#.*)?$", ln):
+            at = i
+        elif ln.startswith("defaults:"):
+            _die(f"{path}: its defaults are on one line; write `profile: {name}` under "
+                 "`defaults:` by hand; nothing written", 2)
+    if at is None:
+        out = lines + ["defaults:", f"  profile: {name}"]
+    else:
+        body = at + 1
+        while body < len(lines) and (not lines[body].strip() or lines[body][:1] in " \t"):
+            body += 1
+        inner = [ln for ln in lines[at + 1:body] if ln.strip()
+                 and not ln.lstrip().startswith("#")]
+        pad = (re.match(r"[ \t]*", inner[0]).group(0) if inner else "") or "  "
+        kept = [ln for ln in lines[at + 1:body]
+                if not re.match(re.escape(pad) + r"profile:(\s|$)", ln)]
+        out = lines[:at + 1] + [f"{pad}profile: {name}"] + kept + lines[body:]
+    new = "\n".join(out) + "\n"
+    try:
+        d = load(new).get("defaults")
+        ok = isinstance(d, dict) and d.get("profile") == name
+    except ValueError:
+        ok = False
+    if not ok:
+        _die(f"{path}: the edit would not parse; write `profile: {name}` under `defaults:` "
+             "by hand; nothing written", 2)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(new, encoding="utf-8")
+
+
+def cmd_setup(args) -> int:
+    """`agentik session setup [--yes | --no]` (packet ux3-run-starter R1, entry 10): asks once,
+    at a terminal, whether to restart from a written plan in place of compacting. A yes
+    writes `profile: frontier` under `defaults:` in the user file; a no writes nothing there.
+    Either leaves the mark, and no later setup asks; a user file that names a profile is an
+    answer already. Off a terminal, with no flag, it prints the how-to and asks nothing."""
+    from . import chain
+    env = dict(os.environ)
+    mark = resolver.state_dir(env) / SETUP_MARK
+    user = resolver._user_file(env)
+    answer = "yes" if args.yes else "no" if args.no else None
+    if answer is None:
+        named = resolver.user_profile(env)
+        if named:
+            print(f"setup: the user file names the profile {named}; nothing asked "
+                  f"({user})")
+            return 0
+        if mark.exists():
+            print(f"setup: answered already; to turn the restart loop on, write `profile: "
+                  f"{resolver.FULL_PROFILE}` under `defaults:` in {user}, or run: "
+                  "agentik session setup --yes")
+            return 0
+        if not chain.on_tty():
+            print(SETUP_HOWTO)
+            return 0
+        try:
+            typed = input(f"{SETUP_QUESTION} [y/N] ")
+        except EOFError:
+            typed = ""
+        except KeyboardInterrupt:
+            print()
+            return 130
+        answer = "yes" if typed.strip().lower() in ("y", "yes") else "no"
+    if answer == "yes":
+        _save_default_profile(user, resolver.FULL_PROFILE)
+        print(f"setup: the profile {resolver.FULL_PROFILE} is named under defaults in {user}; "
+              "a session restarts from its charter in place of compacting")
+    else:
+        print(f"setup: nothing written; the profile stays {resolver.DEFAULT_PROFILE}, which "
+              "never restarts")
+    try:
+        mark.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        mark.write_text(json.dumps({"restart": answer, "at": int(time.time())}) + "\n")
+    except OSError as e:
+        print(f"setup: the answer's mark was not written ({e})", file=sys.stderr)
+    return 0
+
+
 def cmd_profile(args) -> int:
     try:
         defaults, profiles = resolver.load_profiles(os.environ)
@@ -3087,6 +3185,15 @@ def build_parser() -> argparse.ArgumentParser:
     pf = sub.add_parser("profile", help="list the profiles, or show one resolved here")
     pf.add_argument("name", nargs="?")
     pf.set_defaults(func=cmd_profile)
+
+    su = sub.add_parser("setup", help="ask once whether to restart from a written plan in "
+                                       "place of compacting; a yes names frontier in the "
+                                       "user file")
+    sa = su.add_mutually_exclusive_group()
+    sa.add_argument("--yes", action="store_true", help="answer yes: name frontier under "
+                                                        "defaults in the user file")
+    sa.add_argument("--no", action="store_true", help="answer no: write nothing there")
+    su.set_defaults(func=cmd_setup)
 
     se = sub.add_parser("set", help="adjust a setting for this session only")
     se.add_argument("key")
