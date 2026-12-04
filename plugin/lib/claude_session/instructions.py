@@ -285,8 +285,9 @@ def _user_settings(env) -> tuple[Path, dict]:
 
 
 def two_places(env, sections) -> list[str]:
-    """A knob set in two places: the repo's profile sets `effort` or `model`, and the user's
-    settings set it too (design/09 §7.3). Each place is named with its value."""
+    """A knob set in two places to different values: the repo's profile sets `effort` or
+    `model`, and the user's settings set it otherwise (design/09 §7.3). Each place is named with
+    its value; a place that says what the profile says is no disagreement (ux11 R3, n247)."""
     name = ((sections or {}).get("session") or {}).get("profile")
     if not isinstance(name, str):
         return []
@@ -302,11 +303,14 @@ def two_places(env, sections) -> list[str]:
         mine = body.get(knob, defaults.get(knob))
         if mine is None:
             continue
-        theirs = [f"{key} {doc[key]}"] if isinstance(doc.get(key), str) else []
+        theirs = ([f"{key} {doc[key]}"] if isinstance(doc.get(key), str)
+                  and doc[key] != str(mine) else [])
         ms = doc.get("modelSettings") if isinstance(doc.get("modelSettings"), dict) else {}
         per = sorted((m, s["effortLevel"]) for m, s in ms.items()
                      if knob == "effort" and isinstance(s, dict)
                      and isinstance(s.get("effortLevel"), str))
+        if all(v == str(mine) for _, v in per):
+            per = []
         if len(per) == 1:
             theirs.append(f"modelSettings.{per[0][0]}.effortLevel {per[0][1]}")
         elif per:

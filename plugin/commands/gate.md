@@ -2,8 +2,8 @@
 description: "The gate queue: what runs, what waits, the last five done"
 argument-hint: "[--json]"
 allowed-tools: [Bash(agentik-session *)]
+disable-model-invocation: true
 ---
-
 !`agentik-session gate status $ARGUMENTS`
 
 Each job reads as its state, folder name, label, age and `; id <id>` (for `gate wait`): the

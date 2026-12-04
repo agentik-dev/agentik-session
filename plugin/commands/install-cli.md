@@ -2,6 +2,7 @@
 description: "Give the terminal the CLI: freeze this plugin's code and write the launcher"
 argument-hint: "[--prefix DIR] [--force]"
 allowed-tools: [Bash(*/bin/agentik-session install-cli*)]
+disable-model-invocation: true
 ---
 
 !`${CLAUDE_PLUGIN_ROOT}/bin/agentik-session install-cli $ARGUMENTS`

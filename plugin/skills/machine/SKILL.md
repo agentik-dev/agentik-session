@@ -1,6 +1,6 @@
 ---
 name: machine
-description: What the machine has free and what holds its disk. Use when a build is slow, a disk is full, memory is short or an API answers 429, before any fix of your own.
+description: What the machine has free and what fills its disk. Use when a build is slow, disk or memory is short, or an API answers 429, before any fix.
 allowed-tools:
   - Bash(agentik-session machine *)
   - Bash(agentik session machine *)
