@@ -490,10 +490,11 @@ def _closed_ok(c) -> bool:
                          and (c.get("note") is None or isinstance(c["note"], str)))
 
 
-def _text_why_not(ptr: dict, name: str, to: str | None) -> str | None:
+def _text_why_not(ptr: dict, name: str, to: str | None, printed: bool = False) -> str | None:
     """in5t R4: a pointer that holds `form`: a text line's when `form` is TEXT, it holds no
     `from`, `file` or `closes`, its head passes R3 and is its own `str.strip()`, so the head
-    printed is the head stored, and its `to` is the taker's; else the why (lr1 N4)."""
+    printed is the head stored, and its `to` is the taker's (`_whose`, with `printed`); else
+    the why (lr1 N4)."""
     if ptr.get("form") != TEXT or {"from", "file", "closes"} & set(ptr) \
             or not set(TEXT_REQUIRED) <= set(ptr) or not _spelt(ptr):
         return NO_POINTER
@@ -507,8 +508,8 @@ def _text_why_not(ptr: dict, name: str, to: str | None) -> str | None:
     if _text_why(ptr["head"]) is not None or ptr["head"] != ptr["head"].strip() \
             or not _closed_ok(ptr.get("closed")):
         return NO_POINTER
-    if to is not None and not _own(ptr, to):
-        return ELSEWHERE if _whose(ptr, to) is False else WAIT     # F3: a fault waits
+    if to is not None and not _own(ptr, to, printed):
+        return ELSEWHERE if _whose(ptr, to, printed) is False else WAIT   # F3: a fault waits
     return None
 
 
@@ -527,24 +528,26 @@ def _answers(ptr: dict) -> bool | None:
     return None if fault else h is not None and same(h, ptr["to"])
 
 
-def _whose(ptr: dict, t: str) -> bool | None:
+def _whose(ptr: dict, t: str, printed: bool = False) -> bool | None:
     """lr6 R2, review 1's F3: whether checkout `t` is the pointer's own: its `to`, or its `for`,
     spelt as a path, where the map, read now, names `to` as `for`'s answerer (`_answers`), the
     one pointer `_carry` moves into `t`'s box with its bytes as they were written. `for` alone
     widens no check: a `to` the map does not name is another checkout's. None where only the
-    map's fault leaves it unsaid (lr3 A5): it waits."""
+    map's fault leaves it unsaid (lr3 A5): it waits. With `printed` (a printed folder), a `for`
+    spelt as `t` is `t`'s whatever the map now says, judged at its take: no map's fault or
+    dropped or moved row undoes a print (review 2, F1)."""
     if same(ptr["to"], t):
         return True
     f = ptr.get("for")
     if not (isinstance(f, str) and not _bad(f) and os.path.isabs(f)
             and os.path.normpath(f) == f and same(f, t)):
         return False
-    return _answers(ptr)
+    return True if printed else _answers(ptr)
 
 
-def _own(ptr: dict, t: str) -> bool:
+def _own(ptr: dict, t: str, printed: bool = False) -> bool:
     """Whether checkout `t` is the pointer's own (`_whose`); on the map's fault it is not."""
-    return _whose(ptr, t) is True
+    return _whose(ptr, t, printed) is True
 
 
 def _routed_back(ptr) -> bool:
@@ -565,7 +568,7 @@ def _why_not(ptr, name: str, to: str | None, from_checkout: bool = True,
     routed close-back's file unheld (lr3 A5). With `printed`, a routed close-back's file was
     judged at its take and is not asked again: no map's fault or dropped row undoes a print."""
     if isinstance(ptr, dict) and "form" in ptr:          # in5t R4: a text line, or none
-        return _text_why_not(ptr, name, to)
+        return _text_why_not(ptr, name, to, printed)
     if not isinstance(ptr, dict) or not set(REQUIRED) <= set(ptr):
         return NO_POINTER
     for k, t in REQUIRED.items():
@@ -582,8 +585,8 @@ def _why_not(ptr, name: str, to: str | None, from_checkout: bool = True,
         return NO_POINTER
     if not _closed_ok(ptr.get("closed")):
         return NO_POINTER
-    if to is not None and not _own(ptr, to):
-        return ELSEWHERE if _whose(ptr, to) is False else WAIT     # F3: a fault waits
+    if to is not None and not _own(ptr, to, printed):
+        return ELSEWHERE if _whose(ptr, to, printed) is False else WAIT   # F3: a fault waits
     if from_checkout and (top(ptr["from"]) is None or not same(top(ptr["from"]), ptr["from"])):
         return GONE
     bases = (ptr["to"], ptr["from"]) if "closes" in ptr else (ptr["from"],)

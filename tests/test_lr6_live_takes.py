@@ -407,3 +407,49 @@ def test_note1_a_claim_left_in_moving_is_listed_as_waiting(four):
 def test_note2_carry_s_docstring_says_an_opened_line_moves():
     doc = lines._carry.__doc__
     assert "opened" in doc and "marker" in doc and "stays its own" not in doc.split("opened")[0][-40:]
+
+
+# Review 2's F1: a moved line T has printed is T's own whatever the map now says.
+
+def _row_changed(alpha, beta, gamma, delta, row):
+    if row == "dropped":
+        write_map({"answer": (alpha, [delta])})
+    else:                                                   # gamma's row now another's
+        write_map({"answer": (alpha, [delta]), "other": (beta, [gamma])})
+
+
+@pytest.mark.parametrize("row", ["dropped", "moved"])
+def test_r2f1_a_printed_moved_line_closes_back_after_its_row_changes(four, capsys, monkeypatch,
+                                                                       row):
+    alpha, beta, gamma, delta = four
+    lid = send(beta, gamma)                                 # no session: routed to alpha
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", r(gamma))
+    assert lid in ctx(call("UserPromptSubmit", gamma))     # carried and printed
+    _row_changed(alpha, beta, gamma, delta, row)
+    rc, out, err = verb(capsys, "close", lid, "--as", "done")
+    back = out.strip()
+    assert rc == 0 and lines.ID.match(back), err
+    _, ptr = files(beta)[back]
+    assert ptr["to"] == r(beta) and ptr["closes"] == lid
+    assert files(gamma)[lid][0] == "closed"
+
+
+def test_r2f1_a_printed_moved_text_line_closes_after_its_row_is_dropped(four, monkeypatch):
+    alpha, beta, gamma, delta = four
+    lid = lines.send_text(state(), str(gamma), "a word")
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", r(gamma))
+    assert lid in ctx(call("UserPromptSubmit", gamma))
+    _row_changed(alpha, beta, gamma, delta, "dropped")
+    assert lines.close(state(), r(gamma), lid, "done") == (None, "a text line names no sender")
+    assert files(gamma)[lid][0] == "closed"
+
+
+def test_r2f1_an_unprinted_moved_line_is_still_set_aside_when_its_row_is_dropped(four,
+                                                                                  monkeypatch):
+    alpha, beta, gamma, delta = four
+    lid = send(beta, gamma)
+    assert lines._carry(state(), r(gamma)) == 1             # moved, not printed
+    _row_changed(alpha, beta, gamma, delta, "dropped")
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", r(gamma))
+    assert lid not in ctx(call("UserPromptSubmit", gamma))
+    assert files(gamma)[lid][0] == "aside"
