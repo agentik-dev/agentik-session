@@ -700,7 +700,7 @@ HELPER_START = (                        # hw2 H3: SubagentStart's one paragraph;
     "result reaches your coordinator. Start no background shell and no sleep loop. If the "
     "engine moves a call of yours to the background, never wait on it and never kill by a "
     "command's text: stop it with TaskStop and the id it printed if you have that tool, else "
-    "write that id in your hand-back. This overrides a brief that bars the verb. " + HELPER_LAST)
+    "write that id in your hand-back. " + HELPER_LAST)
 HELPER_PARK = (                         # hw4b K2: SubagentStop's block at a park
     "agentik-session: the shell {} of yours still runs, and a helper never ends its turn over "
     "a live shell. Stop it with TaskStop and that id if you have that tool, then hand back; if "
@@ -1517,21 +1517,22 @@ _FM_BOUND = 262144                  # review 1 R4: the whole frontmatter, to 256
 _LIST_BOUND = 4096                  # entries listed per agents folder, and its depth
 _FM_OPEN = re.compile(r"---[ \t\r]*\n")
 _FM_CLOSE = re.compile(r"^---[ \t\r]*$", re.M)
-_FM_KEY = re.compile(r"(name|model)[ \t]*:[ \t]*(.*)")
+_FM_KEY = re.compile(r"(name|model|tools)[ \t]*:[ \t]*(.*)")
 
 
 def _front(path: str, want: str | None = None) -> tuple:
-    """(name, model) of an agent file's frontmatter, None for either it does not state
+    """(name, model, tools) of an agent file's frontmatter, None for any it does not state
+    (`tools` the words of a `tools:` list on its own line, packet ux-answers-hooks R2)
     (review 1 R4): a byte-order mark, blanks after the opening `---` and before a key's
     colon, a byte that is not UTF-8 (replaced); the block up to its closing line, read to
     256 KB, past which it is what was read. The caller opens only a regular file (R3), and
     without blocking, so a FIFO put in its place since answers at once; a file that
-    cannot be read gives (None, None), and so does one whose bytes hold no `want` (it cannot
+    cannot be read gives (None, None, None), and so does one whose bytes hold no `want` (it cannot
     name that type), unparsed. Never raises."""
     try:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
     except (OSError, ValueError):
-        return None, None
+        return None, None, None
     try:
         raw = os.read(fd, 65536)                        # one read for a common file
         if len(raw) == 65536:
@@ -1541,21 +1542,21 @@ def _front(path: str, want: str | None = None) -> tuple:
                     break
                 raw += got
     except OSError:
-        return None, None
+        return None, None, None
     finally:
         os.close(fd)
     if want is not None and want.encode() not in raw:
-        return None, None
+        return None, None, None
     text = raw.decode("utf-8", "replace")
     text = text[1:] if text.startswith("﻿") else text
     m = _FM_OPEN.match(text)
     if not m:
-        return None, None
+        return None, None, None
     body = text[m.end():]
     end = _FM_CLOSE.search(body)
     if end is None and len(raw) < _FM_BOUND:
         return None, None                               # no closing line: no frontmatter
-    name = model = None
+    name = model = tools = None
     for line in body[:end.start() if end else len(body)].splitlines():
         k = _FM_KEY.fullmatch(line.rstrip())
         if k is None:
@@ -1563,16 +1564,18 @@ def _front(path: str, want: str | None = None) -> tuple:
         if k.group(1) == "model" and model is None:     # the first that states one
             got = re.match(r"['\"]?([^'\"\s]+)", k.group(2))
             model = got.group(1) if got else None
+        elif k.group(1) == "tools" and tools is None:  # R2: `Read, Grep` or `[Read, Grep]`
+            tools = tuple(w for w in re.split(r"[\s,\[\]'\"]+", k.group(2)) if w) or None
         elif k.group(1) == "name" and name is None:
             v = k.group(2).strip()
             v = v[1:-1] if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"" else \
                 re.sub(r"\s+#.*$", "", v)
             name = v or None
-    return name, model
+    return name, model, tools
 
 
 def _scan(folder: Path, nested: bool, want: str) -> list:
-    """[(type, stem, model)] for each regular `*.md` in an agents folder: the type its
+    """[(type, stem, model, tools)] for each regular `*.md` in an agents folder: the type its
     frontmatter `name:`, else the file's stem, a plugin's subfolders its namespace
     (`team:drafter`, review 1 R1); at most `_LIST_BOUND` entries and that depth. A file
     whose stem is not `want` is parsed only when its bytes hold `want`."""
@@ -1596,8 +1599,9 @@ def _scan(folder: Path, nested: bool, want: str) -> list:
             except OSError:
                 continue
             stem = e.name[:-3]
-            name, model = _front(e.path, None if stem.casefold() == want.casefold() else want)
-            out.append((":".join(ns + (name or stem,)), ":".join(ns + (stem,)), model))
+            name, model, tools = _front(e.path,
+                                        None if stem.casefold() == want.casefold() else want)
+            out.append((":".join(ns + (name or stem,)), ":".join(ns + (stem,)), model, tools))
     return out
 
 
@@ -1640,12 +1644,19 @@ def _agent_model(ti: dict, payload: dict, env) -> str | None:
     last. When no file claims it, a file of its name that claims another counts (a call
     for such a type fails in Claude Code, so refusing it costs nothing). None when none
     is found or it names no model; never raises on a read."""
-    name = ti.get("subagent_type")
+    hits = _agent_hits(ti.get("subagent_type"), payload, env)
+    models = [g[2] for g in hits if g[2]]
+    return min(models, key=_rank) if models else None
+
+
+def _agent_hits(name, payload: dict, env) -> list:
+    """The agent files that claim the type `name`, found as `_agent_model` says: the scan's
+    tuples of the first group and column that hold one, [] where none does."""
     if not isinstance(name, str):
-        return None
+        return []
     parts = name.split(":")
     if len(parts) > 10 or not all(_TYPE_PART.fullmatch(p) for p in parts):
-        return None
+        return []
     user = Path(env.get("CLAUDE_CONFIG_DIR") or Path(env.get("HOME") or Path.home()) / ".claude")
     if len(parts) > 1:
         plugins = _load_json(user / "plugins" / "installed_plugins.json").get("plugins")
@@ -1667,9 +1678,8 @@ def _agent_model(ti: dict, payload: dict, env) -> str | None:
             hits = [g for g in group if (g[0] == want if col == 0 else
                                          g[1].casefold() == want.casefold())]
             if hits:
-                models = [g[2] for g in hits if g[2]]
-                return min(models, key=_rank) if models else None
-    return None
+                return hits
+    return []
 
 
 def _role_rule(payload: dict, env) -> tuple:
@@ -1798,6 +1808,27 @@ def _agent_is(payload: dict, name: str) -> bool:
     kind = payload.get("agent_type")
     return bool(payload.get("agent_id")) and isinstance(kind, str) and \
         kind.rsplit(":", 1)[-1] == name
+
+
+READ_ONLY_TYPES = ("Explore", "Plan")    # ux-answers-hooks R2: built-ins, no file to read
+
+
+def _read_only(payload: dict, env) -> bool:
+    """Packet ux-answers-hooks R2: a helper type that queues nothing, so SubagentStart says no
+    paragraph: a built-in of READ_ONLY_TYPES, or a type whose every agent file states a `tools:`
+    list on its line with no `Bash` entry. A type with no file, a file with no such list, or
+    any fault: False, the paragraph as before."""
+    kind = payload.get("agent_type")
+    if not isinstance(kind, str) or not kind:
+        return False
+    if kind in READ_ONLY_TYPES:
+        return True
+    try:
+        hits = _agent_hits(kind, payload, env)
+    except Exception:                                   # noqa: BLE001  (the paragraph holds)
+        return False
+    return bool(hits) and all(
+        g[3] and not any(w == "Bash" or w.startswith("Bash(") for w in g[3]) for g in hits)
 
 
 def _helper_start(payload: dict) -> str:
@@ -4147,10 +4178,14 @@ def instructions_loaded(payload: dict, env=None) -> dict:
 def subagent_start(payload: dict, env=None) -> dict:
     """Packet hw2-helper-rules H3: under the session's `helpers.wait` of `say` or `refuse`, the
     rule as the helper's `additionalContext` and nothing else; {} under `allow` and on any fault,
-    which dispatch prints as nothing (QUIET_PASS). It writes nothing."""
+    which dispatch prints as nothing (QUIET_PASS), and for a read-only type (ux-answers-hooks R2).
+    It writes nothing."""
+    env = os.environ if env is None else env
     try:
-        if _helper_wait_value(payload, os.environ if env is None else env) == "allow":
+        if _helper_wait_value(payload, env) == "allow":
             return {}
+        if not any(_agent_is(payload, n) for n in HELPER_CLOSING) and _read_only(payload, env):
+            return {}                                   # ux-answers-hooks R2: it queues nothing
     except Exception:                                   # noqa: BLE001  (H3: a fault is silent)
         return {}
     return {"hookSpecificOutput": {"hookEventName": "SubagentStart",

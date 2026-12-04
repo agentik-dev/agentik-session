@@ -128,3 +128,56 @@ def test_r1_rules_says_which_is_in_force_and_why(tmp_path):
     (Path(os.environ["HOME"]) / ".claude" / "agentik" / "profiles.yaml").unlink()
     text = rules.render(_resolve(tmp_path, "frontier"))
     assert "house rules: on (the default; the user file's defaults.house_rules: off turns" in text
+
+
+# ---- R2: a brief outranks the paragraph; a read-only type gets none -------------------------
+
+def _refuse():
+    d = hooks._session_dir(SID, os.environ)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "resolved.json").write_text(json.dumps({"session": {"helpers": {"wait": "refuse"}}}))
+
+
+def _start(kind, cwd=None):
+    payload = {"session_id": SID, "agent_id": "agent-uxah-1", "agent_type": kind,
+               "hook_event_name": "SubagentStart"}
+    if cwd is not None:
+        payload["cwd"] = str(cwd)
+    out = hooks.subagent_start(payload, dict(os.environ))
+    return (out.get("hookSpecificOutput") or {}).get("additionalContext")
+
+
+def _agent(tmp_path, name, front):
+    (tmp_path / ".git").mkdir(exist_ok=True)
+    d = tmp_path / ".claude" / "agents"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{name}.md").write_text(f"---\nname: {name}\n{front}---\nA helper.\n")
+
+
+@pytest.mark.parametrize("kind", ["relay:builder", "general-purpose"])
+def test_r2_a_builder_type_gets_the_paragraph_without_the_override(kind):
+    _refuse()
+    ctx = _start(kind)
+    assert ctx and ctx.startswith("agentik-session: you are a helper, and a helper never waits.")
+    assert "overrides a brief" not in ctx and "bars the verb" not in ctx
+    assert "overrides" not in hooks.HELPER_START
+
+
+@pytest.mark.parametrize("kind", ["Explore", "Plan"])
+def test_r2_a_read_only_built_in_type_gets_none(kind):
+    _refuse()
+    assert _start(kind) is None
+
+
+def test_r2_an_agent_file_with_no_bash_gets_none(tmp_path):
+    _refuse()
+    _agent(tmp_path, "reader", "tools: Read, Grep, Glob\n")
+    assert _start("reader", tmp_path) is None
+
+
+@pytest.mark.parametrize("front", ["tools: Read, Bash, Grep\n", "tools: [Read, Bash(git:*)]\n",
+                                   "model: opus\n", "tools:\n  - Read\n"])
+def test_r2_an_agent_file_with_bash_or_no_list_on_one_line_gets_it(tmp_path, front):
+    _refuse()
+    _agent(tmp_path, "worker", front)
+    assert _start("worker", tmp_path)
