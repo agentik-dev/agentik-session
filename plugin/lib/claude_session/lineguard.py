@@ -562,7 +562,11 @@ def _in_place(raw: str, keep: set):
 
 def _rewrite(raw: str, keep: set):
     """ux2 R1, fix F7: a word rewritten with its variables guarded: a word of plain letters and
-    variables alone double-quoted whole (`"${S:?}/x"`), any other in place (`_in_place`)."""
+    variables alone double-quoted whole (`"${S:?}/x"`), any other in place (`_in_place`).
+    Review 3 F2: a word that starts with a `~` but no tilde prefix `_dq` keeps (`~$S`, `~"$S"`)
+    gives None, the generic example, since zsh expands `~$S` and a quoted one would not."""
+    if raw.startswith("~") and not _TILDE.match(raw):
+        return None
     rest = _REF.sub("", raw)
     if not rest or _PLAIN.match(rest):
         return _guard(raw, keep)

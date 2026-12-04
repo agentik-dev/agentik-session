@@ -445,3 +445,15 @@ def test_review3_f1_r5_s_folder_starts_with_a_word_character(box):
                  "mkdir 0n && cd 0n && git init"):
         _passed(box, line, box.a / "sub")
 
+
+# review 3 F2: under zsh `~$S` expands the name, then the tilde; a quoted rewrite would name a
+# literal relative folder, so a `~` with no `~prefix/` gets the generic example
+REVIEW3_TILDE = ["rm -rf ~$S/x", "rm -rf ~${S}/x", "rm -rf ~$S", 'rm -rf ~"$S"/x', "rm -rf ~$S/*.log"]
+
+
+def test_review3_f2_a_tilde_before_a_variable_gets_the_generic_example(box):
+    for line in REVIEW3_TILDE:
+        reason = _refused(box, line, box.p)
+        assert 'rm -rf "${T:?}"' in reason and "~" not in reason.split("Write", 1)[-1], (line, reason)
+    reason = _refused(box, "cd ~$S/x && git init", box.a)
+    assert "git -C <folder> init" in reason, reason
