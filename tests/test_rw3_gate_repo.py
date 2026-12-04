@@ -248,7 +248,8 @@ def test_rw3_8_running_and_queued_of_the_path_first(root, tree):
     put(root, 1, tree["wt"])
     rc, full, _ = run_cli("gate", "status")
     assert rc == 0
-    today = {x.split()[1]: x for x in full.splitlines() if x.split()[0] in ("running", "queued")}
+    today = {x.rsplit("; id ", 1)[1]: x for x in full.splitlines()      # ux10 R3: the id last
+             if x.split()[0] in ("running", "queued")}
     rc, out, _ = run_cli("gate", "status", "--repo", tree["wt"])
     lines = out.splitlines()
     assert rc == 0 and lines[:2] == [today[run_w], today[q_w]]
@@ -295,12 +296,11 @@ def test_rw3_10_without_the_flag_the_pins_bytes(root, tree):
     gate.entry_dir(root, gid(8)).mkdir()                                         # no result
     rc, out, _ = run_cli("gate", "status")
     w, b = tree["wt"], tree["basket"]
-    assert (rc, out) == (0, f"done {gid(7)} {w} exit 7 7 min\n"
-                            f"done {gid(4)} {b} exit 4 4 min\n"
-                            f"done {gid(3)} {w} exit 3 3 min\n"
-                            f"done {gid(2)} {b} exit 2 2 min\n"
-                            f"done {gid(1)} {w} exit 1 1 min\n"
-                            "runner: none\n")
+    lines = out.splitlines()                          # ux10 R3: in words, the id last
+    assert rc == 0 and lines[-1] == "runner: none"
+    assert [(x.split(", ")[:2], x.rsplit("; id ", 1)[1]) for x in lines[:-1]] == [
+        ([f"red {n} {os.path.basename(w if n % 2 else b)}", f"took {n} min"], gid(n))
+        for n in (7, 4, 3, 2, 1)]
     rc, out, _ = run_cli("gate", "status", "--repo", w)
     assert (rc, out.splitlines()) == (0, [
         f"done {gid(7)} {w} exit 7 7.0 min head {sha(7)[:7]} dirty 7",

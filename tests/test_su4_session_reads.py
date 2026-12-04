@@ -5,6 +5,7 @@ test_unattended's stub, and the repos (`crate`, `my crate`) and sessions are mad
 import io
 import json
 import os
+import re
 import shlex
 import subprocess
 import time
@@ -65,10 +66,11 @@ def gate_state(root, repo):
     return plan
 
 
-GATE_TEXT = ("running 20261114-120000-1 {crate} since {run} l1\n"      # the pin's bytes, from
-             "queued 20261114-120000-2 {crate} position 1 waits on key crate\n"   # a run at 95da908
-             "queued 20261114-120000-3 {crate} position 2 waits on key crate\n"
-             "runner: pid {pid} since {since}\n")
+AGE = r"(, for \d+[smhd])?"     # ux10 R3: the lines in words, an age and the id last
+GATE_TEXT = (rf"running crate l1{AGE}; id 20261114-120000-1\n"
+             rf"queued crate l2, position 1, waits on key crate{AGE}; id 20261114-120000-2\n"
+             rf"queued crate l3, position 2, waits on key crate{AGE}; id 20261114-120000-3\n"
+             r"runner: pid {pid} since {since}\n")
 
 
 @pytest.fixture
@@ -99,8 +101,8 @@ def test_su4_2_gate_text_is_the_pins(root, crate):
     gate_state(root, crate)
     rc, out, _ = run_cli("gate", "status")
     assert rc == 0
-    assert out == GATE_TEXT.format(crate=crate, run=hm(T0 - 100), pid=os.getpid(),
-                                   since=hm(T0 - 1000))
+    assert re.fullmatch(GATE_TEXT.replace("{pid}", str(os.getpid())).replace(
+        "{since}", re.escape(hm(T0 - 1000))), out), out
 
 
 def put(root, n, repo):

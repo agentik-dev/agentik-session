@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from claude_session import cli, gate, resolver
-from test_gate import T0, World
+from test_gate import T0, World, job_line
 
 ROOT = Path(__file__).resolve().parents[1]
 SHA = "a" * 40
@@ -128,8 +128,8 @@ def test_fw2_est_is_the_median_of_the_keys_last_five_greens(w, tmp_path, monkeyp
         plant(w.root, n, seconds=float(s), key=k, command=q["command"])
     assert gate.estimates(w.root) == {}                         # two greens: none
     st = gate.status(w.root, T0, fx=w.fx())
-    assert gate.entry_estimates(w.root) == {} and gate.status_lines(st, {})[0] == (
-        f"queued {q['id']} {q['repo']} position 1")
+    assert gate.entry_estimates(w.root) == {} and job_line(
+        "queued", q, ", position 1").match(gate.status_lines(st, {})[0])
     for n, s in enumerate((150, 140, 160), 3):
         plant(w.root, n, seconds=float(s), key=k, command=q["command"])
     plant(w.root, 6, exit=1, seconds=1000.0, key=k, command=q["command"])             # a red is not counted
@@ -139,9 +139,9 @@ def test_fw2_est_is_the_median_of_the_keys_last_five_greens(w, tmp_path, monkeyp
     assert gate.estimates(w.root) == {k: 144.0}
     est = gate.entry_estimates(w.root)
     assert est == {q["id"]: 144.0}
-    assert gate.status_lines(st, est)[0] == (
-        f"queued {q['id']} {q['repo']} position 1; est 2.4 min")
-    assert gate.status_lines(st)[0] == f"queued {q['id']} {q['repo']} position 1"
+    assert job_line("queued", q, ", position 1", "; est 2.4 min").match(
+        gate.status_lines(st, est)[0])
+    assert job_line("queued", q, ", position 1").match(gate.status_lines(st)[0])
     plant(w.root, 20, seconds=600.0, key=k, command=q["command"])                     # a sixth: the oldest leaves
     assert gate.estimates(w.root) == {k: 150.0}
     assert gate.est_text(144.0) == "2.4" and gate.est_text(322.3) == "5.4"
@@ -164,15 +164,15 @@ def test_fw2_status_keeps_its_shape_and_the_cli_adds_est(w, state):
     assert list(st) == ["running", "queued", "done", "runner"]
     assert list(st["running"][0]) == ["id", "repo", "label", "since", "seconds", "caller",
                                       "queued"]       # packet su4, R1: the entry's two
-    assert gate.status_lines(st, gate.entry_estimates(w.root))[0].endswith(
-        " land s38; est 2.0 min")
+    assert job_line("running", q, "", "; est 2.0 min").match(
+        gate.status_lines(st, gate.entry_estimates(w.root))[0])
     e = gate.enqueue(state, str(w.repo), ["a"], {}, [], 60, "", None, T0)
     for n in range(1, 4):
         plant(state, 50 + n, seconds=120.0, key=e["key"], command=e["command"])
     rc, out, _ = run("gate", "status", "--json")
     assert rc == 0 and json.loads(out)["est"] == {e["id"]: 120.0}
     rc, out, _ = run("gate", "status")
-    assert out.splitlines()[0].endswith("position 1; est 2.0 min")
+    assert job_line("queued", e, ", position 1", "; est 2.0 min").match(out.splitlines()[0])
 
 
 def test_fw2_run_says_est_on_stderr(state, tmp_path):

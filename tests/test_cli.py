@@ -710,7 +710,8 @@ def test_gate_run_wait_status_in_process(tmp_path, monkeypatch):
     assert out.strip() == (f"queued {gid} position 1 repo {os.path.realpath(tmp_path)} caller "
                            f"none; result {root / 'gate' / gid / 'result.json'}")
     rc, out, _ = run("gate", "status")
-    assert rc == 0 and out.splitlines()[0].startswith(f"queued {gid} ")
+    assert rc == 0 and out.splitlines()[0].startswith("queued ") and \
+        out.splitlines()[0].endswith(f"; id {gid}")                     # ux10 R3: the id last
     assert out.splitlines()[-1] == "runner: none"
     assert gate.serve(root, gate.Fx(idle=0, poll=0.01, grace=0.01)) == 0
     rc, out, _ = run("gate", "wait", gid)

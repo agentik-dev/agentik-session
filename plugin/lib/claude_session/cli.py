@@ -2627,7 +2627,7 @@ def cmd_gate(args) -> int:
                          largest=_disk_largest(env, root))      # hw6 fix 1, F1 and F4
         est = gate.entry_estimates(root)
         print(json.dumps(plug.envelope("gate", {**st, "est": est}), indent=2) if args.json
-              else "\n".join(gate.status_lines(st, est)))
+              else "\n".join(gate.status_lines(st, est, root=root)))
         return 0
     command = list(args.command)
     if command[:1] == ["--"]:

@@ -160,7 +160,7 @@ def _queue(root):
     return {"running": [{"id": IDS["run"], "repo": "/tmp/x/agentik-widget/", "label": "row-a",
                          "since": NOW - 180, "seconds": 180.0, "caller": None, "queued": None}],
             "queued": [{"id": IDS["queue"], "repo": "/tmp/x/agentik-gadget", "position": 1,
-                        "lock": None, "label": "row-b", "key": "k", "wait": "waits on lock /l",
+                        "lock": None, "label": "row-b", "key": "k", "wait": "lock /l",
                         "caller": None, "queued": NOW - 300}],
             "done": done, "runner": {"pid": 4242, "since": NOW - 3600}}
 
