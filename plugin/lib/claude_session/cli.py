@@ -2106,8 +2106,38 @@ def run_args(cwd, env, claude_args) -> list:
     return profile_flags(s.get("model"), s.get("effort"), claude_args) + list(claude_args)
 
 
-NO_SETUP = ("no agentik setup here (no history/sittings/ in a git repo); make one with: "
-            'agentik session charter open "<goal>"')
+# Packet ux3-run-starter R2 (entry 10): what `run` under starter says in place of akt-run
+# R2's refusal: the profile, and the two lines that turn the restart loop on.
+STARTER_WARNING = ("warning: the profile is starter, which never restarts: this chain ends "
+                   "with its first sitting; to turn the restart loop on: agentik session setup")
+
+
+def starter_lines(env) -> list:
+    """R2: `run`'s words under starter, the setup line and the user-file line last."""
+    return [f"{RUN}: the profile here is starter, which never restarts; to restart from a "
+            "written plan instead of compacting, run the first line below, or write the "
+            "second in the user file:",
+            "  agentik session setup",
+            f"  {resolver._user_file(env)}: defaults: {{profile: {resolver.FULL_PROFILE}}}"]
+
+
+def run_starter(cwd, env) -> bool:
+    """R2: whether `run` here is under starter: a layer (or `--profile`, or the launch's
+    variable) names `starter`, or none names a profile and the folder is no agentik setup
+    (a set-up folder keeps st1 C4: its chain runs frontier)."""
+    from . import chain
+    prof = env.get("CLAUDE_SESSION_PROFILE") or None
+    try:
+        as_chain = resolver.resolve(cwd, chain._GUARD_SESSION, env, profile=prof, overlay={},
+                                    chain=True).provider["profile"]
+        alone = resolver.resolve(cwd, chain._GUARD_SESSION, env, profile=prof, overlay={},
+                                 chain=False).provider["profile"]
+    except resolver.ResolveError as e:
+        _die(f"{RUN}: {e}", 2)
+    if as_chain == resolver.DEFAULT_PROFILE:
+        return True
+    return (as_chain == resolver.FULL_PROFILE and alone == resolver.DEFAULT_PROFILE
+            and not agentik_setup(cwd))
 
 
 def agentik_setup(cwd) -> bool:
@@ -2193,12 +2223,14 @@ def cmd_run(args, extra_env=None) -> int:
              if getattr(args, k, None) is not None}       # nw6b: hold_max has no flag
     dry = getattr(args, "dry_run", False)
     cwd = os.getcwd()
+    starter = run_starter(cwd, env)                    # packet ux3-run-starter R2
     given, defaulted, swallow = run_defaults(cwd, env, args.claude_args)
     why = chain.refusal(given, env, where=False)       # the arguments' own refusals first
     if why:
         _die(f"{RUN}: {why}", 2)
-    if defaulted and not agentik_setup(cwd):           # packet akt-run R2, R2a
-        _die(f"{RUN}: {NO_SETUP}", 2)
+    if defaulted and starter:           # R2: in place of akt-run R2's refusal, `-n` alike
+        print("\n".join(starter_lines(env)), file=sys.stderr)
+        return 2
     if not dry and not chain.on_tty():
         _die(f"{RUN}: stdin or stdout is not a terminal; run akt at a terminal", 2)
     why = chain.refusal(given, env, where=not dry)
@@ -2212,7 +2244,7 @@ def cmd_run(args, extra_env=None) -> int:
         chain.guards(cwd, env, flags)
     except resolver.ResolveError as e:
         _die(f"{RUN}: {e}", 2)
-    warnings = []
+    warnings = [STARTER_WARNING] if starter else []    # R2: said once, at the chain's start
     if swallow is not None:             # mt1 R7: refused (S31 warned): each restart would idle
         why = (f", since {swallow} takes every argument after it as its value; write "
                f"{swallow}=<value>, or" if swallow else ";")

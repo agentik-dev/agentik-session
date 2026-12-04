@@ -590,11 +590,12 @@ def test_s20a_long_loop_warns(fake, monkeypatch):
     monkeypatch.setattr(C(), "on_tty", lambda: True)
     rc, _, err = _cli("run", "--chain", "c1", "--", "--model", "m", "/loop 3h check in")
     assert rc == 0 and len(fake.starts()) == 1
-    warned = [l for l in err.splitlines() if l.startswith("warning:")]
+    # ux3 R2: the fake's folder is no agentik setup, so its chain also warns of starter
+    warned = [l for l in err.splitlines() if l.startswith("warning:") and "starter" not in l]
     assert len(warned) == 1 and "60" in warned[0]
     rc, _, err = _cli("run", "--chain", "c1", "--", "--model", "m", "/loop 45m check in")
     assert rc == 0 and len(fake.starts()) == 2
-    assert not [l for l in err.splitlines() if l.startswith("warning:")]
+    assert not [l for l in err.splitlines() if l.startswith("warning:") and "starter" not in l]
 
 
 # ---- S31: a chain started with no first prompt restarts idle (NICE, the observer) -----
@@ -619,7 +620,7 @@ def test_s31_no_prompt_is_refused(fake, monkeypatch):
     rc, _, err = _cli("run", "--chain", "c1", "--floor", "0", "--settle", "0", "--",
                       "--model", "m")
     assert rc == 2 and fake.starts() == [], err
-    assert "no agentik setup here" in err and len(err.splitlines()) == 1
+    assert "the profile here is starter" in err and len(err.splitlines()) == 3   # ux3 R2
     rc, _, err = _cli("run", "--chain", "c1", "--", "--model", "m", "--add-dir", "/x")
     assert rc == 2 and fake.starts() == [], err      # an added prompt would be a value
     assert 'akt "<first prompt>"' in err and len(err.splitlines()) == 1
