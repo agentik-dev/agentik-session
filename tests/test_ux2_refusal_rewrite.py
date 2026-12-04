@@ -129,3 +129,23 @@ def test_r4_a_variable_the_line_set_to_a_fixed_value_passes(box):
     for line in R4_REFUSED:
         reason = _refused(box, line, box.p)
         assert '`rm -rf "${S:?}/old"`' in reason, (line, reason)
+
+
+R5_PASSED = ["mkdir new && cd new && git init", 'mkdir -p "$T/x" && cd "$T/x" && git init',
+             "mkdir -p new/ && cd new && git init -q"]
+R5_REFUSED = [("cd elsewhere && git init", "elsewhere"),
+              ("mkdir new && cd other && git init", "other"),
+              ("mkdir new && cd new && cd .. && git init", ".."),
+              ("(mkdir new && cd new) && git init", "new"),
+              ("mkdir new | cd new && git init", "new"),
+              ("cd new && mkdir new && git init", "new")]
+
+
+def test_r5_a_cd_into_a_folder_the_line_made_is_trusted_for_git_init(box):
+    for line in R5_PASSED:
+        _passed(box, line, box.a)
+    for line, word in R5_REFUSED:
+        reason = _refused(box, line, box.a)
+        assert f'`git -C "{word}" init -q`' in reason, (line, reason)
+    reason = _refused(box, "mkdir new && cd new && git config user.name x", box.a)
+    assert "identity rule" in reason, reason

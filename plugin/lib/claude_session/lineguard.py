@@ -326,17 +326,28 @@ def _cd_word(d):
     return ops[0] if len(ops) == 1 and ops[0] != "-" else None
 
 
+def _made(word: str, j: int, c, ctx) -> bool:
+    """ux2 R5 (entry 11 as amended): an earlier `mkdir` of the line, at the level, made the
+    folder `word`, on a line with no subshell, pipe, backtick or background job."""
+    if _SCOPED.search(ctx.command):
+        return False
+    w = word.rstrip("/") or word
+    return any(d.level == c.level and d.name == "mkdir"
+               and any((a.rstrip("/") or a) == w for a in d.args if not a.startswith("-"))
+               for d in ctx.cmds[:j])
 
 
 def _init(c, k, ctx, cell):
     """R9: `git init` or `git init-db`, aimed nowhere else, while the shell stands in a
-    checkout. A `cd` in the line is not trusted;
+    checkout. A `cd` in the line is not trusted, but one into a folder the line made (ux2 R5);
     the refusal holds `git -C "<the cd's word>" init -q` (ux2 R3)."""
     g = _git(c)
     if g is None or g[1] not in ("init", "init-db") or _elsewhere(c, g[0]):
         return None
     move = _last_move(c, k, ctx)
     word = _cd_word(move[1]) if move else None
+    if word is not None and _made(word, move[0], c, ctx):
+        return None
     if word is not None:
         rest = [_shown(w) for w in g[2] if w not in ("-q", "--quiet")]
         ctx.fix = " ".join([f"git -C {_dq(word)} init -q", *rest])
