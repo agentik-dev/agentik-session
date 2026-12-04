@@ -70,6 +70,7 @@ from . import gate, records
 
 DIR = "lines"
 TAKEN, AGAIN, CLOSING, CLOSED, ASIDE = "taken", "again", "closing", "closed", "aside"
+MOVING = "moving"                           # lr6 R2: an answerer's claim of a line `_carry` moves
 PRINTED = (TAKEN, AGAIN, CLOSED)            # lr3 A5: past the take's check, or closed by hand
 OPEN = ("", TAKEN, AGAIN)                   # the folders of a pointer not closed, in its order
 OPENED = ".opened"                          # lr3 A3: a marker's suffix, `<box>/<id>.opened`
@@ -497,7 +498,7 @@ def _text_why_not(ptr: dict, name: str, to: str | None) -> str | None:
     if _text_why(ptr["head"]) is not None or ptr["head"] != ptr["head"].strip() \
             or not _closed_ok(ptr.get("closed")):
         return NO_POINTER
-    if to is not None and not same(ptr["to"], to):
+    if to is not None and not _own(ptr, to):
         return ELSEWHERE
     return None
 
@@ -515,6 +516,14 @@ def _answers(ptr: dict) -> bool | None:
     A5), which names none."""
     h, fault = _answerer(ptr["for"])
     return None if fault else h is not None and same(h, ptr["to"])
+
+
+def _own(ptr: dict, t: str) -> bool:
+    """lr6 R2: whether checkout `t` is the pointer's own: its `to`, or its `for`, spelt as a path,
+    which `_carry` moved into `t`'s box with its bytes as they were written."""
+    f = ptr.get("for")
+    return same(ptr["to"], t) or (isinstance(f, str) and not _bad(f) and os.path.isabs(f)
+                                  and os.path.normpath(f) == f and same(f, t))
 
 
 def _routed_back(ptr) -> bool:
@@ -552,7 +561,7 @@ def _why_not(ptr, name: str, to: str | None, from_checkout: bool = True,
         return NO_POINTER
     if not _closed_ok(ptr.get("closed")):
         return NO_POINTER
-    if to is not None and not same(ptr["to"], to):
+    if to is not None and not _own(ptr, to):
         return ELSEWHERE
     if from_checkout and (top(ptr["from"]) is None or not same(top(ptr["from"]), ptr["from"])):
         return GONE
@@ -635,7 +644,7 @@ def taker(payload: dict, env) -> str | None:
     """R3: the checkout a session takes for, or None: a helper (`agent_id`,
     `CLAUDE_SESSION_HELPER=1`), a `claude -p` or SDK child (`CHILD_ENTRYPOINTS`), a project
     directory that is no checkout's top or is a worktree, a checkout the map answers for (lr2
-    A3). `CLAUDE_PROJECT_DIR` first, which a `cd` does not move; the payload's `cwd` only where
+    A3, until lr6 R2: a mapped one takes its own). `CLAUDE_PROJECT_DIR` first, which a `cd` does not move; the payload's `cwd` only where
     it is unset."""
     if payload.get("agent_id") or env.get("CLAUDE_SESSION_HELPER") == "1" \
             or env.get("CLAUDE_CODE_ENTRYPOINT") in CHILD_ENTRYPOINTS:
@@ -643,10 +652,7 @@ def taker(payload: dict, env) -> str | None:
     pd = env.get("CLAUDE_PROJECT_DIR") or payload.get("cwd")
     if not isinstance(pd, str) or not os.path.isabs(pd):
         return None
-    t = top(pd)
-    if t is not None and _answerer(t)[0] is not None:
-        return None                         # lr2 A3: a repo in the map takes no line
-    return t
+    return top(pd)                          # lr6 R2: a repo in the map takes its own too
 
 
 def _oldest(d: Path, refused=None) -> list[Path]:
@@ -693,6 +699,7 @@ def take(root, payload: dict, env, start: bool = False) -> str | None:
     t = taker(payload, env)
     if t is None:
         return None
+    _carry(root, t)                         # lr6 R2: its lines from its answerer's box first
     b = box(root, t)
     if not b.is_dir():
         return None
@@ -724,6 +731,75 @@ def take(root, payload: dict, env, start: bool = False) -> str | None:
             if aside >= ASIDE_MOST:
                 return None
     return None
+
+
+def _for(ptr, name: str, t: str) -> bool:
+    """lr6 R2: a pointer of the file named `name` that `_carry` moves to `t`: well named, not
+    closed, its `for` spelt as `t`'s path."""
+    f = ptr.get("for") if isinstance(ptr, dict) else None
+    return ID.match(name) is not None and ptr.get("id") == name and "closed" not in ptr \
+        and isinstance(f, str) and not _bad(f) and os.path.isabs(f) \
+        and os.path.normpath(f) == f and same(f, t)
+
+
+def _link(src: Path, dest: Path) -> bool:
+    """`src` linked at `dest`, never over a file there, and `src` unlinked; False where the
+    link failed and `src` stays."""
+    try:
+        os.link(src, dest)
+    except OSError:
+        return False
+    try:
+        os.unlink(src)
+    except OSError:
+        pass
+    return True
+
+
+def _land(claim: Path, hb: Path, tb: Path, t: str) -> int:
+    """lr6 R2: one claim in the answerer's `moving/` linked into `t`'s box, its `opened` marker
+    with it; 1 where it moved. A claim whose id `t`'s box holds as another file, or any failed
+    link, goes back to the answerer's waiting folder; one already linked there is dropped."""
+    if not _for(_load(claim), claim.stem, t):
+        return 0                            # no claim of `_carry`'s: left as it is
+    _mkdir(tb)
+    dest = tb / claim.name
+    if _link(claim, dest):
+        _link(hb / f"{claim.stem}{OPENED}", tb / f"{claim.stem}{OPENED}")
+        return 1
+    try:
+        if os.path.samefile(claim, dest):   # a cut move had linked it
+            os.unlink(claim)
+            return 0
+    except OSError:
+        pass
+    _link(claim, hb / claim.name)           # back where it waited, never over another
+    return 0
+
+
+def _carry(root, t: str) -> int:
+    """lr6 R2: the pointers waiting in the box of `t`'s answerer by the map whose `for` is `t`,
+    moved into `t`'s own box, oldest first; the count moved. Each is claimed by a rename into the
+    answerer's `moving/`, so its take cannot print it meanwhile, then linked into `t`'s box by a
+    link that never overwrites (`_land`); a claim a cut move left is landed first. Its bytes are
+    never rewritten: `to` stays the answerer's, and `_own` reads it as `t`'s. One taken, opened
+    or closed by the answerer stays its own. Never raises."""
+    try:
+        h, fault = _answerer(t)
+        if h is None or fault or same(h, t):
+            return 0
+        hb, tb, n = box(root, h), box(root, t), 0
+        for p in _oldest(hb / MOVING):
+            n += _land(p, hb, tb, t)
+        for p in _oldest(hb):
+            if not _for(_load(p), p.stem, t):
+                continue
+            claim = _move(p, hb / MOVING)
+            if claim is not None:
+                n += _land(claim, hb, tb, t)
+        return n
+    except (OSError, ValueError):
+        return 0
 
 
 def _take_why(p: Path, ptr, t: str | None) -> str | None:
@@ -786,7 +862,7 @@ def mark_opened(root, lid: str, here: str | None, by=None) -> None:
         for f in OPEN:
             p = (b / f if f else b) / f"{lid}.json"
             ptr = _load(p)
-            if _withheld(root, f, p, ptr) or "closed" in ptr or not same(ptr["to"], here) \
+            if _withheld(root, f, p, ptr) or "closed" in ptr or not _own(ptr, here) \
                     or (by and ptr.get("by") == by):
                 continue
             os.close(os.open(_mark(p, f), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
@@ -858,8 +934,11 @@ def listing(root, t: str) -> dict:
 def _aside_why(root, f: str, p: Path, ptr) -> str:
     """lr3 A3: a set-aside pointer's why, the take's question asked again of its own box."""
     why = _take_why(p, ptr, None)
+    where = p.parent.parent if f else p.parent
     if isinstance(ptr, dict) and why not in (NO_POINTER, TOO_LONG) \
-            and box(root, ptr["to"]) != (p.parent.parent if f else p.parent):
+            and box(root, ptr["to"]) != where \
+            and not ("for" in ptr and _spelt(ptr)
+                     and box(root, ptr["for"]) == where):      # lr6 R2: moved to its `for`
         return ELSEWHERE
     return why if why in WHYS else "a take would not set it aside now"
 
@@ -914,7 +993,7 @@ def open_here(root, t: str, sid=None, now=None) -> dict:
                 continue
             if f == ASIDE:
                 aside += 1
-            elif _request(ptr, p.stem) and same(ptr["to"], t):
+            elif _request(ptr, p.stem) and _own(ptr, t):
                 n += 1
                 at = _sent_at(p, ptr, now)
                 age = None if at is None else max(0.0, now - at)

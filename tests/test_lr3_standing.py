@@ -219,7 +219,7 @@ def test_a1_the_process_is_the_nearest_claude_ancestor():
 def test_a1_no_record_of_a_session_that_is_no_taker(three, mine, tmp_path, monkeypatch):
     alpha, beta, gamma = three
     wt = worktree(tmp_path, alpha, "row")
-    for co, env, extra in ((gamma, {}, {}), (wt, {}, {}), (alpha, {}, {"agent_id": "a1"}),
+    for co, env, extra in ((wt, {}, {}), (alpha, {}, {"agent_id": "a1"}),   # lr6: gamma takes
                            (alpha, {"CLAUDE_SESSION_HELPER": "1"}, {}),
                            (alpha, {"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}, {})):
         with monkeypatch.context() as mp:
@@ -237,7 +237,7 @@ def test_a1_no_record_where_the_process_is_not_found(two, monkeypatch):
     assert not rec_file(two[0]).exists()
 
 
-def test_a1_a_session_mapped_since_loses_its_record(three, mine):
+def test_a1_a_session_mapped_since_keeps_its_record(three, mine):          # lr6 R2: it takes
     alpha, beta, gamma = three
     rest = map_file().read_text()
     map_file().unlink()
@@ -246,7 +246,7 @@ def test_a1_a_session_mapped_since_loses_its_record(three, mine):
     assert rec_file(gamma).exists()
     map_file().write_text(rest)
     hooks.session_start(start_payload(gamma, source="compact"))
-    assert not rec_file(gamma).exists()
+    assert rec_file(gamma).exists()
 
 
 @pytest.mark.parametrize("how", ["absent", "reused"])
@@ -655,8 +655,8 @@ def test_a4_no_room_then_said(two, monkeypatch):
 def test_a4_a_session_that_is_no_taker_is_told_nothing(three, monkeypatch):
     alpha, beta, gamma = three
     request(gamma, beta, HOUR * 3, "taken")
-    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(gamma))
-    assert "requests" not in ctx(call("UserPromptSubmit", gamma))
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(gamma))               # lr6 R2: a mapped repo's
+    assert COUNT.format(1, "3h") in ctx(call("UserPromptSubmit", gamma, session_id="s-gamma"))
     request(alpha, beta, HOUR * 3, "taken")
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(alpha))
     assert "requests" not in ctx(call("UserPromptSubmit", alpha, agent_id="a1"))

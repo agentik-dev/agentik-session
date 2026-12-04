@@ -396,7 +396,7 @@ def test_a1_then_the_take_prints_it(on):
 def test_a1_no_taker_exits_0_at_once_and_writes_nothing(three, mine, tmp_path, monkeypatch):
     alpha, beta, gamma = three
     wt = worktree(tmp_path, alpha, "row")
-    for co, env, extra in ((gamma, {}, {}), (wt, {}, {}), (alpha, {}, {"agent_id": "a1"}),
+    for co, env, extra in ((wt, {}, {}), (alpha, {}, {"agent_id": "a1"}),   # lr6: gamma takes
                            (alpha, {"CLAUDE_SESSION_HELPER": "1"}, {}),
                            (alpha, {"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}, {}),
                            (alpha, {}, {"session_id": None}), (alpha, {}, {"session_id": "../x"}),
@@ -426,11 +426,9 @@ def test_a1_key_off_exits_0_at_once_and_writes_nothing(two, mine, body):
     assert wait(alpha, clock=c) == 0 and c.at == NOW and not lock_file(alpha).exists()
 
 
-def test_a1_turned_off_or_mapped_while_it_waits_ends_it(on, capsys):
+def test_a1_turned_off_while_it_waits_ends_it(on, capsys):       # lr6 R2: a mapped one takes
     alpha, beta = on
     assert wait(alpha, then={2: lambda: repo_file(alpha, "session:\n  lines: {wake: off}\n")}) == 0
-    repo_file(alpha, ON)
-    assert wait(alpha, then={2: lambda: write_map({"b": (beta.resolve(), [alpha.resolve()])})}) == 0
     assert words(capsys) == ""
 
 

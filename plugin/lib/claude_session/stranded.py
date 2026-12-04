@@ -63,14 +63,15 @@ def _unread(unread: list, *paths) -> None:
 
 
 def _names(ptr, name: str) -> str | None:
-    """The pointer's `to` where it names the box's folder `name`, else None: a spelt path (so a
-    hash of it raises nothing), by the key its volume gives now or, where the checkout went with
-    its volume, by either key."""
-    to = ptr.get("to") if isinstance(ptr, dict) else None
-    if not isinstance(to, str) or lines._bad(to) or not os.path.isabs(to) \
-            or os.path.normpath(to) != to:
-        return None
-    return to if name in lines.addresses(to) else None
+    """The pointer's `to`, or its `for` (lr6 R2), where it names the box's folder `name`, else
+    None: a spelt path (so a hash of it raises nothing), by the key its volume gives now or,
+    where the checkout went with its volume, by either key."""
+    for k in ("to", "for"):                 # lr6 R2: a line moved to its `for`'s own box
+        to = ptr.get(k) if isinstance(ptr, dict) else None
+        if isinstance(to, str) and not lines._bad(to) and os.path.isabs(to) \
+                and os.path.normpath(to) == to and name in lines.addresses(to):
+            return to
+    return None
 
 
 def _files(b: Path, now: float, unread: list) -> list:
