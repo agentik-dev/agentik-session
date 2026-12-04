@@ -813,9 +813,10 @@ def _carry(root, t: str, sid=None) -> int:
     moved into `t`'s own box, oldest first; the count moved. Each is claimed by a rename into the
     answerer's `moving/`, so its take cannot print it meanwhile, then linked into `t`'s box by a
     link that never overwrites (`_land`); a claim a cut move left is landed first. Its bytes are
-    never rewritten: `to` stays the answerer's, and `_own` reads it as `t`'s. One taken, opened
-    or closed by the answerer stays its own, and so does one the taking session `sid` sent
-    (review 1, F2). Never raises: a pointer whose move fails in any way is
+    never rewritten: `to` stays the answerer's, and `_own` reads it as `t`'s. Only the answerer's
+    waiting folder is read: one taken or closed by the answerer stays its own, and so does one
+    the taking session `sid` sent (review 1, F2); one the answerer opened but has not taken
+    moves, its `opened` marker with it (review 1, note 2). Never raises: a pointer whose move fails in any way is
     skipped alone, as `_oldest` skips an entry it cannot stat, so the take of `t`'s own box goes
     on (review 1, F1)."""
     try:
@@ -921,17 +922,19 @@ def _state(folder: str, ptr: dict, opened: bool = False) -> str:
         return "opened"                     # lr3 A3: past `taken`, which a hook's print is
     if folder in (TAKEN, AGAIN) and notice(ptr):
         return "printed"                    # lr1 N1: a notice is never counted open
-    return {"": "waiting", TAKEN: "taken", AGAIN: "taken", ASIDE: "set aside"}[folder]
+    return {"": "waiting", MOVING: "waiting", TAKEN: "taken", AGAIN: "taken",
+            ASIDE: "set aside"}[folder]          # a claim in `moving/` still waits (note 1)
 
 
 def _all(root):
-    """(folder, path, pointer or None) for each pointer file under the state root."""
+    """(folder, path, pointer or None) for each pointer file under the state root; a claim
+    `_carry` left in an answerer's `moving/` is read with the rest (review 1, note 1)."""
     try:
         boxes = sorted(p for p in (Path(root) / DIR).iterdir() if p.is_dir())
     except OSError:
         return
     for b in boxes:
-        for f in (*OPEN, CLOSED, ASIDE):
+        for f in (*OPEN, MOVING, CLOSED, ASIDE):
             for p in _oldest(b / f if f else b):
                 yield f, p, _load(p)
 

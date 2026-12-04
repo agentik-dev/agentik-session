@@ -388,3 +388,22 @@ def test_f3_a_moved_line_waits_on_a_map_fault_and_is_not_set_aside(four, monkeyp
     assert ctx(call("UserPromptSubmit", gamma)) == ""
     assert files(gamma)[lid][0] == ""                         # it waits for the map's mend
 
+
+
+# Notes 1 and 2 of review 1: a claim left in `moving/` is listed; the docstring.
+
+def test_note1_a_claim_left_in_moving_is_listed_as_waiting(four):
+    alpha, beta, gamma, _ = four
+    lid = send(beta, gamma)
+    hb = lines.box(state(), r(alpha))
+    (hb / "moving").mkdir()
+    os.rename(hb / f"{lid}.json", hb / "moving" / f"{lid}.json")
+    assert [(x["id"], x["state"]) for x in lines.listing(state(), r(alpha))["to"]] == \
+        [(lid, "waiting")]
+    assert lines.show(state(), lid)["state"] == "waiting"
+    assert [x["id"] for x in lines.listing(state(), r(beta))["sent"]] == [lid]
+
+
+def test_note2_carry_s_docstring_says_an_opened_line_moves():
+    doc = lines._carry.__doc__
+    assert "opened" in doc and "marker" in doc and "stays its own" not in doc.split("opened")[0][-40:]
