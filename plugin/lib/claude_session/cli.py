@@ -2184,7 +2184,8 @@ def _rejoin(args) -> int:
     from . import chain
     name = f"{RUN}: --rejoin"
     if args.claude_args or args.dry_run or any(
-            getattr(args, k) is not None for k in ("chain", "cap", "floor", "settle")):
+            getattr(args, k, None) is not None for k in ("chain", "cap", "floor", "settle",
+                                                    "profile")):
         _die(f"{name} takes a session id alone: what the chain runs is what was saved", 2)
     if not chain.on_tty():
         _die(f"{name}: stdin or stdout is not a terminal; run it at a terminal", 2)
@@ -2219,6 +2220,11 @@ def cmd_run(args, extra_env=None) -> int:
     if getattr(args, "rejoin", None) is not None:
         return _rejoin(args)
     env = dict(os.environ)
+    prof = getattr(args, "profile", None)
+    if prof is not None:                # packet ux3-run-starter R3: the chain's profile
+        if not prof:
+            _die(f"{RUN}: --profile takes a profile's name", 2)
+        env["CLAUDE_SESSION_PROFILE"] = prof
     flags = {k: _respawn_flag(k, getattr(args, k)) for k in resolver.RESPAWN_KEYS
              if getattr(args, k, None) is not None}       # nw6b: hold_max has no flag
     dry = getattr(args, "dry_run", False)
@@ -2260,10 +2266,15 @@ def cmd_run(args, extra_env=None) -> int:
         for w in warnings:
             print(w, file=sys.stderr)
         program = shutil.which("claude", path=env.get("PATH")) or "claude"
-        names = "".join(f"{k}={shlex.quote(str(v))} " for k, v in (extra_env or {}).items())
+        set_here = env.get("CLAUDE_SESSION_PROFILE") != os.environ.get("CLAUDE_SESSION_PROFILE")
+        names = "".join(f"{k}={shlex.quote(str(v))} " for k, v in {     # R3, R4: run's own
+            **({"CLAUDE_SESSION_PROFILE": env["CLAUDE_SESSION_PROFILE"]} if set_here else {}),
+            **(extra_env or {})}.items())
         print(f"{names}{hooks.CHAIN_VAR}={shlex.quote(name)} "
               + shlex.join([program, "--session-id", chain.Effects().uuid(), *claude_args]))
         return 0
+    if env.get("CLAUDE_SESSION_PROFILE"):      # R3, R4: every start, and the saved start
+        os.environ["CLAUDE_SESSION_PROFILE"] = env["CLAUDE_SESSION_PROFILE"]
     for k, v in (extra_env or {}).items():      # sr1a A4: the chain's one copy carries them
         os.environ[k] = str(v)
     return chain.Chain(name, claude_args, resolver.state_dir(env),
@@ -3387,6 +3398,10 @@ def build_parser() -> argparse.ArgumentParser:
                          "within 24 h)")
     rn.add_argument("--chain", metavar="NAME",
                     help="the chain's name (default: <cwd name>-<profile or none>)")
+    rn.add_argument("--profile", metavar="NAME",
+                    help="the chain's profile, at every start (as CLAUDE_SESSION_PROFILE); "
+                         "with none named, in a folder with no history/sittings/, `run` "
+                         "is under starter, which never restarts")
     rn.add_argument("--cap", metavar="N", help="restarts in any 24 h (respawn.cap)")
     rn.add_argument("--floor", metavar="S",
                     help="seconds a sitting runs before it may restart (respawn.floor)")

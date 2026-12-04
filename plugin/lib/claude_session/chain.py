@@ -151,11 +151,23 @@ def refusal(args, env, where=True) -> str | None:
 
 
 def start_line(argv, env) -> str:
-    """The launcher's own argv re-quoted, with the profile prefix when it is set: a line
-    that runs as printed (§3.4)."""
-    line = shlex.join(str(a) for a in argv)
+    """The launcher's own argv re-quoted, with the profile when it is set: a line that runs
+    as printed (§3.4). A `run` line carries it as `--profile NAME` after the verb, where its
+    own words before `--` name none (packet ux3-run-starter R3); any other, as the prefix."""
+    words = [str(a) for a in argv]
+    line = shlex.join(words)
     prof = env.get("CLAUDE_SESSION_PROFILE")
-    return f"CLAUDE_SESSION_PROFILE={shlex.quote(prof)} {line}" if prof else line
+    if not prof:
+        return line
+    at = (2 if words[:3] == ["agentik", "session", "run"] else
+          1 if words[1:2] == ["run"] and words[0].rsplit("/", 1)[-1] in (
+              "agentik-session", "claude-session") else None)
+    if at is None:
+        return f"CLAUDE_SESSION_PROFILE={shlex.quote(prof)} {line}"
+    own = words[at + 1:words.index("--")] if "--" in words[at + 1:] else words[at + 1:]
+    if any(w == "--profile" or w.startswith("--profile=") for w in own):
+        return line
+    return shlex.join(words[:at + 1] + ["--profile", prof] + words[at + 1:])
 
 
 def default_name(cwd, env) -> str:

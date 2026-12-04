@@ -545,7 +545,7 @@ def test_s20a_start_line_runs(fake, monkeypatch):
     rc, _, err = _cli("run", "--chain", "c1", "--", *ARGS)
     assert rc == 0, err
     line = err.strip().splitlines()[-1]
-    assert line.startswith("CLAUDE_SESSION_PROFILE=builder agentik session run "), line
+    assert line.startswith("agentik session run --profile builder "), line   # ux3 R3
     monkeypatch.delenv("CLAUDE_SESSION_PROFILE")
     master, slave = os.openpty()
     try:

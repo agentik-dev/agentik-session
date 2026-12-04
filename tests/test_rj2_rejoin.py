@@ -348,7 +348,7 @@ def test_a3_the_closed_sitting_s_refusal_gives_the_start_line(line, monkeypatch)
     monkeypatch.delenv(PROFILE)
     closed(sid, line.desk, T0 + 50)
     refused(line.rejoin(sid), "so the chain goes on with a fresh start: "
-            "CLAUDE_SESSION_PROFILE=frontier agentik session run --chain c1 --floor 0 -- --model "
+            "agentik session run --profile frontier --chain c1 --floor 0 -- --model "   # ux3 R3
             "'opus[1m]' --effort high 'first words'")
 
 
@@ -646,7 +646,7 @@ def test_a4_the_environment_and_the_guards_are_the_saved_profile_s(line, monkeyp
     assert "CLAUDE_CODE_SESSION_ID" not in env
     assert (c.g["settle"], c.g["cap"]) == (77, 3)
     assert [r["profile"] for r in _lines("rejoin") + _lines("stop")[-1:]] == ["mine", "mine"]
-    assert "CLAUDE_SESSION_PROFILE=mine agentik session run --chain c1 --cap 3 --" in said
+    assert "agentik session run --profile mine --chain c1 --cap 3 --" in said   # ux3 R3
     assert doc("guards.json")["settle"] == 77
 
 
