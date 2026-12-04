@@ -121,13 +121,13 @@ def test_5_each_pin_profile_prints_as_with_no_starter(tmp_path, monkeypatch, cap
 def test_5_the_list_shows_starter_and_marks_the_default(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     rows = _profile_out(capsys, None).splitlines()
-    marked = [r.split()[0] for r in rows if r.endswith(cli.FALLBACK_MARK)]
-    assert marked == ["starter"] and rows[-1].startswith("starter ")
+    marked = [r.split()[0] for r in rows if r.endswith(")") and "default" in r.rsplit("(", 1)[1]]
+    assert marked == ["starter"] and rows[1].startswith("starter ")      # ux9 R3: first
     (tmp_path / "home" / ".claude" / "agentik").mkdir(parents=True)
     (tmp_path / "home" / ".claude" / "agentik" / "profiles.yaml").write_text(
         "defaults:\n  profile: frontier\n")
     rows = _profile_out(capsys, None).splitlines()
-    assert [r.split()[0] for r in rows if r.endswith(cli.FALLBACK_MARK)] == ["frontier"]
+    assert [r.split()[0] for r in rows if r.endswith(f" ({cli.USER_MARK})")] == ["frontier"]
 
 
 def _meter(pct):

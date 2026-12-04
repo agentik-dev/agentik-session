@@ -1041,7 +1041,14 @@ def _show_resolved() -> int:
 
 # Packet st1 R6: the list's mark on the profile a session runs when no launch, local or repo
 # layer names one: the user file's `defaults.profile`, else `starter`.
-FALLBACK_MARK = " (the default)"
+# Packet ux9-help-profiles R3: the list's header, each word over its column, and its marks,
+# one pair of brackets per row: the shipped default, the profile the user file names, and what
+# runs here in place of a user name that names no profile.
+PROFILE_HEADER = (f"{'profile':<17} {'model':<14} {'effort':<7} {'helpers':<20} "
+                  f"{'posture':<7} description")
+SHIPPED_MARK = "shipped default"
+USER_MARK = "your default"
+RUNS_MARK = "runs here"
 
 
 def _runs_here(profiles) -> tuple:
@@ -1163,19 +1170,24 @@ def cmd_profile(args) -> int:
         _die(str(e), 2)
     if not args.name:
         up = defaults.get("profile")       # the user's: the shipped defaults name none
-        if up is not None and not (isinstance(up, str) and up in profiles):
-            fallback, said = _runs_here(profiles)   # pf1 F3, review 1 F1: what runs here
+        user = up if isinstance(up, str) and up in profiles else None
+        runs = None
+        if up is not None and user is None:
+            runs, said = _runs_here(profiles)       # pf1 F3, review 1 F1: what runs here
             if said:
                 print(said, file=sys.stderr)
-        else:
-            fallback = up or resolver.DEFAULT_PROFILE
-        for name, body in profiles.items():
+        shipped = resolver.DEFAULT_PROFILE
+        print(PROFILE_HEADER)
+        for name in sorted(profiles, key=lambda n: n != shipped):   # R3: starter first
+            body = profiles[name]
             eff = {**defaults, **(body or {})}
             build = tiers.merge(defaults.get("tiers") or {}, (body or {}).get("tiers"))
+            marks = [m for m, on in ((SHIPPED_MARK, name == shipped), (USER_MARK, name == user),
+                                     (RUNS_MARK, name == runs)) if on]
             print(f"{name:<17} {str(eff.get('model')):<14} {str(eff.get('effort')):<7} "
                   f"build={str((build.get('build') or {}).get('model')):<14} "
                   f"{str(eff.get('posture')):<7} {eff.get('description') or ''}"
-                  f"{FALLBACK_MARK if name == fallback else ''}")
+                  f"{' (' + ', '.join(marks) + ')' if marks else ''}")
         return 0
     if args.name not in profiles:
         _die(f"unknown profile {args.name!r}. Known: {resolver.known(profiles, os.environ)}")
