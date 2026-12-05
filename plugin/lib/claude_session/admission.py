@@ -1282,10 +1282,9 @@ def _round(x, n):
 
 def admit(sid, text_in: str, env, now: datetime | None = None) -> dict:
     """Check stdin, then inside the one lock read the ledger, decide and append one
-    `verdict` line; the answer is {verdict, mode, text, peak, window, resume_at}, `band` too
-    on a `none` login (the band's name or null, packet S44: nothing holds on it), and `notes`
-    when the config or the bands file left any (an `enforce` read as `observe`). It never
-    refuses a spawn."""
+    `verdict` line; the answer is {verdict, mode, text, peak, window, resume_at}, and `notes`
+    when the config left any (an `enforce` read as `observe`); no `band` on any login (packet
+    rm-busy-hours R2). It never refuses a spawn."""
     req = parse_admit(sid, text_in)
     now = now or datetime.now(timezone.utc)
     notes: list = []
@@ -1308,10 +1307,6 @@ def admit(sid, text_in: str, env, now: datetime | None = None) -> dict:
         os.close(fd)
     _write_band(d, now, settings, env)            # packet S54 R6: outside the ledger's lock
     out = {k: v[k] for k in ("verdict", "mode", "text", "peak", "window", "resume_at")}
-    if out["window"] == NO_WINDOW:
-        dem = at(now)
-        out["band"] = dem["band"] if dem else None
-        notes += at.notes
     return {**out, "notes": notes} if notes else out
 
 
