@@ -34,13 +34,19 @@ def _merged(text, block):
     """The block merged by hand as R1's words say: under an existing `defaults:` line, its
     inner lines go under that line; with none, the block as printed."""
     lines = text.splitlines()
+    if "defaults: {}" in lines:                   # fix round N1: the block in its place
+        at = lines.index("defaults: {}")
+        return "\n".join(lines[:at] + block + lines[at + 1:]) + "\n"
     if "defaults:" not in lines:
         return "\n".join(lines + block) + "\n"
     at = lines.index("defaults:")
-    return "\n".join(lines[:at + 1] + block[1:] + lines[at + 1:]) + "\n"
+    nxt = lines[at + 1] if at + 1 < len(lines) else ""
+    pad = nxt[:len(nxt) - len(nxt.lstrip())] or "  "  # N1: at the block's own indent
+    return "\n".join(lines[:at + 1] + [pad + block[1].strip()] + lines[at + 1:]) + "\n"
 
 
-@pytest.mark.parametrize("before", ["", "defaults:\n  burst: {line: 0.5}\n"])
+@pytest.mark.parametrize("before", ["", "defaults:\n  burst: {line: 0.5}\n", "defaults: {}\n",
+                                    "defaults:\n    burst: {line: 0.5}\n"])
 def test_r1_the_printed_lines_load_frontier_and_setup_still_writes(box, monkeypatch, before):
     rc, out, err = _run(box, box["fresh"], "run")
     assert rc == 2, err
@@ -48,6 +54,7 @@ def test_r1_the_printed_lines_load_frontier_and_setup_still_writes(box, monkeypa
     block = _block(err, user)
     assert block == ["defaults:", "  profile: frontier"], err
     assert "under" in err and "defaults:" in err.splitlines()[-3], err
+    assert "indent" in err and "defaults: {}" in err, err          # fix round N1
     user.parent.mkdir(parents=True, exist_ok=True)
     user.write_text(_merged(before, block))
     for k, v in box["env"].items():
@@ -56,7 +63,7 @@ def test_r1_the_printed_lines_load_frontier_and_setup_still_writes(box, monkeypa
     assert resolver.user_profile(dict(os.environ)) == "frontier", user.read_text()
     assert cli.main(["setup", "--yes"]) == 0
     assert resolver.user_profile(dict(os.environ)) == "frontier", user.read_text()
-    if before:
+    if "burst" in before:
         assert "burst: {line: 0.5}" in user.read_text()
 
 

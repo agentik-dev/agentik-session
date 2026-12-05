@@ -2148,7 +2148,8 @@ def starter_lines(env) -> list:
                        "`defaults:` to:",
                        f"    profile: {resolver.FULL_PROFILE}"]
     return head + [f"  {resolver._user_file(env)}, the profile line under its `defaults:` "
-                   "where it has one:",
+                   "where it has one, at that block's own indent (these two lines in place "
+                   "of a `defaults: {}`):",                       # its fix round N1
                    "    defaults:",
                    f"      profile: {resolver.FULL_PROFILE}"]
 
