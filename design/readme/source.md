@@ -73,7 +73,7 @@ CLI verbs (`agentik session --help`):
 | `gate` | `agentik session gate run . -- make check` |
 | `reconcile` | `agentik session reconcile` |
 | `unattended` | `agentik session unattended run . --until 06:30` |
-| `akt` | `akt --dry-run`; `akt` is `run --`, alone with `run.prompt` (needs `history/sittings/`) |
+| `akt` | `akt --dry-run`; `akt` is `run --`, alone with `run.prompt` (needs an agentik setup) |
 
 Hooks (`plugin/hooks/hooks.json`): SessionStart, PreToolUse on every tool (gates `Agent|Task`, denies `Workflow`, refuses writes to files the checkout's, a folder's or the user's gate list names, `*` in one segment), PostToolUse, PostToolUseFailure, PostToolBatch, UserPromptSubmit, Stop, SessionEnd, and PreCompact, which blocks an automatic compaction (a sitting restarts instead; `starter` allows it), never a typed `/compact`.
 
@@ -95,12 +95,12 @@ Profiles ship in `plugin/lib/claude_session/profiles.yaml`. The `defaults` entry
 | `orchestrator` | large, complex work: Fable 5.1 on its 1M window |
 | `orchestrator-opus` | small and medium orchestrated projects: Opus 5.5 on its 1M window |
 
-- `agentik session start <profile>` launches Claude Code with that profile, by flags only, never `settings.json`. `--max-turns N` sets `CLAUDE_SESSION_MAX_TURNS`, which caps the turn ceiling; `start` sets `CLAUDE_SESSION_DEPTH` to the parent's depth plus one; a nested `start` exits 2 without `--nested`.
-- `agentik session set <knob> <value>` changes this session only. `set tier.<role> <model>`, `set cap <model>` (each `--until`) hold the session's tiers; `--save` writes a tier to a layer file; `posture` applies at once. `set fill <reset|opus> [--until <zoned time>]`, the owner's word alone: an orchestrator's 1M main thread, this session, never past the week's reset; `run` hands it on; `set fill off` ends it from any seat.
-- A session's profile is its role. The SessionStart hook takes the name from `CLAUDE_SESSION_PROFILE`, else `session.profile` in `config.local.yaml`, then in `config.yaml`, then the user's `defaults.profile`, else `starter`; naming `frontier` there takes up the sitting discipline. A helper (`CLAUDE_SESSION_HELPER=1`) inherits that variable but resolves as `builder`.
+- `agentik session start <profile>` launches Claude Code with that profile, by flags, never `settings.json`. `--max-turns N` sets `CLAUDE_SESSION_MAX_TURNS`, a cap on the turn ceiling; `start` sets `CLAUDE_SESSION_DEPTH` to the parent's depth plus one; a nested `start` exits 2 without `--nested`.
+- `agentik session set <knob> <value>` changes this session only; a launch-time knob prints its in-session form where it has one. `set tier.<role> <model>`, `set cap <model>` (each `--until`) hold the session's tiers; `--save` writes a tier to a layer file; `posture` applies at once. `set fill <reset|opus> [--until <zoned time>]`, the owner's word alone: an orchestrator's 1M main thread, this session, never past the week's reset; `run` hands it on; `set fill off` ends it from any seat.
+- A session's profile is its role. SessionStart takes the name from `CLAUDE_SESSION_PROFILE` (or `CLAUDE_SESSION_CONFIG`, set by `start`), else `session.profile` in `config.local.yaml`, then in `config.yaml`, then the user's `defaults.profile`, else `starter`; naming `frontier` takes up the sitting discipline. A helper (`CLAUDE_SESSION_HELPER=1`) inherits it but resolves as `builder`.
 - Claude Code's measured window (`context.window`) decides: a model change moves window, ceilings and ctx % at its next measure. Before the first, `profiles.yaml`'s `models:` table does: fable and mythos 1M; a bare `opus` 200k, or 1M as `opus[1m]`; sonnet and haiku 200k.
-- The role decides the ceilings: `ceilings` on a 200k window, `ceilings_1m` on 1M. Every role gets 400 turns on both windows, with 180000 context tokens on 200k and 400000 on 1M, except `builder`, which keeps 180000 on both.
-- Precedence: a user or project layer's `ceilings` (both windows) or `ceilings_1m` (1M) wins, field by field; then the role's for the window; then the shipped defaults; the turn cap (`CLAUDE_SESSION_MAX_TURNS`) last.
+- The role decides the ceilings: `ceilings` on a 200k window, `ceilings_1m` on 1M. Every role gets 400 turns, and 180000 context tokens on 200k, 400000 on 1M; `builder` keeps 180000 on both.
+- Precedence: a user or project layer's `ceilings` (both windows) or `ceilings_1m` (1M) wins, field by field; then the role's; then the shipped defaults; the turn cap (`CLAUDE_SESSION_MAX_TURNS`) last.
 
 Start an orchestrator session (quote `opus[1m]`: zsh reads brackets as a glob):
 
@@ -115,15 +115,15 @@ House rules: by default the plugin denies `Workflow` and a helper above its sess
 
 ## Budget
 
-- After each tool the PostToolUse hook reads the transcript's new lines, writes `meter.json` (the used share of the context and turns ceilings), re-picks the window, engine's first, and records `window_source` and `limits_source`.
+- After each tool PostToolUse reads the transcript's new lines, writes `meter.json` (the used share of each ceiling), re-picks the window, engine's first, and records `window_source` and `limits_source`.
 - Zones, by the larger share: clear from 0%, notice 80%, wind-down 90%, reserve 92%, exhausted 100%.
 - `CHECKPOINT: ...`, at the profile's `checkpoint_at` (80%), then every tenth tool: bring the charter current, commit, run `agentik session checkpoint`. Under `agentik session run`, a burst's `ALL IN` past `burst.line` (50% of context) brings it too.
 - `EXIT: ...`, at 100%: land the act in flight, exit.
 - A RESPAWN close is the sitting's last act, by Bash: `agentik-session checkpoint --respawn --charter <file>` reads only its `## Next act`, whose first line opens on `RESPAWN` (else exit 2, no write), checkpoints and writes `sessions/<session_id>/respawn.json`; then end the turn. `--state <s>` hands the successor a checked state file. PostToolUse confirms the mark only for the main thread's own Bash.
 - `respawn` (`cap: 40`, `floor: 600`, `settle: 60`) holds a chain's guards and layers like any session key.
-- `agentik session run` is the respawn chain: the same `claude` arguments at each start, a fresh `--session-id`. Once a RESPAWN is confirmed and the turn stood `settle` seconds, no helper call open, it ends the sitting, waits 10 s, starts the next; it never compacts, resumes or restarts a crash. The cap (restarts in any 24 h), floor (a sitting's minimum age) or a STOP file (`respawn/STOP`, `respawn/<chain>/STOP`) holds a restart; `status` names it. With no first prompt or `--model`, it adds `run.prompt` or `run.model` (`null`: the profile's). `--profile NAME` names its profile. Under `starter` a bare `run` prints the lines that turn the loop on (`agentik session setup`), exit 2. An unsent prompt (`draft.json`) holds the end; a successor restores it.
+- `agentik session run` is the respawn chain: the same `claude` arguments each start, a fresh `--session-id`. After a confirmed RESPAWN, `settle` idle seconds, no helper open, it ends the sitting, waits 10 s, starts the next; it never compacts, resumes or restarts a crash. The cap (restarts per 24 h), floor (a sitting's least age) or a STOP file (`respawn/[<chain>/]STOP`) holds a restart; `status` names it. Each stop prints a restart line but on a hangup. With no first prompt or `--model`, it adds `run.prompt` (none if no agentik setup here: `history/sittings/` in a git repo or records) or `run.model` (`null`: the profile's). `--profile NAME` names its profile. Under `starter` a bare `run` points to `agentik session setup`, exit 2. An unsent prompt (`draft.json`) holds the end; a successor restores it.
 - The spawn gate (PreToolUse hook), by posture: `off` is silent; `signal` (default) speaks, never blocks; `ask` asks first from wind-down on; `deny` also refuses a spawn in the reserve.
-- `agentik session status` prints the one-line meter. `agentik session report` reads the SessionEnd hook's ledger, `<state>/ledger.jsonl`, one row per ended session (if resumed, its last). `report --chains` prints a chain's restart and stop lines. `report --hooks` prints only this plugin's hooks: per-event count, p50, p95 and nonzero exits from `hooks.jsonl`, then `claude_md_bytes`.
+- `agentik session status` prints the one-line meter. `report` reads the SessionEnd ledger, `<state>/ledger.jsonl`, a row per ended session (if resumed, its last). `report --chains` prints a chain's restart and stop lines. `report --hooks` prints only this plugin's hooks, per event: count, p50, p95, nonzero exits (`hooks.jsonl`), then `claude_md_bytes`.
 
 ## Priority and pacing
 
@@ -137,9 +137,9 @@ The configuration is layered, lowest first: the shipped profiles; `~/.claude/age
 
 At SessionStart the plugin writes the result to `${XDG_STATE_HOME:-~/.local/state}/agentik-session/sessions/<session_id>/resolved.json`, shaped `{"provider": {plugin, version, profile, resolved_at, inputs: [{path, sha256}]}, "<plugin>": {...}}`.
 
-A dependent plugin takes `session_id` from hook stdin or `$CLAUDE_CODE_SESSION_ID`, accepts the file only when `provider.version` is in its range, reads its own section, and never writes it; with no file, it runs alone. `agentik session config show --resolved` prints this session's file.
+A dependent plugin takes `session_id` from hook stdin or `$CLAUDE_CODE_SESSION_ID`, accepts the file only if `provider.version` is in range, reads its own section, and never writes it; with no file, it runs alone. `agentik session config show --resolved` prints this session's file.
 
-The sibling plugins, `decisions`, `respeak` and `relay`, are optional: this plugin works with none and accepts any version of each; `agentik session doctor` notes an absent one and what it adds.
+The sibling plugins, `decisions`, `respeak` and `relay`, are optional: this plugin needs none and takes any version of each; `agentik session doctor` notes an absent one and what it adds.
 
 
 ## The charter
@@ -156,7 +156,7 @@ Six parts, under 4,096 bytes: title; table (goal, budget, pin, window, agents); 
 
 ## Reading records
 
-- `scripts/record FILE --sections` lists a markdown record's sections. `scripts/record FILE --section SPEC` prints the named ones: an index `3`, a list `3,5`, a range `3-5`, or a heading prefix `'§5'`.
+- `scripts/record FILE --sections` lists a record's sections. `scripts/record FILE --section SPEC` prints the named ones: an index `3`, a list `3,5`, a range `3-5`, or a heading prefix `'§5'`.
 - Exit 3 past `--max-bytes` (8192) without `--force`; the refusal names the subsections to ask for.
 
 ## The gate queue
@@ -198,7 +198,7 @@ Gates queue: one per repo under a load ceiling (RUNBOOK §5), cut at `gate.wall`
 
 ## Status
 
-Status: version `v2.0.0-alpha.286`, rendered `2026-12-04`, `9503` tests in the suite.
+Status: version `v2.0.0-alpha.287`, rendered `2026-12-04`, `9518` tests in the suite.
 
 ## Credit
 

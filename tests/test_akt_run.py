@@ -23,7 +23,7 @@ MAKE_ONE = 'agentik session charter open "<goal>"'
 # Packet ux3-run-starter R2: what `run` under starter says in place of the no-setup line.
 SAID_STARTER = ("akt: the profile here is starter, which never restarts; to restart from a "
                 "written plan instead of compacting, run the first line below, or write the "
-                "second in the user file:")
+                "lines after it in the user file:")          # ux3-starter-edges R1
 SAID_TTY = "error: akt: stdin or stdout is not a terminal; run akt at a terminal"
 
 
@@ -106,7 +106,7 @@ def test_akt_3_no_setup_refuses_the_default_prompt(box, where, dry):
     rc, out, err = _run(box, box[where], "run", *dry)
     assert rc == 2 and out == "", (out, err)
     lines = err.splitlines()
-    assert len(lines) == 3 and lines[0] == SAID_STARTER, err      # ux3 R2
+    assert len(lines) == 5 and lines[0] == SAID_STARTER, err      # ux3 R2, edges R1
     assert lines[1].strip() == "agentik session setup" and MAKE_ONE not in err
     assert "init" not in err
 

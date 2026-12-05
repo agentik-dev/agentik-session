@@ -620,7 +620,7 @@ def test_s31_no_prompt_is_refused(fake, monkeypatch):
     rc, _, err = _cli("run", "--chain", "c1", "--floor", "0", "--settle", "0", "--",
                       "--model", "m")
     assert rc == 2 and fake.starts() == [], err
-    assert "the profile here is starter" in err and len(err.splitlines()) == 3   # ux3 R2
+    assert "the profile here is starter" in err and len(err.splitlines()) == 5   # ux3 R2
     rc, _, err = _cli("run", "--chain", "c1", "--", "--model", "m", "--add-dir", "/x")
     assert rc == 2 and fake.starts() == [], err      # an added prompt would be a value
     assert 'akt "<first prompt>"' in err and len(err.splitlines()) == 1

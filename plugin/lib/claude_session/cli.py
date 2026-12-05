@@ -2136,12 +2136,28 @@ STARTER_WARNING = ("warning: the profile is starter, which never restarts: this 
 
 
 def starter_lines(env) -> list:
-    """R2: `run`'s words under starter, the setup line and the user-file line last."""
-    return [f"{RUN}: the profile here is starter, which never restarts; to restart from a "
+    """R2: `run`'s words under starter, the setup line and the user-file lines last, in block
+    form (packet ux3-starter-edges R1), which `setup --yes` can later edit; where the file's
+    `defaults:` already names a profile, that line is changed (its fix round F1)."""
+    head = [f"{RUN}: the profile here is starter, which never restarts; to restart from a "
             "written plan instead of compacting, run the first line below, or write the "
-            "second in the user file:",
-            "  agentik session setup",
-            f"  {resolver._user_file(env)}: defaults: {{profile: {resolver.FULL_PROFILE}}}"]
+            "lines after it in the user file:",
+            "  agentik session setup"]
+    if resolver.user_profile(env):                 # F1: a second `profile:` is a duplicate key
+        return head + [f"  {resolver._user_file(env)}: change the `profile:` line under its "
+                       "`defaults:` to:",
+                       f"    profile: {resolver.FULL_PROFILE}"]
+    return head + [f"  {resolver._user_file(env)}, the profile line under its `defaults:` "
+                   "where it has one, at that block's own indent (these two lines in place "
+                   "of a `defaults: {}`):",                       # its fix round N1
+                   "    defaults:",
+                   f"      profile: {resolver.FULL_PROFILE}"]
+
+
+# Packet ux3-starter-edges R2: what `run` says where it sends no `run.prompt`.
+RUN_NO_PROMPT = (f"{RUN}: no agentik setup here (history/sittings/ in a git repo, or in its "
+                 "records folder), so run.prompt, which reads the newest charter there, is "
+                 "not sent; claude starts with no first prompt")      # its fix round N4
 
 
 def run_starter(cwd, env) -> bool:
@@ -2149,6 +2165,8 @@ def run_starter(cwd, env) -> bool:
     variable) names `starter`, or none names a profile and the folder is no agentik setup
     (a set-up folder keeps st1 C4: its chain runs frontier)."""
     from . import chain
+    if env.get("CLAUDE_SESSION_HELPER") == "1":      # packet ux3-starter-edges R3: a helper
+        return False                                 # resolves as builder (hooks.launch_profile)
     prof = env.get("CLAUDE_SESSION_PROFILE") or None
     try:
         as_chain = resolver.resolve(cwd, chain._GUARD_SESSION, env, profile=prof, overlay={},
@@ -2264,6 +2282,9 @@ def cmd_run(args, extra_env=None) -> int:
     if defaulted and starter:           # R2: in place of akt-run R2's refusal, `-n` alike
         print("\n".join(starter_lines(env)), file=sys.stderr)
         return 2
+    unsent = defaulted and not agentik_setup(cwd)   # packet ux3-starter-edges R2: a named
+    if unsent:                                      # profile, no charter here to read
+        given, defaulted = given[:-1], False
     if not dry and not chain.on_tty():
         _die(f"{RUN}: stdin or stdout is not a terminal; run akt at a terminal", 2)
     why = chain.refusal(given, env, where=not dry)
@@ -2278,6 +2299,8 @@ def cmd_run(args, extra_env=None) -> int:
     except resolver.ResolveError as e:
         _die(f"{RUN}: {e}", 2)
     warnings = [STARTER_WARNING] if starter else []    # R2: said once, at the chain's start
+    if unsent:                          # its fix round F2: a refusal above stays one line
+        warnings.append(RUN_NO_PROMPT)
     if swallow is not None:             # mt1 R7: refused (S31 warned): each restart would idle
         why = (f", since {swallow} takes every argument after it as its value; write "
                f"{swallow}=<value>, or" if swallow else ";")

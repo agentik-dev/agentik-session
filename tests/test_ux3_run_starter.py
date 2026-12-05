@@ -165,7 +165,9 @@ def _said_starter(err, box):
     lines = [ln.strip() for ln in err.strip().splitlines()]
     assert "agentik session setup" in lines, err                  # the setup line
     user = str(box["home"] / ".claude" / "agentik" / "profiles.yaml")
-    assert any(user in ln and "defaults: {profile: frontier}" in ln for ln in lines), err
+    at = next(i for i, ln in enumerate(lines) if user in ln)       # ux3-starter-edges R1
+    tail = ([] if "change" in lines[at] else ["defaults:"]) + ["profile: frontier"]
+    assert "defaults:" in lines[at] and lines[at + 1:] == tail, err   # its fix round F1
     assert "charter open" not in err and "no agentik setup here" not in err
 
 
