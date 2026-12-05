@@ -2148,6 +2148,11 @@ def starter_lines(env) -> list:
             f"      profile: {resolver.FULL_PROFILE}"]
 
 
+# Packet ux3-starter-edges R2: what `run` says where it sends no `run.prompt`.
+RUN_NO_PROMPT = (f"{RUN}: no history/sittings/ here, so run.prompt, which reads the newest "
+                 "charter there, is not sent; claude starts with no first prompt")
+
+
 def run_starter(cwd, env) -> bool:
     """R2: whether `run` here is under starter: a layer (or `--profile`, or the launch's
     variable) names `starter`, or none names a profile and the folder is no agentik setup
@@ -2268,6 +2273,9 @@ def cmd_run(args, extra_env=None) -> int:
     if defaulted and starter:           # R2: in place of akt-run R2's refusal, `-n` alike
         print("\n".join(starter_lines(env)), file=sys.stderr)
         return 2
+    if defaulted and not agentik_setup(cwd):     # packet ux3-starter-edges R2: a named
+        given, defaulted = given[:-1], False     # profile, no charter here to read
+        print(RUN_NO_PROMPT, file=sys.stderr)
     if not dry and not chain.on_tty():
         _die(f"{RUN}: stdin or stdout is not a terminal; run akt at a terminal", 2)
     why = chain.refusal(given, env, where=not dry)
