@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from claude_session import hooks, rules
+from claude_session import hooks, rules, store
 from test_band import SID, _context, lim, record
 
 UTC = timezone.utc
@@ -130,3 +130,29 @@ def test_edges_r3_lifetime_s_exponent_figure_is_dropped(tmp_path):
     ttl, why = rules.lifetime({"HOME": str(tmp_path)}, str(tmp_path), band)
     assert (ttl, why) == ("1h", "within plan usage, 5h 1e-05%")
     assert rules.hint(ttl, why) == LINE_1H
+
+
+def test_edges_r4_no_id_says_it_every_prompt(monkeypatch):
+    _on(monkeypatch)
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    assert hooks._cache_line({}) == LINE_1H
+    assert hooks._cache_line({}) == LINE_1H
+
+
+def test_edges_r4_a_failed_write_says_it_every_prompt(monkeypatch):
+    _on(monkeypatch)
+
+    def boom(*a, **k):
+        raise OSError("no room")
+    monkeypatch.setattr(store, "_write_private", boom)
+    assert hooks._cache_line({"session_id": SID}) == LINE_1H
+    assert hooks._cache_line({"session_id": SID}) == LINE_1H
+
+
+def test_edges_r4_a_corrupt_state_file_says_it_and_mends(monkeypatch):
+    _on(monkeypatch)
+    own = hooks._session_dir(SID, os.environ, fallback=False)
+    own.mkdir(parents=True, exist_ok=True)
+    (own / hooks.CACHE_LINE).write_text("{not json")
+    assert _cache() == [LINE_1H]
+    assert _cache() == []                       # the write mended it
