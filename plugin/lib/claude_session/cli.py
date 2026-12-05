@@ -2280,9 +2280,9 @@ def cmd_run(args, extra_env=None) -> int:
     if defaulted and starter:           # R2: in place of akt-run R2's refusal, `-n` alike
         print("\n".join(starter_lines(env)), file=sys.stderr)
         return 2
-    if defaulted and not agentik_setup(cwd):     # packet ux3-starter-edges R2: a named
-        given, defaulted = given[:-1], False     # profile, no charter here to read
-        print(RUN_NO_PROMPT, file=sys.stderr)
+    unsent = defaulted and not agentik_setup(cwd)   # packet ux3-starter-edges R2: a named
+    if unsent:                                      # profile, no charter here to read
+        given, defaulted = given[:-1], False
     if not dry and not chain.on_tty():
         _die(f"{RUN}: stdin or stdout is not a terminal; run akt at a terminal", 2)
     why = chain.refusal(given, env, where=not dry)
@@ -2297,6 +2297,8 @@ def cmd_run(args, extra_env=None) -> int:
     except resolver.ResolveError as e:
         _die(f"{RUN}: {e}", 2)
     warnings = [STARTER_WARNING] if starter else []    # R2: said once, at the chain's start
+    if unsent:                          # its fix round F2: a refusal above stays one line
+        warnings.append(RUN_NO_PROMPT)
     if swallow is not None:             # mt1 R7: refused (S31 warned): each restart would idle
         why = (f", since {swallow} takes every argument after it as its value; write "
                f"{swallow}=<value>, or" if swallow else ";")

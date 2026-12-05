@@ -146,11 +146,12 @@ def test_r2_a_set_up_folder_still_sends_run_prompt(box):
 
 
 def test_r2_the_chain_starts_with_no_prompt_and_exit_0(box, monkeypatch, capsys):
-    seen = []
+    seen, said = [], []
 
     class Held:
         def __init__(self, *a, **kw):
             seen.append(list(a[1]))
+            said.extend(kw.get("warnings") or [])
 
         def run(self):
             return 0
@@ -162,7 +163,14 @@ def test_r2_the_chain_starts_with_no_prompt_and_exit_0(box, monkeypatch, capsys)
     monkeypatch.setattr(chain, "Chain", Held)
     assert cli.main(["run", "--profile", "balanced"]) == 0
     assert len(seen) == 1 and _prompt(box) not in seen[0], seen
-    _said_no_prompt(capsys.readouterr().err)
+    _said_no_prompt("\n".join(said))          # fix round F2: said at the chain's start
+    assert "run.prompt" not in capsys.readouterr().err
+
+
+def test_f2_a_refusal_after_the_no_prompt_case_is_one_line(box):
+    rc, out, err = _run(box, box["fresh"], "run", "--profile", "balanced")
+    assert rc == 2 and out == "", (out, err)
+    assert len(err.splitlines()) == 1 and "not a terminal" in err, err
 
 
 # ---- R3: a helper's run is never starter --------------------------------------------------
