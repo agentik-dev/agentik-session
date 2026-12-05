@@ -176,7 +176,10 @@ class _Ctx:
 # ---- R8 to R11: the judges ----------------------------------------------------------------------
 
 _RM_SAFE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:\?[^}]*\}")
-_RM_VAR = re.compile(r"\$[A-Za-z_{(]")
+# review 1 N1: and every `$` form zsh or bash expands to a word that may be empty: zsh's flags
+# `$~`, `$=`, `$^`, `$+`, `$#`, the positional `$0`..`$9`, `$@`, `$*`, and `$!`; such a word has no
+# plain name (`_bare_names`), so it gets the generic line. `$$`, `$?`, `$-` are never empty.
+_RM_VAR = re.compile(r"\$[A-Za-z_{(~=^+#0-9@*!]")
 _ELSEWHERE = ("-C", "--git-dir", "--work-tree")
 _ENV_ELSEWHERE = ("GIT_DIR=", "GIT_WORK_TREE=")
 _CFG_TAKES = frozenset({"--file", "-f", "--blob", "--type", "--default", "--comment"})

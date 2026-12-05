@@ -175,3 +175,19 @@ def test_f1_other_words_keep_their_rewrite(a):
         assert not lineguard._here_word(w, here), w
     assert lineguard._here_word(here + "/./", here) and not lineguard._here_word(here, None)
 
+
+# Review 1 N1: zsh's flag forms and the positional and special parameters are variables too
+N1_REFUSED = ["rm -rf $~S/x", "rm -rf $=S/x", "rm -rf $^S/x", 'rm -rf "$~S"/x',
+              "rm -rf -- $~S/x", "S=/tmp/x; rm -rf $~S/old", "rm -rf $1/x", "rm -rf $1:h/x",
+              'rm -rf "$@"/y', "rm -rf $*/z", "rm -rf $+S/x", "rm -rf $#S/x", "rm -rf $0/x",
+              "rm -rf $9/x", 'rm -rf -- "$1"/x', "rm -rf $!/x", "S=/tmp/x; rm -rf $^S/old"]
+
+
+def test_n1_a_zsh_flag_or_positional_dollar_form_is_refused_with_the_generic_line(a):
+    for line in N1_REFUSED:
+        reason = _refused(a, line)
+        assert "stops on an empty variable" not in reason, (line, reason)
+        assert "stops when T is empty" in reason, (line, reason)      # the generic example
+    _passed(a, "S=/tmp/x; rm -rf $S/old")
+    _passed(a, "rm -rf /tmp/x.$$")
+
