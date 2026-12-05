@@ -246,7 +246,8 @@ _SPECIAL = frozenset((
     "functrace patchars widgets keymaps sysparams errnos zsh_scheduled_events "
     "precmd_functions preexec_functions chpwd_functions periodic_functions "
     "zshaddhistory_functions zshexit_functions "
-    "zsh_eval_context functions_source termcap terminfo").split())   # lg-rewrite-edges R3
+    "zsh_eval_context functions_source termcap terminfo "             # lg-rewrite-edges R3
+    "KEYBOARD_HACK").split())                                          # its review 1 N2
 _SPECIAL_HEADS = tuple("BASH ZSH ZLE_ LC_ COMP_ READLINE_ HIST dis_".split())
 
 

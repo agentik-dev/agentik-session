@@ -191,3 +191,9 @@ def test_n1_a_zsh_flag_or_positional_dollar_form_is_refused_with_the_generic_lin
     _passed(a, "S=/tmp/x; rm -rf $S/old")
     _passed(a, "rm -rf /tmp/x.$$")
 
+
+# Review 1 N2: zsh's KEYBOARD_HACK reads back other than assigned
+def test_n2_keyboard_hack_is_no_fixed_name(a):
+    assert "KEYBOARD_HACK" in lineguard._SPECIAL
+    _refused(a, "KEYBOARD_HACK=/tmp/x; rm -rf $KEYBOARD_HACK/old")
+
