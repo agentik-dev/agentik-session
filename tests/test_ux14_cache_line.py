@@ -8,6 +8,8 @@ import json
 import os
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from claude_session import hooks, rules
 from test_band import SID, _context, lim, record
 
@@ -115,3 +117,16 @@ def test_edges_r2_pacing_off_then_on_says_the_line_again(monkeypatch):
     _pacing(True)
     assert _cache() == [LINE_1H]                # back on: said again
     assert _cache() == []
+
+
+@pytest.mark.parametrize("why", ["within plan usage, 5h 1e-05%", "within plan usage, 5h -3%",
+                                 "within plan usage, 7d 1e+06%", "within plan usage, 7d 41.5%"])
+def test_edges_r3_a_figure_in_any_form_is_dropped(why):
+    assert rules.hint("1h", why) == LINE_1H
+
+
+def test_edges_r3_lifetime_s_exponent_figure_is_dropped(tmp_path):
+    band = {"P": 0.00001, "resetsAt": (datetime.now(UTC) + timedelta(hours=2)).isoformat()}
+    ttl, why = rules.lifetime({"HOME": str(tmp_path)}, str(tmp_path), band)
+    assert (ttl, why) == ("1h", "within plan usage, 5h 1e-05%")
+    assert rules.hint(ttl, why) == LINE_1H
