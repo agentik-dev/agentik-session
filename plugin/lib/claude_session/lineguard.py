@@ -668,8 +668,13 @@ def _git(c):
     return shellreader.git_words(c.args)
 
 
-def _elsewhere(c, globs) -> bool:
-    return (any(o.split("=", 1)[0] in _ELSEWHERE for o, _ in globs)
+def _elsewhere(c, globs, here=None) -> bool:
+    """Whether git is aimed away from where the shell stands. With `here` (lg-rewrite-edges'
+    review 1 N3, for `git init`), a `-C` whose word names the shell's folder (`_here_word`) is
+    no elsewhere: `git -C . init` is a bare `git init` there."""
+    return (any(o.split("=", 1)[0] in _ELSEWHERE
+                and not (here and o == "-C" and v is not None and _here_word(v, here))
+                for o, v in globs)
             or any(p.startswith(_ENV_ELSEWHERE) for p in c.pre))
 
 
@@ -780,7 +785,7 @@ def _init(c, k, ctx, cell):
     with each bare name as `${NAME:?}` (fix F9), else the generic line, as for a word after
     `init` that starts with a `~` but no tilde prefix (review 4 F1)."""
     g = _git(c)
-    if g is None or g[1] not in ("init", "init-db") or _elsewhere(c, g[0]):
+    if g is None or g[1] not in ("init", "init-db") or _elsewhere(c, g[0], ctx.here):
         return None
     move = _last_move(c, k, ctx)
     word = _cd_word(move[1]) if move else None

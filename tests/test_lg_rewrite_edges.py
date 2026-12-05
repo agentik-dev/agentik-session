@@ -197,3 +197,18 @@ def test_n2_keyboard_hack_is_no_fixed_name(a):
     assert "KEYBOARD_HACK" in lineguard._SPECIAL
     _refused(a, "KEYBOARD_HACK=/tmp/x; rm -rf $KEYBOARD_HACK/old")
 
+
+# Review 1 N3: a `-C` word that names where the shell stands is no elsewhere
+N3_REFUSED = ["git -C . init", 'git -C "." init -q', "git -C ./ init", 'git -C "${PWD:?}" init -q',
+              "git -C ~+ init -q", "git -C $PWD init", "git -C . -C ./. init",
+              'git -C ~+/"." init -q']
+N3_PASSED = ["git -C sub init", "git -C . -C sub init", "git -C sub -C . init",
+             "git --git-dir=x -C . init", "GIT_DIR=x git -C . init", "git -C ~+/sub init"]
+
+
+def test_n3_git_c_here_init_is_judged_as_a_bare_init(a):
+    here = str(a[1])
+    for line in N3_REFUSED + [f"git -C {here} init", f"git -C {here}/ init -q"]:
+        _refused(a, line)
+    for line in N3_PASSED:
+        _passed(a, line)
