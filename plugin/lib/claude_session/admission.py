@@ -1788,58 +1788,16 @@ def _line_end(b: dict, now: datetime) -> list:
     return parts
 
 
-def _band_when(v: str, w: tuple, base: datetime) -> str:
-    """A `demand` stamp `_wall` took: HH:MM within 24 hours of `base`, else Ddd HH:MM."""
-    clock = f"{w[0]}:{w[1]}"
-    return clock if w[2] - base <= timedelta(hours=24) else f"{_weekday(v)} {clock}"
-
-
-def _band_base(b: dict, now: datetime) -> datetime:
-    a = _wall(b.get("at"))
-    return a[2] if a is not None else now
-
-
-def _band_to(b: dict, now: datetime):
-    """`avoid to 11:00` from a `none` entry's `demand` (packet S44), None with no band, an
-    `until` `_wall` refuses, or an `until` not after now: `demand` is resolved only at
-    band.json writes, so an idle login's can be past its end, and then says nothing."""
-    d = b.get("demand")
-    if not isinstance(d, dict):
-        return None
-    name, u = d.get("band"), _wall(d.get("until"))
-    if not isinstance(name, str) or not name or u is None or u[2] <= now:
-        return None
-    return f"{name} to {_band_when(d['until'], u, _band_base(b, now))}"
-
-
 def draws_week(b) -> bool:
     """Does `band_line` draw this entry by `_line_none`, the line that carried the band until
     pl1: a `none` entry, or a `five_hour` one with no five-hour figure and no ceiling (packet
-    S51, `5h no reading`)? `status` shows the band for exactly these (pl1 review 1, F1)."""
+    S51, `5h no reading`)? `status --json` shows `band: {window}` for exactly these (pl1 review 1,
+    F1; packet rm-busy-hours R3: no schedule words)."""
     if not isinstance(b, dict):
         return False
     return b.get("window") == NO_WINDOW or (
         b.get("window") == "five_hour" and _real(b.get("P")) is None
         and _real(b.get("ceiling")) is None)
-
-
-def band_status(b, now: datetime | None = None):
-    """`status`'s line on a band `draws_week` takes, with a `demand` it can draw: `band: avoid
-    to 11:00; next good 23:00, best 16:00`, a `next` listed only when present and in the
-    future; None otherwise, so a five-hour band with a figure leaves `status` as it was."""
-    now = now or datetime.now(timezone.utc)
-    if not draws_week(b):
-        return None
-    to = _band_to(b, now)
-    if to is None:
-        return None
-    nexts = b["demand"].get("next")
-    items = []
-    for name in demand_mod.REPORTED if isinstance(nexts, dict) else ():
-        w = _wall(nexts.get(name))
-        if w is not None and w[2] > now:
-            items.append(f"{name} {_band_when(nexts[name], w, _band_base(b, now))}")
-    return f"band: {to}" + (f"; next {', '.join(items)}" if items else "")
 
 
 def mix_status(mx, now: datetime | None = None) -> str | None:

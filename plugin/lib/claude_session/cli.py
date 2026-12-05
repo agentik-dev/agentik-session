@@ -512,8 +512,7 @@ def cmd_status(args) -> int:
         d = {**d, "launched": _launched(sdir, env), **warned(sdir)}   # ss3 R2; pf1 F3
         band = admission.session_band(admission.read_band(env), sid)   # S44: the band, from band.json
         if args.json and admission.draws_week(band):   # pl1 review 1 F1: S51's week line too
-            dem = band.get("demand")           # under `band`: the meter's own `window` is its context
-            d = {**d, "band": {"window": band["window"], **({"demand": dem} if isinstance(dem, dict) else {})}}
+            d = {**d, "band": {"window": band["window"]}}   # under `band`: the meter's own `window` is its context
         facts = _admission_facts(band)          # pl1 R3: what left the prompt line
         if args.json and facts:
             d = {**d, "admission": facts}
@@ -533,9 +532,6 @@ def cmd_status(args) -> int:
                     else chain.held_line(state, env.get(hooks.CHAIN_VAR) or "", sid))
             if held:                            # S37: a respawn hold, said while it stands
                 print(held)
-            line = admission.band_status(band)
-            if line:
-                print(line)
             from datetime import datetime, timezone
             mix = admission.mix_status(facts.get("mix"), datetime.now(timezone.utc))   # F2
             if mix:                             # pl1 R3: each family's share, the next family
