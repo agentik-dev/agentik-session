@@ -1,7 +1,11 @@
 """Row ux14-cache-line R1: the prompt's cache line prints at a session's first prompt and
 then only when its lifetime (TTL) or its idle-wake bound differs from the last one this
 session printed, kept in the session's own state; it carries no usage figure, which the
-meter's own line gives."""
+meter's own line gives. Row ux14-cache-edges: a compaction, or a prompt on which pacing
+is off, drops that state, so the line is said again; the figure goes in any form; the
+fallbacks (no id, a failed write, a corrupt state file) say it every prompt."""
+import json
+import os
 from datetime import datetime, timedelta, timezone
 
 from claude_session import hooks, rules
@@ -70,3 +74,34 @@ def test_r1_the_line_carries_no_usage_figure():
     assert rules.hint("5m", "past plan usage, 7d 100%") == LINE_5M
     assert rules.hint("5m", "promptCacheTtl, project settings").startswith(
         "cache 5m (promptCacheTtl, project settings): ")
+
+
+def _on(monkeypatch):
+    monkeypatch.setattr(hooks, "used_pct", lambda *a, **k: 97.0)
+    now = datetime.now(UTC)
+    record({"kind": "reading", "rateLimits": lim(72, now + timedelta(hours=2))}, now)
+
+
+def _pacing(on: bool) -> None:
+    """The session's resolved pacing set by hand: a start resolves the test home's profile."""
+    resolved = hooks._session_dir(SID, os.environ) / "resolved.json"
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    resolved.write_text(json.dumps({"session": {"pacing": {"enabled": on}}}))
+
+
+def test_edges_r1_a_compaction_between_two_prompts_says_the_line_again(monkeypatch):
+    _on(monkeypatch)
+    assert _cache() == [LINE_1H]
+    assert _cache() == []
+    hooks.session_start({"session_id": SID, "source": "compact"})
+    _pacing(True)
+    assert _cache() == [LINE_1H]
+    assert _cache() == []
+
+
+def test_edges_r1_a_resume_keeps_the_state(monkeypatch):
+    _on(monkeypatch)
+    assert _cache() == [LINE_1H]
+    hooks.session_start({"session_id": SID, "source": "resume"})
+    _pacing(True)
+    assert _cache() == []                       # only a compaction drops it

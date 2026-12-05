@@ -2103,6 +2103,18 @@ def _cache_line(payload: dict) -> str | None:
         return None
 
 
+def _cache_line_drop(payload: dict, env) -> None:
+    """Row ux14-cache-edges R1, R2: the session's CACHE_LINE removed, so its next prompt says
+    the cache line again: at a compaction (SessionStart, `source` compact) and on a prompt
+    with pacing off. Never raises."""
+    try:
+        own = _session_dir(payload.get("session_id"), env, fallback=False)
+        if own is not None:
+            (own / CACHE_LINE).unlink(missing_ok=True)
+    except Exception:  # noqa: BLE001 - a state left is a line held back, as before
+        pass
+
+
 def _gate_lines(payload: dict, env, event: str, out: dict, alone: bool,
                 line: str | None = None) -> list[str]:
     """S38 ruling 3: the main thread's inbox of gate results, whatever the posture. At most
@@ -2594,6 +2606,8 @@ def session_start(payload: dict, env=None) -> dict:
     """SessionStart: what it says, `_start_said`, the session's process on record (rj1 A3),
     then, after all of it, the line of a sitting whose chain's launcher is gone (rj1 A4)."""
     env = os.environ if env is None else env
+    if payload.get("source") == "compact":              # row ux14-cache-edges R1
+        _cache_line_drop(payload, env)
     try:
         out, raised = _start_said(payload, env), None
     except Exception as e:                              # noqa: BLE001 - raised again below
