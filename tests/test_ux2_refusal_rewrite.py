@@ -153,6 +153,9 @@ def test_r5_a_cd_into_a_folder_the_line_made_is_trusted_for_git_init(box):
         _passed(box, line, box.a)
     for line, word in R5_REFUSED:
         reason = _refused(box, line, box.a)
+        if word in (".", "x/..", "./"):     # lg-rewrite-edges R2: where the shell stands
+            assert '`git -C "' not in reason and "git -C <folder> init" in reason, (line, reason)
+            continue
         assert f'`git -C "{word}" init -q`' in reason, (line, reason)
     reason = _refused(box, "mkdir new && cd new && git init ..", box.a)
     assert '`git -C "new" init -q ..`' in reason, reason
