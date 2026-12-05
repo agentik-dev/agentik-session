@@ -68,6 +68,8 @@ Amended 2026-10-30 by packet S43: a `none` entry draws `no 5h window · 7d 62% �
 
 Amended 2026-10-30 by packet S44: a `none` entry gains `demand` {`band`, `until`, `next`}, resolved at each band.json write from `claude_session/bands.yaml` or the user's whole replacement of it; `demand.band` and `demand.until` are a contract with the relay's plan. The line gains `band avoid to 11:00` after the week's reset, in both twins, left out with no band, a stamp the reader refuses, or an `until` not after now. A `none` answer gains `band`. A `five_hour` entry, answer and line are unchanged and never read the file. `decide` does not read it either: no verdict waits for a band.
 
+Amended 2026-12-04 by packet rm-busy-hours: the schedule is gone. `claude_session/bands.yaml` and `demand.py` are removed; a `none` entry carries no `demand`, a `none` answer no `band`, and `status` no `band:` line. A band.json an older version wrote with `demand` still reads. S44's contract with the relay's plan ends on the writer's side: the relay's reader (`BandDemand`, the `· avoid to` suffix) goes in a row of its own.
+
 ### §3.6 Using 90% without crossing 100
 
 The target is a floor on use, and the ceiling is a cap. A spawn is refused only at the cap. A deferral ends as soon as it fits. "Room for N" tells the orchestrator to pull work forward. `report` prints each window's last reading as `held` (spawns waited) or `idle` (nothing waited). The Mod cannot make work, so an idle window under 90 is reported, never hidden.

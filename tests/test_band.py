@@ -130,8 +130,7 @@ def lim(pct, resets=RESETS):
 
 def test_record_rewrites_band_json_atomically_and_0600():
     record({"kind": "start", "interactive": True}, at(12))
-    f = band_file()                    # a record's write carries the demand reader (S44, S51)
-    assert isinstance(f.pop("demand"), dict)
+    f = band_file()                    # no schedule's key (packet rm-busy-hours R1)
     assert f == {
         "P": None, "peak": None, "room": None, "P7": None, "ceiling_7d": 97, "resetsAt": None,
         "until": None, "bound": "seven_day", "running": 0,

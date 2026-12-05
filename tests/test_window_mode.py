@@ -438,10 +438,10 @@ def test_top_level_is_current_login():
 
 # ---- §4: band.json -----------------------------------------------------------------------------
 
-def test_five_hour_entry_gains_window_and_slot_and_no_demand():
+def test_five_hour_entry_gains_window_and_slot():
     b = admission.band([reading(at(10), L5(40, 50))], NOW, settings(), tz=UTC)
     assert (b["window"], b["slot"], b["P"], b["bound"]) == ("five_hour", "Fri-2100Z", 40, "five_hour")
-    assert "demand" not in b and "ceiling_7d" not in b
+    assert "ceiling_7d" not in b
 
 
 def test_none_entry_is_the_record_s_shape():
@@ -504,6 +504,11 @@ def test_band_line_none_draws_the_module_s_cases():
     now = _ts_now()
     cases = json.loads(_ts_fixture("BAND_NONE_CASES"))
     assert len(cases) >= 20
+    lines = [line for _, line in cases]          # from test_bands.py (rm-busy-hours R5)
+    assert "no 5h window · 7d 62% · week resets Fri 13:00 (4d1h) · 3 helpers" in lines   # pl1 R1, pl2 R3
+    assert not any(l.startswith("band ") or " · band " in l for l in lines)
+    assert any(e.get("P", 0) is None and e.get("bound") == "seven_day" and "window" not in e
+               and l.startswith("5h no reading · week resets ") for e, l in cases)       # S43's refuter F4
     for entry, line in cases:
         assert admission.band_line(entry, now) == line, entry
 
