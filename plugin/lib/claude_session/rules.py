@@ -144,8 +144,9 @@ HINT = {"1h": "cache 1h ({why}): an idle wake waits at most {warm} s, so the cac
               "the long fallback, never an early wake to keep the cache",
         "off": "cache off ({why}): no wait keeps it warm; an idle wait takes the long "
                "fallback, never an early wake to keep a cache"}
-# The usage figure `lifetime` ends a plan reason with; the prompt line drops it (row ux14).
-_FIGURE = re.compile(r", (?:5h|7d) [0-9.]+%\Z")
+# The usage figure `lifetime` ends a plan reason with; the prompt line drops it (row ux14),
+# in any form `{:g}` gives it: exponent and negative too (row ux14-cache-edges R3).
+_FIGURE = re.compile(r", (?:5h|7d) [^,]*%\Z")
 TAIL = "; agentik-session rules prints both"
 # With a fill word on the block holds three parts, and `rules` prints all three; two bytes
 # shorter, so the cache part stays with either word (the FW1b refuter round's F3).
