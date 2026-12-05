@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import (SEMVER, demand, hooks, install, instructionguard, instructions, measure, meter,
+from . import (SEMVER, hooks, install, instructionguard, instructions, measure, meter,
                mod, records, resolver)
 
 PLUGIN_ID = "session@agentik"
@@ -951,12 +951,6 @@ def _check_measure(env) -> Check:
     return Check("measure", True, measure.line(sdir) + where, warn=warn)
 
 
-def _check_bands(env) -> list:
-    """A bad user bands file, or a shipped one that does not bind: a warn row each, never a
-    failure; no row at all on a good file or none (packet S44)."""
-    return [Check("bands", True, note, warn=True) for note in demand.schedule(env)[2]]
-
-
 def _check_hooks_cut(env) -> Check | None:
     """Packet hk1 R2: `warn` while `hooks.jsonl` (both generations) holds a PreToolUse cut at
     its wall, since a guard that was cut passed its line unread; no row otherwise. It reads the account's log,
@@ -1082,8 +1076,6 @@ def run(env=None, cwd=None) -> Report:
         add(rec)                 # rr5a R7: after guard, only in a git checkout
     for row in _check_renamed(cwd, _renamed(env, cwd)):
         add(row)                 # agentik-r1 §6.3: after measure, so no row moves
-    for row in _check_bands(env):
-        add(row)                 # packet S44: only on a bad file
     ans = _check_answers(env)
     if ans:
         add(ans)                 # lr2 A1: only where the map's file exists

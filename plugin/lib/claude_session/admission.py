@@ -29,7 +29,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import config, resolver, rules, store
-from . import demand as demand_mod
 from .hooks import _SID
 
 DIR = "admission"
