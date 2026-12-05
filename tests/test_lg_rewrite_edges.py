@@ -137,3 +137,17 @@ def test_r4_a_glob_cd_word_or_a_mkdir_mode_option_is_refused(a):
     for line in R4_REFUSED:
         _refused(a, line)
     _passed(a, "mkdir -p new && cd new && git init -q")
+
+
+# R5 (n581): `wait -p NAME` sets NAME (bash 5.1), so it joins the commands that set a name
+R5_REFUSED = ["S=/a; wait -p S; rm -rf $S/x", "S=/a && wait -p S && rm -rf $S/x",
+              "S=/a; wait -n -p S; rm -rf $S/x", "S=/a; wait; rm -rf $S/x"]
+
+
+def test_r5_wait_p_sets_its_name(a):
+    for line in R5_REFUSED:
+        _refused(a, line)
+    cmds, _ = lineguard.shellreader.commands("S=/a; wait -p S; echo $S", "/", {})
+    assert [k for k, _v, _l, _a in lineguard._assigns(cmds)["S"]] == [0, 1]
+    cmds, _ = lineguard.shellreader.commands("wait 12 %1; echo", "/", {})
+    assert lineguard._assigns(cmds) == {}

@@ -898,7 +898,7 @@ def _assigns(cmds) -> dict:
                     out.setdefault(a, []).append((k, None, c.level, False))
         if c.name in ("for", "select") and c.args:
             out.setdefault(c.args[0], []).append((k, None, c.level, False))
-        if c.name in ("read", "mapfile", "readarray", "getopts", "printf"):
+        if c.name in ("read", "mapfile", "readarray", "getopts", "printf", "wait"):   # R5: -p
             for a in c.args:
                 if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", a):
                     out.setdefault(a, []).append((k, None, c.level, False))
