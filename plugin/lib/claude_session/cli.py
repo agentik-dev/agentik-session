@@ -2155,8 +2155,9 @@ def starter_lines(env) -> list:
 
 
 # Packet ux3-starter-edges R2: what `run` says where it sends no `run.prompt`.
-RUN_NO_PROMPT = (f"{RUN}: no history/sittings/ here, so run.prompt, which reads the newest "
-                 "charter there, is not sent; claude starts with no first prompt")
+RUN_NO_PROMPT = (f"{RUN}: no agentik setup here (history/sittings/ in a git repo, or in its "
+                 "records folder), so run.prompt, which reads the newest charter there, is "
+                 "not sent; claude starts with no first prompt")      # its fix round N4
 
 
 def run_starter(cwd, env) -> bool:

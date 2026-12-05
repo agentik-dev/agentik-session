@@ -124,6 +124,7 @@ def _frontier_user(box):
 def _said_no_prompt(err):
     said = [ln for ln in err.splitlines() if "run.prompt" in ln]
     assert len(said) == 1 and "history/sittings/" in said[0], err
+    assert said[0].startswith("akt: no agentik setup here ("), err    # fix round N4
     assert "starter" not in err, err
 
 
@@ -189,3 +190,11 @@ def test_r3_a_helper_s_run_is_not_starter(box, where):
     assert "starter" not in err and "agentik session setup" not in err, err
     rc, out, err = _run(box, box[where], "run", "-n", "--", "do X", CLAUDE_SESSION_HELPER="1")
     assert rc == 0 and "starter" not in err, err
+
+
+def test_n4_a_loose_folder_with_sittings_is_no_agentik_setup(box):
+    (box["loose"] / "history" / "sittings").mkdir(parents=True)
+    rc, out, err = _run(box, box["loose"], "run", "-n", "--profile", "balanced")
+    assert rc == 0, err
+    _said_no_prompt(err)
+    assert "in a git repo" in err, err
