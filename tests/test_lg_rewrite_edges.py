@@ -93,3 +93,31 @@ def test_r2_other_cd_words_keep_their_rewrite(a):
     assert '`git -C "new" init -q`' in _refused(a, "cd new && git init")
     assert '`git -C "${S:?}/.." init -q`' in _refused(a, "cd $S/.. && git init")
     assert '`git -C "./new" init -q`' in _refused(a, "cd ./new && git init")
+
+
+# R3 (n579): zsh's read-only specials are no fixed name; a zsh modifier gets no rewrite
+R3_SPECIAL = ["zsh_eval_context", "functions_source", "termcap", "terminfo"]
+R3_MODIFIER = ["rm -rf $S:h/x", "rm -rf $S:t", "rm -rf $S:r", "rm -rf $S:e/x", "rm -rf $S:a",
+               'rm -rf "$S:h"/x', "rm -rf /tmp/$S:h", "S=/a/b; rm -rf $S:h/x",
+               "rm -rf $S/x $T:h"]
+
+
+def test_r3_zsh_s_read_only_specials_are_no_fixed_name(a):
+    for name in R3_SPECIAL:
+        assert name in lineguard._SPECIAL
+        _refused(a, f"{name}=/a; rm -rf ${name}/x")
+        _refused(a, f"{name}=/a && rm -rf ${{{name}}}/x")
+
+
+def test_r3_a_zsh_modifier_gets_no_guarded_rewrite(a):
+    for line in R3_MODIFIER:
+        reason = _refused(a, line)
+        assert "${S:?}" not in reason and "stops on an empty variable" not in reason, (line, reason)
+        assert "stops when T is empty" in reason, (line, reason)      # the generic example
+    reason = _refused(a, "cd $T:h && git init")
+    assert "`git -C \"" not in reason and GENERIC in reason, reason
+
+
+def test_r3_a_braced_name_then_a_colon_keeps_its_rewrite(a):
+    assert '`rm -rf "${S:?}:h/x"`' in _refused(a, "rm -rf ${S}:h/x")
+    assert '`rm -rf "${S:?}/x"`' in _refused(a, "rm -rf $S/x")

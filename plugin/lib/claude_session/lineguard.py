@@ -242,7 +242,8 @@ _SPECIAL = frozenset((
     "modules nameddirs userdirs usergroups funcstack funcfiletrace funcsourcetrace "
     "functrace patchars widgets keymaps sysparams errnos zsh_scheduled_events "
     "precmd_functions preexec_functions chpwd_functions periodic_functions "
-    "zshaddhistory_functions zshexit_functions").split())
+    "zshaddhistory_functions zshexit_functions "
+    "zsh_eval_context functions_source termcap terminfo").split())   # lg-rewrite-edges R3
 _SPECIAL_HEADS = tuple("BASH ZSH ZLE_ LC_ COMP_ READLINE_ HIST dis_".split())
 
 
@@ -372,6 +373,11 @@ def _unsafe(w: str, c, k: int, ctx) -> bool:
 
 _TILDE = re.compile(r"~[A-Za-z0-9._+-]*(?=/|\Z)")
 _ESCAPED = re.compile(r"\\[$`]")         # review 2 F9: the reader reads `\$` as a variable
+
+
+# lg-rewrite-edges R3 (n579): a bare `$NAME` then `:` is a zsh modifier (`$S:h` is S's head
+# under zsh, `<S>:h` under bash), so no rewrite names the line's path in both
+_ZSH_MOD = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*:")
 
 
 def _dq(w: str) -> str:
@@ -600,6 +606,8 @@ def _rewrite(raw: str, keep: set):
     Review 3 F2: a word that starts with a `~` but no tilde prefix `_dq` keeps (`~$S`, `~"$S"`)
     gives None, the generic example, since zsh expands `~$S` and a quoted one would not."""
     if raw.startswith("~") and not _TILDE.match(raw):
+        return None
+    if _ZSH_MOD.search(raw):                # lg-rewrite-edges R3 (n579): bash and zsh differ
         return None
     rest = _REF.sub("", raw)
     if not rest or _PLAIN.match(rest):
