@@ -2136,12 +2136,16 @@ STARTER_WARNING = ("warning: the profile is starter, which never restarts: this 
 
 
 def starter_lines(env) -> list:
-    """R2: `run`'s words under starter, the setup line and the user-file line last."""
+    """R2: `run`'s words under starter, the setup line and the user-file lines last, in block
+    form (packet ux3-starter-edges R1), which `setup --yes` can later edit."""
     return [f"{RUN}: the profile here is starter, which never restarts; to restart from a "
             "written plan instead of compacting, run the first line below, or write the "
-            "second in the user file:",
+            "lines after it in the user file:",
             "  agentik session setup",
-            f"  {resolver._user_file(env)}: defaults: {{profile: {resolver.FULL_PROFILE}}}"]
+            f"  {resolver._user_file(env)}, the profile line under its `defaults:` where it "
+            "has one:",
+            "    defaults:",
+            f"      profile: {resolver.FULL_PROFILE}"]
 
 
 def run_starter(cwd, env) -> bool:
