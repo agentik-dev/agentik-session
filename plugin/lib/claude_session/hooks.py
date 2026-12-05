@@ -2078,12 +2078,15 @@ def _cache_line(payload: dict) -> str | None:
     session's pacing is on and something names the lifetime; None otherwise. Row ux14 R1: said
     at the session's first prompt and then only when the lifetime or its idle-wake bound
     differs from the last one printed, kept in the session's CACHE_LINE (keyed on the
-    payload's id alone); with no id, or a failed write, it is said as before, every prompt."""
+    payload's id alone); with no id, or a failed write, it is said as before, every prompt.
+    Row ux14-cache-edges R2: a prompt that holds it back because pacing is off drops that
+    state, so pacing back on says it again."""
     try:
         env = os.environ
         sdir = _session_dir(payload.get("session_id"), env)
         s = (_load_json(sdir / "resolved.json").get("session") or {}) if sdir else {}
         if not rules.parts(s)[1]["enabled"]:
+            _cache_line_drop(payload, env)              # row ux14-cache-edges R2
             return None
         cwd = payload.get("cwd") or env.get("CLAUDE_PROJECT_DIR") or os.getcwd()
         ttl, why = _lifetime(cwd, env, payload.get("session_id"))
@@ -2101,6 +2104,18 @@ def _cache_line(payload: dict) -> str | None:
         return line
     except Exception:  # noqa: BLE001 - the line never breaks the prompt hook
         return None
+
+
+def _cache_line_drop(payload: dict, env) -> None:
+    """Row ux14-cache-edges R1, R2: the session's CACHE_LINE removed, so its next prompt says
+    the cache line again: at a compaction (SessionStart, `source` compact) and on a prompt
+    with pacing off. Never raises."""
+    try:
+        own = _session_dir(payload.get("session_id"), env, fallback=False)
+        if own is not None:
+            (own / CACHE_LINE).unlink(missing_ok=True)
+    except Exception:  # noqa: BLE001 - a state left is a line held back, as before
+        pass
 
 
 def _gate_lines(payload: dict, env, event: str, out: dict, alone: bool,
@@ -2594,6 +2609,8 @@ def session_start(payload: dict, env=None) -> dict:
     """SessionStart: what it says, `_start_said`, the session's process on record (rj1 A3),
     then, after all of it, the line of a sitting whose chain's launcher is gone (rj1 A4)."""
     env = os.environ if env is None else env
+    if payload.get("source") == "compact":              # row ux14-cache-edges R1
+        _cache_line_drop(payload, env)
     try:
         out, raised = _start_said(payload, env), None
     except Exception as e:                              # noqa: BLE001 - raised again below

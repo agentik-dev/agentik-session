@@ -312,6 +312,8 @@ def test_s30_f1_project_settings_come_from_the_project_dir(monkeypatch, tmp_path
     monkeypatch.delenv("CLAUDE_PROJECT_DIR")                 # unset: the payload's cwd
     bits = _context(hooks.user_prompt_submit({"session_id": SID, "cwd": str(repo)}))
     assert not any(x.startswith("cache ") for x in bits)     # 5m again: not said again (ux14)
+    assert hooks._lifetime(str(repo), os.environ, SID) == (
+        "5m", "promptCacheTtl, project settings")            # the cwd leg's scope (ux14-cache-edges R4)
     bits = _context(hooks.user_prompt_submit({"session_id": SID, "cwd": str(repo / "sub")}))
     assert bits[-1] == S30_1H
 
