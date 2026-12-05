@@ -693,10 +693,22 @@ def _norm(w: str):
     return None if all(p in ("", ".", "..") for p in n.split("/")) else n
 
 
-def _here_word(w: str) -> bool:
+# review 1 F1: the shell's own folder by name: `~+`, `$PWD`, `${PWD}` or `${PWD:?...}`
+_HERE_HEAD = re.compile(r"(?:~\+|\$PWD|\$\{PWD(?::\?[^}]*)?\})(?=/|\Z)")
+
+
+def _here_word(w: str, here=None) -> bool:
     """lg-rewrite-edges R2 (n578): whether a cd word names the folder the shell stands in, read
-    lexically, no filesystem: no expansion, and its path normalises to `.` (`.`, `./`, `./.`)."""
-    return not _EXPANDS.search(w) and not w.startswith("~") and posixpath.normpath(w) == "."
+    lexically, no filesystem: no expansion, and its path normalises to `.` (`.`, `./`, `./.`).
+    Review 1 F1: or it is `~+`, `$PWD`, `${PWD}` or `${PWD:?...}` then only `.` segments, or an
+    absolute literal that normalises to `here`, the shell's folder."""
+    m = _HERE_HEAD.match(w)
+    if m:
+        return all(p in ("", ".") for p in w[m.end():].split("/"))
+    if _EXPANDS.search(w) or w.startswith("~"):
+        return False
+    n = posixpath.normpath(w)
+    return n == "." or (bool(here) and w.startswith("/") and n == posixpath.normpath(here))
 
 
 _INIT_TAKES = frozenset({"-b", "--initial-branch", "--template", "--separate-git-dir",
@@ -774,7 +786,7 @@ def _init(c, k, ctx, cell):
     there = _rewrite(raw[move[1].args.index(word)], set()) if raw else None
     if any(w.startswith("~") and not _TILDE.match(w) for w in g[2]):
         there = None                        # review 4 F1: `~$S` after init, as `_rewrite` does
-    if word is not None and _here_word(word):
+    if word is not None and _here_word(word, ctx.here):
         there = None                        # lg-rewrite-edges R2: `-C .` repeats the refused act
     if there is not None:                   # fix F9: the cd word as written, its names guarded
         rest = [_shown(w) for w in g[2] if w not in ("-q", "--quiet")]

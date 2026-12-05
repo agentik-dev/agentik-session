@@ -151,3 +151,27 @@ def test_r5_wait_p_sets_its_name(a):
     assert [k for k, _v, _l, _a in lineguard._assigns(cmds)["S"]] == [0, 1]
     cmds, _ = lineguard.shellreader.commands("wait 12 %1; echo", "/", {})
     assert lineguard._assigns(cmds) == {}
+
+
+# Review 1 F1: `~+`, `$PWD` and the cwd's own absolute path name where the shell stands too
+F1_HERE = ["~+", "~+/", "~+/.", "~+/./.", "$PWD", '"$PWD"', "${PWD}", '"${PWD}"', '"${PWD:?}"',
+           "$PWD/."]
+
+
+def test_f1_the_shell_s_own_folder_by_any_spelling_gets_the_generic_line(a):
+    here = str(a[1])
+    for w in F1_HERE + [here, here + "/", here + "/.", f'"{here}"', here + "//."]:
+        reason = _refused(a, f"cd {w} && git init")
+        assert reason.count("`git -C ") == 1 and GENERIC in reason, (w, reason)
+
+
+def test_f1_other_words_keep_their_rewrite(a):
+    here = str(a[1])
+    assert "`git -C ~+/" in _refused(a, "cd ~+/new && git init")
+    assert '`git -C "${PWD:?}/new" init -q`' in _refused(a, "cd $PWD/new && git init")
+    assert f'`git -C "{here}/new" init -q`' in _refused(a, f"cd {here}/new && git init")
+    assert '`git -C "/elsewhere" init -q`' in _refused(a, "cd /elsewhere && git init")
+    for w in ("~+x", "$PWDx", "${PWDx}", "~+/..", "~", "~-", "$PWD/..", "/", here + "/.."):
+        assert not lineguard._here_word(w, here), w
+    assert lineguard._here_word(here + "/./", here) and not lineguard._here_word(here, None)
+
