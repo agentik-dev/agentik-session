@@ -2137,15 +2137,20 @@ STARTER_WARNING = ("warning: the profile is starter, which never restarts: this 
 
 def starter_lines(env) -> list:
     """R2: `run`'s words under starter, the setup line and the user-file lines last, in block
-    form (packet ux3-starter-edges R1), which `setup --yes` can later edit."""
-    return [f"{RUN}: the profile here is starter, which never restarts; to restart from a "
+    form (packet ux3-starter-edges R1), which `setup --yes` can later edit; where the file's
+    `defaults:` already names a profile, that line is changed (its fix round F1)."""
+    head = [f"{RUN}: the profile here is starter, which never restarts; to restart from a "
             "written plan instead of compacting, run the first line below, or write the "
             "lines after it in the user file:",
-            "  agentik session setup",
-            f"  {resolver._user_file(env)}, the profile line under its `defaults:` where it "
-            "has one:",
-            "    defaults:",
-            f"      profile: {resolver.FULL_PROFILE}"]
+            "  agentik session setup"]
+    if resolver.user_profile(env):                 # F1: a second `profile:` is a duplicate key
+        return head + [f"  {resolver._user_file(env)}: change the `profile:` line under its "
+                       "`defaults:` to:",
+                       f"    profile: {resolver.FULL_PROFILE}"]
+    return head + [f"  {resolver._user_file(env)}, the profile line under its `defaults:` "
+                   "where it has one:",
+                   "    defaults:",
+                   f"      profile: {resolver.FULL_PROFILE}"]
 
 
 # Packet ux3-starter-edges R2: what `run` says where it sends no `run.prompt`.

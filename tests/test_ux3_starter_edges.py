@@ -60,6 +60,43 @@ def test_r1_the_printed_lines_load_frontier_and_setup_still_writes(box, monkeypa
         assert "burst: {line: 0.5}" in user.read_text()
 
 
+def _follow(text, err, user):
+    """The printed words followed as told (fix round F1): where they say to change the
+    `profile:` line under `defaults:`, that line is changed in place."""
+    block = _block(err, user)
+    lines = text.splitlines()
+    at = lines.index("defaults:")
+    for i in range(at + 1, len(lines)):
+        if lines[i].lstrip().startswith("profile:"):
+            pad = lines[i][:len(lines[i]) - len(lines[i].lstrip())]
+            lines[i] = pad + block[-1].strip()
+            return "\n".join(lines) + "\n"
+    raise AssertionError(f"no profile line to change: {err}")
+
+
+def _setup_keeps(box, monkeypatch, user):
+    for k, v in box["env"].items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(chain, "on_tty", lambda: False)
+    assert resolver.user_profile(dict(os.environ)) == "frontier", user.read_text()
+    assert cli.main(["setup", "--yes"]) == 0
+    assert resolver.user_profile(dict(os.environ)) == "frontier", user.read_text()
+
+
+def test_f1_a_user_file_naming_starter_is_told_to_change_that_line(box, monkeypatch):
+    user = _user(box["home"])
+    user.parent.mkdir(parents=True, exist_ok=True)
+    before = "defaults:\n  profile: starter\n  admission: {window: 5h}\n"
+    user.write_text(before)
+    rc, out, err = _run(box, box["fresh"], "run")
+    assert rc == 2, err
+    assert _block(err, user) == ["profile: frontier"], err
+    assert "change" in err.splitlines()[-2], err
+    user.write_text(_follow(before, err, user))
+    _setup_keeps(box, monkeypatch, user)
+    assert "admission: {window: 5h}" in user.read_text()
+
+
 # ---- R2: a named profile with no history/sittings/ sends no run.prompt -------------------
 
 def _prompt(box):
