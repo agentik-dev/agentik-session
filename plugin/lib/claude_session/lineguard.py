@@ -690,9 +690,13 @@ _INIT_TAKES = frozenset({"-b", "--initial-branch", "--template", "--separate-git
 
 
 def _no_folder(rest: list) -> bool:
-    """Whether a `git init`'s own words name no folder: flags and their operands alone."""
+    """Whether a `git init`'s own words name no folder: flags and their operands alone.
+    lg-rewrite-edges R1 (n576): `--separate-git-dir`'s operand is a folder, so the line is
+    judged as main judges it, never as one into a folder the line made."""
     i = 0
     while i < len(rest):
+        if rest[i].split("=", 1)[0] == "--separate-git-dir":
+            return False
         if rest[i] in _INIT_TAKES:
             i += 1
         elif not rest[i].startswith("-"):
