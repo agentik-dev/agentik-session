@@ -74,3 +74,22 @@ def test_r1_other_init_options_keep_their_reading(a):
     assert lineguard._no_folder(["--initial-branch=main"])
     assert '`git -C "new" init -q -b main`' in _refused(a, "mkdir new && cd new && git init -b main")
     _passed(a, "mkdir new && cd new && git init")
+
+
+# R2 (n578): a cd word that is the folder the shell stands in, read lexically, gets no rewrite
+R2_HERE = [".", "./", "./.", '"."', "'./'", ".//."]
+
+
+def test_r2_a_cd_into_where_the_shell_stands_gets_the_generic_line(a):
+    for w in R2_HERE:
+        reason = _refused(a, f"cd {w} && git init")
+        assert "`git -C \"" not in reason and "`git -C ." not in reason, (w, reason)
+        assert GENERIC in reason, (w, reason)
+    reason = _refused(a, "cd . && git init -b main")
+    assert "`git -C \"" not in reason and GENERIC in reason, reason
+
+
+def test_r2_other_cd_words_keep_their_rewrite(a):
+    assert '`git -C "new" init -q`' in _refused(a, "cd new && git init")
+    assert '`git -C "${S:?}/.." init -q`' in _refused(a, "cd $S/.. && git init")
+    assert '`git -C "./new" init -q`' in _refused(a, "cd ./new && git init")

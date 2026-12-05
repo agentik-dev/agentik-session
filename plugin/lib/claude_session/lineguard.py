@@ -685,6 +685,12 @@ def _norm(w: str):
     return None if all(p in ("", ".", "..") for p in n.split("/")) else n
 
 
+def _here_word(w: str) -> bool:
+    """lg-rewrite-edges R2 (n578): whether a cd word names the folder the shell stands in, read
+    lexically, no filesystem: no expansion, and its path normalises to `.` (`.`, `./`, `./.`)."""
+    return not _EXPANDS.search(w) and not w.startswith("~") and posixpath.normpath(w) == "."
+
+
 _INIT_TAKES = frozenset({"-b", "--initial-branch", "--template", "--separate-git-dir",
                          "--object-format", "--ref-format"})
 
@@ -758,6 +764,8 @@ def _init(c, k, ctx, cell):
     there = _rewrite(raw[move[1].args.index(word)], set()) if raw else None
     if any(w.startswith("~") and not _TILDE.match(w) for w in g[2]):
         there = None                        # review 4 F1: `~$S` after init, as `_rewrite` does
+    if word is not None and _here_word(word):
+        there = None                        # lg-rewrite-edges R2: `-C .` repeats the refused act
     if there is not None:                   # fix F9: the cd word as written, its names guarded
         rest = [_shown(w) for w in g[2] if w not in ("-q", "--quiet")]
         fix = " ".join([f"git -C {there} init -q", *rest])
