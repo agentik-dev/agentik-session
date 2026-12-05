@@ -36,12 +36,11 @@ def _friday_after(now: datetime) -> str:
 
 def owner_state(now: datetime | None = None, mix: bool = True) -> dict:
     """The owner's state: no 5h window, 7d 61, the mix 33/50 and 27/50 with next fable and one
-    reset, the week's reset on a Friday at 13:00, the band best to two hours on, 14 helpers,
+    reset, the week's reset on a Friday at 13:00, 14 helpers,
     the mode observe."""
     now = now or datetime.now(UTC)
     b = {"window": "none", "P7": 61, "until": _friday_after(now), "bound": "seven_day",
-         "running": 14, "mode": "observe", "at": now.isoformat(timespec="seconds"),
-         "demand": {"band": "best", "until": (now + timedelta(hours=2)).isoformat(timespec="seconds")}}
+         "running": 14, "mode": "observe", "at": now.isoformat(timespec="seconds")}
     if mix:
         b["mix"] = {"points": {"fable": 33, "opus": 27}, "budgets": {"fable": 50, "opus": 50},
                     "next": "fable", "reset": False, "resets_left": 1, "until": None}
@@ -182,9 +181,7 @@ def test_pl1_3_status_shows_the_mix_the_next_family_the_band_and_the_mode(metere
     write_band(b)
     rc, out, _ = run("status")
     assert rc == 0 and out.startswith(plain)
-    until = datetime.fromisoformat(b["demand"]["until"])
-    assert out[len(plain):].splitlines() == [
-        f"band: best to {until:%H:%M}",
+    assert out[len(plain):].splitlines() == [          # no schedule line (rm-busy-hours R3)
         "mix: fable 33/50 · opus 27/50 · next fable · resets 1",
         "admission mode: observe",
     ]
@@ -196,7 +193,7 @@ def test_pl1_3_status_json_holds_them_under_new_keys(metered):
     b = owner_state()
     write_band(b)
     got = json.loads(run("status", "--json")[1])
-    assert got == {**plain, "band": {"window": "none", "demand": b["demand"]},
+    assert got == {**plain, "band": {"window": "none"},
                    "admission": {"mode": "observe", "mix": b["mix"]}}
     assert got["admission"]["mix"]["next"] == "fable"
 
@@ -228,19 +225,19 @@ def test_pl1_4_rules_name_status_for_the_next_family(monkeypatch):
 # ---- review 1: F1, the band of a five-hour login with no reading yet; F2, a passed `until` ----
 
 def test_pl1_r1_f1_the_band_of_a_five_hour_login_with_no_reading_is_status_s(metered):
-    """S51's entry: `window: five_hour`, no P, no ceiling, a `demand`; the line drew the band at
-    the pin (`5h no reading · … · band best to HH:MM`); now `status` and `--json` hold it."""
+    """S51's entry: `window: five_hour`, no P, no ceiling; the line drew the band at pl1's pin
+    (`5h no reading · … · band best to HH:MM`); `--json` holds its window, and since
+    rm-busy-hours R3 no schedule words."""
     plain_text = run("status")[1]
     plain = json.loads(run("status", "--json")[1])
     b = {**owner_state(mix=False), "window": "five_hour", "P": None, "peak": None, "ceiling": None}
-    until = datetime.fromisoformat(b["demand"]["until"])
     assert admission.band_line(b).startswith("5h no reading · 7d 61% · ")
     assert "band" not in admission.band_line(b) and "best" not in admission.band_line(b)
     write_band(b)
     tail = run("status")[1][len(plain_text):].splitlines()
-    assert tail == [f"band: best to {until:%H:%M}", "admission mode: observe"]
+    assert tail == ["admission mode: observe"]
     got = json.loads(run("status", "--json")[1])
-    assert got == {**plain, "band": {"window": "five_hour", "demand": b["demand"]},
+    assert got == {**plain, "band": {"window": "five_hour"},
                    "admission": {"mode": "observe"}}
 
 
@@ -258,3 +255,23 @@ def test_pl1_r1_f2_a_passed_until_prints_no_deadline(metered):
     b["mix"]["until"] = ahead.isoformat()
     write_band(b)
     assert f"resets 2 by {ahead:%a} {ahead:%H:%M}\n" in run("status")[1]
+
+
+# ---- moved from test_bands.py (rm-busy-hours R5): status's read of band.json ----------------
+
+def test_status_survives_a_nest_under_band_max(metered):
+    rc, plain, _ = run("status")
+    d = admission.directory(os.environ)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / admission.BAND).write_text("[" * 65000)
+    assert 65000 < admission.BAND_MAX
+    assert admission.read_band(os.environ) is None
+    assert run("status")[:2] == (rc, plain)
+    assert rc == 0
+
+
+def test_status_reads_the_session_s_account(metered):
+    plain = json.loads(run("status", "--json")[1])
+    write_band({"window": "five_hour", "P": 40, "accounts": {"k": {"window": "none"}},
+                "sessions": {SID: "k"}})
+    assert json.loads(run("status", "--json")[1]) == {**plain, "band": {"window": "none"}}
