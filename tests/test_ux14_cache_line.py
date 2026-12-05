@@ -105,3 +105,13 @@ def test_edges_r1_a_resume_keeps_the_state(monkeypatch):
     hooks.session_start({"session_id": SID, "source": "resume"})
     _pacing(True)
     assert _cache() == []                       # only a compaction drops it
+
+
+def test_edges_r2_pacing_off_then_on_says_the_line_again(monkeypatch):
+    _on(monkeypatch)
+    assert _cache() == [LINE_1H]
+    _pacing(False)
+    assert _cache() == []                       # pacing off: held back
+    _pacing(True)
+    assert _cache() == [LINE_1H]                # back on: said again
+    assert _cache() == []

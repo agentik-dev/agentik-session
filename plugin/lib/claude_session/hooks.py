@@ -2078,12 +2078,15 @@ def _cache_line(payload: dict) -> str | None:
     session's pacing is on and something names the lifetime; None otherwise. Row ux14 R1: said
     at the session's first prompt and then only when the lifetime or its idle-wake bound
     differs from the last one printed, kept in the session's CACHE_LINE (keyed on the
-    payload's id alone); with no id, or a failed write, it is said as before, every prompt."""
+    payload's id alone); with no id, or a failed write, it is said as before, every prompt.
+    Row ux14-cache-edges R2: a prompt that holds it back because pacing is off drops that
+    state, so pacing back on says it again."""
     try:
         env = os.environ
         sdir = _session_dir(payload.get("session_id"), env)
         s = (_load_json(sdir / "resolved.json").get("session") or {}) if sdir else {}
         if not rules.parts(s)[1]["enabled"]:
+            _cache_line_drop(payload, env)              # row ux14-cache-edges R2
             return None
         cwd = payload.get("cwd") or env.get("CLAUDE_PROJECT_DIR") or os.getcwd()
         ttl, why = _lifetime(cwd, env, payload.get("session_id"))
