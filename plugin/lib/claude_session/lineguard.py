@@ -176,7 +176,10 @@ class _Ctx:
 # ---- R8 to R11: the judges ----------------------------------------------------------------------
 
 _RM_SAFE = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:\?[^}]*\}")
-_RM_VAR = re.compile(r"\$[A-Za-z_{(]")
+# review 1 N1: and every `$` form zsh or bash expands to a word that may be empty: zsh's flags
+# `$~`, `$=`, `$^`, `$+`, `$#`, the positional `$0`..`$9`, `$@`, `$*`, and `$!`; such a word has no
+# plain name (`_bare_names`), so it gets the generic line. `$$`, `$?`, `$-` are never empty.
+_RM_VAR = re.compile(r"\$[A-Za-z_{(~=^+#0-9@*!]")
 _ELSEWHERE = ("-C", "--git-dir", "--work-tree")
 _ENV_ELSEWHERE = ("GIT_DIR=", "GIT_WORK_TREE=")
 _CFG_TAKES = frozenset({"--file", "-f", "--blob", "--type", "--default", "--comment"})
@@ -242,7 +245,9 @@ _SPECIAL = frozenset((
     "modules nameddirs userdirs usergroups funcstack funcfiletrace funcsourcetrace "
     "functrace patchars widgets keymaps sysparams errnos zsh_scheduled_events "
     "precmd_functions preexec_functions chpwd_functions periodic_functions "
-    "zshaddhistory_functions zshexit_functions").split())
+    "zshaddhistory_functions zshexit_functions "
+    "zsh_eval_context functions_source termcap terminfo "             # lg-rewrite-edges R3
+    "KEYBOARD_HACK").split())                                          # its review 1 N2
 _SPECIAL_HEADS = tuple("BASH ZSH ZLE_ LC_ COMP_ READLINE_ HIST dis_".split())
 
 
@@ -372,6 +377,11 @@ def _unsafe(w: str, c, k: int, ctx) -> bool:
 
 _TILDE = re.compile(r"~[A-Za-z0-9._+-]*(?=/|\Z)")
 _ESCAPED = re.compile(r"\\[$`]")         # review 2 F9: the reader reads `\$` as a variable
+
+
+# lg-rewrite-edges R3 (n579): a bare `$NAME` then `:` is a zsh modifier (`$S:h` is S's head
+# under zsh, `<S>:h` under bash), so no rewrite names the line's path in both
+_ZSH_MOD = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*:")
 
 
 def _dq(w: str) -> str:
@@ -601,6 +611,8 @@ def _rewrite(raw: str, keep: set):
     gives None, the generic example, since zsh expands `~$S` and a quoted one would not."""
     if raw.startswith("~") and not _TILDE.match(raw):
         return None
+    if _ZSH_MOD.search(raw):                # lg-rewrite-edges R3 (n579): bash and zsh differ
+        return None
     rest = _REF.sub("", raw)
     if not rest or _PLAIN.match(rest):
         return _guard(raw, keep)
@@ -656,8 +668,13 @@ def _git(c):
     return shellreader.git_words(c.args)
 
 
-def _elsewhere(c, globs) -> bool:
-    return (any(o.split("=", 1)[0] in _ELSEWHERE for o, _ in globs)
+def _elsewhere(c, globs, here=None) -> bool:
+    """Whether git is aimed away from where the shell stands. With `here` (lg-rewrite-edges'
+    review 1 N3, for `git init`), a `-C` whose word names the shell's folder (`_here_word`) is
+    no elsewhere: `git -C . init` is a bare `git init` there."""
+    return (any(o.split("=", 1)[0] in _ELSEWHERE
+                and not (here and o == "-C" and v is not None and _here_word(v, here))
+                for o, v in globs)
             or any(p.startswith(_ENV_ELSEWHERE) for p in c.pre))
 
 
@@ -685,14 +702,36 @@ def _norm(w: str):
     return None if all(p in ("", ".", "..") for p in n.split("/")) else n
 
 
+# review 1 F1: the shell's own folder by name: `~+`, `$PWD`, `${PWD}` or `${PWD:?...}`
+_HERE_HEAD = re.compile(r"(?:~\+|\$PWD|\$\{PWD(?::\?[^}]*)?\})(?=/|\Z)")
+
+
+def _here_word(w: str, here=None) -> bool:
+    """lg-rewrite-edges R2 (n578): whether a cd word names the folder the shell stands in, read
+    lexically, no filesystem: no expansion, and its path normalises to `.` (`.`, `./`, `./.`).
+    Review 1 F1: or it is `~+`, `$PWD`, `${PWD}` or `${PWD:?...}` then only `.` segments, or an
+    absolute literal that normalises to `here`, the shell's folder."""
+    m = _HERE_HEAD.match(w)
+    if m:
+        return all(p in ("", ".") for p in w[m.end():].split("/"))
+    if _EXPANDS.search(w) or w.startswith("~"):
+        return False
+    n = posixpath.normpath(w)
+    return n == "." or (bool(here) and w.startswith("/") and n == posixpath.normpath(here))
+
+
 _INIT_TAKES = frozenset({"-b", "--initial-branch", "--template", "--separate-git-dir",
                          "--object-format", "--ref-format"})
 
 
 def _no_folder(rest: list) -> bool:
-    """Whether a `git init`'s own words name no folder: flags and their operands alone."""
+    """Whether a `git init`'s own words name no folder: flags and their operands alone.
+    lg-rewrite-edges R1 (n576): `--separate-git-dir`'s operand is a folder, so the line is
+    judged as main judges it, never as one into a folder the line made."""
     i = 0
     while i < len(rest):
+        if rest[i].split("=", 1)[0] == "--separate-git-dir":
+            return False
         if rest[i] in _INIT_TAKES:
             i += 1
         elif not rest[i].startswith("-"):
@@ -731,6 +770,8 @@ def _made(k: int, ctx) -> bool:
         w = a[1] + ("/" + rest if rest else "")
     elif not _WORD_START.match(w) or ".." in w.split("/") or _norm(w) is None:
         return False
+    if _GLOB.search(w):                     # lg-rewrite-edges R4 (n580): a glob W is no folder
+        return False                        # the line made; `_R5` admits `-p` alone (no --mode)
     if k != 2 + off or len(cmds) < 3 + off or any(c.level for c in cmds[:3 + off]) or [
             c.name for c in cmds[off:3 + off]] != ["mkdir", "cd", "git"]:
         return False
@@ -744,7 +785,7 @@ def _init(c, k, ctx, cell):
     with each bare name as `${NAME:?}` (fix F9), else the generic line, as for a word after
     `init` that starts with a `~` but no tilde prefix (review 4 F1)."""
     g = _git(c)
-    if g is None or g[1] not in ("init", "init-db") or _elsewhere(c, g[0]):
+    if g is None or g[1] not in ("init", "init-db") or _elsewhere(c, g[0], ctx.here):
         return None
     move = _last_move(c, k, ctx)
     word = _cd_word(move[1]) if move else None
@@ -754,6 +795,8 @@ def _init(c, k, ctx, cell):
     there = _rewrite(raw[move[1].args.index(word)], set()) if raw else None
     if any(w.startswith("~") and not _TILDE.match(w) for w in g[2]):
         there = None                        # review 4 F1: `~$S` after init, as `_rewrite` does
+    if word is not None and _here_word(word, ctx.here):
+        there = None                        # lg-rewrite-edges R2: `-C .` repeats the refused act
     if there is not None:                   # fix F9: the cd word as written, its names guarded
         rest = [_shown(w) for w in g[2] if w not in ("-q", "--quiet")]
         fix = " ".join([f"git -C {there} init -q", *rest])
@@ -876,7 +919,7 @@ def _assigns(cmds) -> dict:
                     out.setdefault(a, []).append((k, None, c.level, False))
         if c.name in ("for", "select") and c.args:
             out.setdefault(c.args[0], []).append((k, None, c.level, False))
-        if c.name in ("read", "mapfile", "readarray", "getopts", "printf"):
+        if c.name in ("read", "mapfile", "readarray", "getopts", "printf", "wait"):   # R5: -p
             for a in c.args:
                 if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", a):
                     out.setdefault(a, []).append((k, None, c.level, False))
