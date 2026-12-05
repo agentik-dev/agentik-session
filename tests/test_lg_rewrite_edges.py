@@ -121,3 +121,19 @@ def test_r3_a_zsh_modifier_gets_no_guarded_rewrite(a):
 def test_r3_a_braced_name_then_a_colon_keeps_its_rewrite(a):
     assert '`rm -rf "${S:?}:h/x"`' in _refused(a, "rm -rf ${S}:h/x")
     assert '`rm -rf "${S:?}/x"`' in _refused(a, "rm -rf $S/x")
+
+
+# R4 (n580, its second half): a glob cd word and GNU mkdir's mode options are not read as R5's
+R4_REFUSED = ["mkdir '[n]ew2' && cd [n]ew2 && git init", "mkdir 'n?w' && cd n?w && git init",
+              "mkdir 'n*' && cd n* && git init", "mkdir new && cd n[e]w && git init",
+              "mkdir --mod 700 new && cd new && git init", "mkdir --mod=700 new && cd new && git init",
+              "mkdir --mode 700 new && cd new && git init",
+              "mkdir --mode=700 new && cd new && git init", "mkdir -m 700 new && cd new && git init",
+              "mkdir -m700 new && cd new && git init", "mkdir --mod 700 x && cd 700 && git init",
+              "mkdir -m 700 && cd 700 && git init", "mkdir -p --mode=700 a && cd a && git init"]
+
+
+def test_r4_a_glob_cd_word_or_a_mkdir_mode_option_is_refused(a):
+    for line in R4_REFUSED:
+        _refused(a, line)
+    _passed(a, "mkdir -p new && cd new && git init -q")

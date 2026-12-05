@@ -749,6 +749,8 @@ def _made(k: int, ctx) -> bool:
         w = a[1] + ("/" + rest if rest else "")
     elif not _WORD_START.match(w) or ".." in w.split("/") or _norm(w) is None:
         return False
+    if _GLOB.search(w):                     # lg-rewrite-edges R4 (n580): a glob W is no folder
+        return False                        # the line made; `_R5` admits `-p` alone (no --mode)
     if k != 2 + off or len(cmds) < 3 + off or any(c.level for c in cmds[:3 + off]) or [
             c.name for c in cmds[off:3 + off]] != ["mkdir", "cd", "git"]:
         return False
