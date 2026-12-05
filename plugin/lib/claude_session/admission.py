@@ -441,8 +441,7 @@ def record(sid, text: str, env, now: datetime | None = None) -> Path:
         _record_spend(d, env, sid, line)
     finally:
         os.close(fd)
-    _write_band(d, now, {**rules.admission(_session_config(env, sid)), "demand": _demand_once(env)},
-                env)
+    _write_band(d, now, rules.admission(_session_config(env, sid)), env)
     return d / LEDGER
 
 
@@ -1288,8 +1287,7 @@ def admit(sid, text_in: str, env, now: datetime | None = None) -> dict:
     req = parse_admit(sid, text_in)
     now = now or datetime.now(timezone.utc)
     notes: list = []
-    at = _demand_once(env)
-    settings = {**rules.admission(_session_config(env, sid), notes), "demand": at}
+    settings = rules.admission(_session_config(env, sid), notes)
     d = directory(env)
     d.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(d, 0o700)
@@ -1339,24 +1337,6 @@ def _room(peak: float, each: float, T: float, settings: dict):
     while n < ROOM_CAP and peak + (n + 1) * each + settings["margin"] <= settings["ceiling"]:
         n += 1
     return n
-
-
-def _demand_once(env):
-    """`settings["demand"]` at a band.json write (packet S44): at(now, tz) is the `demand` of
-    a `none` entry. The file is read only when one asks, and once, however many accounts do;
-    a `five_hour` login reads it only with no fresh five-hour reading (packet S51). The schedule's notes land on `at.notes`."""
-    read: list = []
-    made: dict = {}
-
-    def at(now: datetime, tz=None):
-        if not read:
-            read.append(demand_mod.schedule(env))
-            at.notes.extend(read[0][2])
-        if (now, tz) not in made:
-            made[(now, tz)] = demand_mod.demand(now, read[0][0], read[0][1], tz)
-        return made[(now, tz)]
-    at.notes = []
-    return at
 
 
 # ---- The spend mix (packet S53 rulings 3 to 6, fix round 1): advice from one login's rows ----
@@ -1590,8 +1570,8 @@ def _save_carry(d: Path, old: dict, out: dict, now: datetime) -> None:
 
 def _band_none(rows, now: datetime, settings: dict, tz, out: dict) -> dict:
     """A `none` login's entry (packet S42): the week's reading and reset, and the helpers in
-    flight; no fit, no project, no five-hour line read. `demand` when a write's settings
-    carry its reader and a schedule binds (packet S44)."""
+    flight; no fit, no project, no five-hour line read. No `demand`: the schedule is gone
+    (packet rm-busy-hours R1); a band.json an older version wrote with one still reads."""
     seven = [x for x in readings(rows, SEVEN) if x[3] > now]
     week = _newest(seven) if seven else None
     reset = _stamp(week[3], tz) if week else None
@@ -1600,9 +1580,7 @@ def _band_none(rows, now: datetime, settings: dict, tz, out: dict) -> dict:
     entry = {"P": None, "peak": None, "room": None, "P7": _round(week[2], 2) if week else None,
              "ceiling_7d": settings["ceiling_7d"], "resetsAt": reset, "until": reset,
              "bound": SEVEN, "running": running, **out}
-    at = settings.get("demand")
-    dem = at(now, tz) if at else None
-    return {**entry, "demand": dem} if dem is not None else entry
+    return entry
 
 
 def band(rows, now: datetime, settings: dict, tz=None, key=None, mode=None) -> dict:
