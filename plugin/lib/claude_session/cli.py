@@ -2158,6 +2158,8 @@ def run_starter(cwd, env) -> bool:
     variable) names `starter`, or none names a profile and the folder is no agentik setup
     (a set-up folder keeps st1 C4: its chain runs frontier)."""
     from . import chain
+    if env.get("CLAUDE_SESSION_HELPER") == "1":      # packet ux3-starter-edges R3: a helper
+        return False                                 # resolves as builder (hooks.launch_profile)
     prof = env.get("CLAUDE_SESSION_PROFILE") or None
     try:
         as_chain = resolver.resolve(cwd, chain._GUARD_SESSION, env, profile=prof, overlay={},
