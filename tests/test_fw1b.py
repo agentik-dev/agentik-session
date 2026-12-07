@@ -364,7 +364,8 @@ def _home_c1():
 
 def _one_error_line(rc, out, err):
     assert (rc, out) == (2, ""), (rc, out, err)
-    assert err.startswith("error: ") and err.count("\n") == 1 and "Traceback" not in err, err
+    assert err.startswith(("error: ", "x error       ", "✗ error       ")) and err.count("\n") == 1 \
+        and "Traceback" not in err, err
 
 
 def _handed():

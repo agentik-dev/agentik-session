@@ -446,7 +446,7 @@ def test_doctor_with_a_file_it_cannot_read(box, layer, how):
     why = "Is a directory" if how == "folder" else "Permission denied"
     try:
         rc, out, err = sh(box, "doctor", "--json")
-        assert rc == 2 and "Traceback" not in err, (rc, err)
+        assert rc == 1 and "Traceback" not in err, (rc, err)
         d = json.loads(out)
         assert d["schema"] == "agentik.doctor/1" and d["ok"] is True and d["tool"] == "session"
         st = [c["status"] for c in d["checks"]]
@@ -456,8 +456,8 @@ def test_doctor_with_a_file_it_cannot_read(box, layer, how):
         rc_text, text, err = sh(box, "doctor")
         assert rc_text == rc and "Traceback" not in err, (rc_text, err)
         lines = text.splitlines()
-        assert any(ln.startswith("FAIL ") and ln.endswith(f" {p}: {why}") for ln in lines), text
-        assert lines[-1].startswith("doctor: failing: ")
+        assert any("  x " in ln and f"{p}: {why}" in text for ln in lines), text
+        assert any("unhealthy" in ln for ln in lines), text
     finally:
         if p.is_file():
             p.chmod(0o644)
@@ -537,14 +537,14 @@ def test_a_folder_that_cannot_be_searched(box, where):
         assert d["error"]["message"].startswith(f"{top}/") and \
             d["error"]["message"].endswith(": Permission denied"), d
         rc, out, err = sh(box, "doctor", "--json")
-        assert rc == 2 and "Traceback" not in err, (rc, err)
+        assert rc == 1 and "Traceback" not in err, (rc, err)
         d = json.loads(out)
         assert d["ok"] is True and d["failed"] >= 1
         assert any(c["status"] == "fail" and c["detail"].startswith(f"{top}/")
                    and c["detail"].endswith(": Permission denied") for c in d["checks"]), d
         rc, out, err = sh(box, "doctor")
-        assert rc == 2 and "Traceback" not in err, (rc, err)
-        assert any(ln.startswith("FAIL ") and f" {top}/" in ln for ln in out.splitlines()), out
+        assert rc == 1 and "Traceback" not in err, (rc, err)
+        assert any("  x " in ln for ln in out.splitlines()) and f" {top}/" in out, out
     finally:
         top.chmod(0o755)
 

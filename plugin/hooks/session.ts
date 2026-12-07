@@ -670,6 +670,7 @@ let sid = ''
 let dir = ''
 let lanes = ''           // the API lane's live folder for this session, as `mod start` prints it
 let tries = 0
+let legacyEnabled = false
 
 // ---- The draft (packet sd1-draft-hold) ----
 // D1: `draft.json`, `{at, length, text}`, `at` in epoch seconds as activity.json's, in the
@@ -794,6 +795,7 @@ export const register: Register = on => {
     dir = ''
     lanes = ''
     tries = 0
+    legacyEnabled = false
     draftFrom = ''
     draftSeq += 1                     // a call queued before this start is a no-op
     draftMade = false
@@ -804,6 +806,9 @@ export const register: Register = on => {
     draftLen = 0
     draftAt = -Infinity
     try {
+      try {
+        legacyEnabled = String((await $.env.get('AGENTIK_LEGACY_ABOVE_PROMPT')) ?? '') === '1'
+      } catch { legacyEnabled = false }
       try { sid = String(await $.session.id()) } catch { sid = '' }
       // The classic SessionStart hook may make the session dir after this hook has run (fix
       // round 1): a failed `mod start` leaves dir unknown, and each 5 s tick tries again.
@@ -862,6 +867,7 @@ export const register: Register = on => {
   // to that: another mod's tree is kept under the two, and only core's own (an `engine`
   // ref, which draws nothing here without a survey) is left out, as M1's band left it.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (!legacyEnabled) return next(e)
     const props: any = (e as any).props ?? {}
     if (props.hasSurvey === true) return next(e)
     let below: any = null

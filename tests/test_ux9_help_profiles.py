@@ -106,7 +106,7 @@ def test_r2_typo_names_the_nearest_verb(capsys):
         cli.main(["statsu"])
     got = capsys.readouterr()
     assert e.value.code == 2
-    assert got.err.splitlines()[-1] == "next: agentik session status"
+    assert got.err.splitlines()[-1] == "  fix         agentik session status"
     assert "invalid choice" not in got.err and "choose from" not in got.err
 
 
@@ -115,7 +115,7 @@ def test_r2_a_word_near_nothing_names_no_verb(capsys):
         cli.main(["zzqqxx"])
     got = capsys.readouterr()
     assert e.value.code == 2
-    assert got.err.splitlines()[-1] == "next: agentik session --help"
+    assert got.err.splitlines()[-1] == "  fix         agentik session --help"
     assert "choose from" not in got.err
 
 

@@ -81,7 +81,7 @@ def test_is1_install_cli_refreshes_a_standing_link_of_ours(tmp_path):
     r = _verb(_plugin(tmp_path, NEW), home)
     assert r.returncode == 0, r.stderr
     assert os.readlink(path) == NAME
-    assert _first(r).split("; ")[1] == "%s links to it" % path, r.stdout
+    assert _first(r).split(", ")[1] == "%s links to it" % path, r.stdout
     assert _version(path, home) == NEW              # it reaches the new launcher
 
 
@@ -92,7 +92,7 @@ def test_is1_a_new_prefix_gets_no_old_name(tmp_path):
     assert not os.path.lexists(prefix / "bin" / OLD_NAME)
     assert os.access(prefix / "bin" / NAME, os.X_OK) and os.readlink(prefix / "bin" / "akt") == NAME
     first = _first(r)
-    assert "links to it" not in first and first.endswith("; %s" % (prefix / "bin" / "agentik")), first
+    assert "links to it" not in first and first.endswith(", %s" % (prefix / "bin" / "agentik")), first
     from claude_session import install
     assert install._old_link(str(prefix / "bin")) is None
 

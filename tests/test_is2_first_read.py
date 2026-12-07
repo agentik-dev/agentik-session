@@ -38,7 +38,7 @@ def test_r1_no_session_on_the_machine_is_a_note(bare_state):
     c = doctor._check_mod(bare_state)
     assert (c.name, c.ok, c.status) == ("mod", True, "note"), c
     assert "no session has run" in c.detail and "yet" in c.detail, c.detail
-    assert doctor.render(doctor.Report([c])).splitlines()[0].startswith("note mod ")
+    assert "  · mod " in doctor.render(doctor.Report([c]))
     assert doctor.Report([c]).as_dict()["warned"] == 0
 
 

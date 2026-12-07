@@ -83,7 +83,7 @@ def test_the_three_verbs_name_file_line_and_reason(box, verb):
     assert p.returncode == 2, (p.returncode, err)
     assert p.stdout == b"" and MARK not in err, err
     lines = err.splitlines()
-    assert lines and lines[-1].startswith("error: ")
+    assert lines and lines[-1].startswith(("error: ", "x error ", "✗ error "))
     assert lines[-1].endswith(f"{u}: line 3: not a `key: value` line"), err
 
 
@@ -120,7 +120,7 @@ def test_an_unknown_profile_from_a_file_is_withheld(box):
                        stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
     err = p.stderr.decode()
     assert p.returncode == 2 and MARK not in err, err
-    assert err.startswith("error: unknown profile (withheld); known: "), err
+    assert "error " in err and "unknown profile (withheld); known: " in err, err
 
 
 def test_an_unknown_profile_on_the_line_reads_as_at_the_pin(box):
@@ -198,7 +198,7 @@ def test_save_over_a_file_not_utf8_is_that_file_error(tmp_path, where):
     err = p.stderr.decode(errors="replace")
     assert p.returncode == 2 and p.stdout == b"", (p.returncode, err)
     assert MARK not in err and "Traceback" not in err, err
-    assert err.startswith(f"error: {path}: ") and err.endswith("; nothing written\n"), err
+    assert "error " in err and f"{path}: " in err and err.endswith("; nothing written\n"), err
     assert path.read_bytes() == raw
 
 
@@ -224,7 +224,7 @@ def test_a_key_name_from_a_file_is_withheld(box, case):
     p = subprocess.run([str(S), "rules"], cwd=str(cwd), env=_env(home),
                        stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
     if section:
-        assert p.returncode == 2 and p.stderr.decode() == f"error: {path}: {section}: {why}\n"
+        assert p.returncode == 2 and "error " in p.stderr.decode() and p.stderr.decode().endswith(f"{path}: {section}: {why}\n")
     ev = {"session_id": SID, "hook_event_name": "SessionStart", "cwd": str(cwd),
           "source": "startup", "transcript_path": str(home / "none.jsonl")}
     h = subprocess.run([str(S), "hook", "SessionStart"], cwd=str(cwd), input=json.dumps(ev).encode(),

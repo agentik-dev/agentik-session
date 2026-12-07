@@ -149,9 +149,9 @@ def test_1_the_finding_passes_with_the_newest_note(box, monkeypatch, capsys):
                         f"2443s past the meter with no tool call ended since, so the meter runs "
                         f"at the next one{NOTE}")
     assert others(box.newest, box.repo) == before
-    rc, out = cli_doctor(box.newest, box.repo, monkeypatch, capsys)
-    assert rc == 0 and "ok   meter " in out and out.rstrip().endswith("doctor: green"), out
-    assert "FAIL" not in out
+    rc, out = cli_doctor(box.newest, box.repo, monkeypatch, capsys, "--all")
+    assert rc == 0 and ("  ✓ meter" in out or "  + meter" in out) and "degraded" in out, out
+    assert "✗" not in out
 
 
 # ---- 2: the same tail, the caller's own session ---------------------------------------------
@@ -191,7 +191,7 @@ def test_4_an_unmetered_tool_call_fails_naming_its_time(box, who):
                         f"{iso(box.ts + 600)}")
     rep = doctor.run(getattr(box, who), box.repo)
     assert [x.name for x in rep.checks if not x.ok] == ["meter"]
-    assert "\nFAIL meter " in doctor.render(rep)
+    assert "  ✗ meter" in doctor.render(rep)
 
 
 def test_4_the_first_unmetered_call_is_named(box):
@@ -245,7 +245,7 @@ def test_5_an_unread_tail_is_a_warn_for_the_newest(box, kind, monkeypatch, capsy
                                f"and 2443s past the meter and its tail could not be read (")
     assert c.detail.endswith(f"), so nothing shows a missed tool call{NOTE}")
     rc, out = cli_doctor(box.newest, box.repo, monkeypatch, capsys)
-    assert rc == 0 and "warn meter " in out, out
+    assert rc == 0 and "  ! meter" in out, out
 
 
 def test_5_a_tail_past_the_bound_is_read_from_its_end_back(box, monkeypatch):
@@ -341,4 +341,4 @@ def test_7_the_json_keys_are_the_pin_s(box, kind, monkeypatch, capsys):
     # fk3 R4: every check gains `source`, null for the meter
     assert list(row) == ["name", "ok", "status", "detail", "remedy", "source"]
     assert row["source"] is None
-    assert rc in (0, 2)                 # the statuses and exits: lines 1, 4 and 5
+    assert rc in (0, 1)                 # the statuses and exits: 0 ok/warn, 1 fail

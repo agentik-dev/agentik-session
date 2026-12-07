@@ -201,7 +201,7 @@ def test_doctor_measure_row_ok_without_the_file_or_under_10_percent(state, tmp_p
     c = doctor._check_measure(env)
     assert (c.ok, c.warn) == (True, False)
     assert "engine 19000 tokens" in c.detail and "meter 18000 tokens" in c.detail
-    assert doctor.render(doctor.Report([c])).splitlines()[0].startswith("ok   measure ")
+    assert "  ✓ measure " in doctor.render(doctor.Report([c]))
 
 
 def test_doctor_measure_row_warns_at_10_percent_never_fails(state, tmp_path):
@@ -211,7 +211,7 @@ def test_doctor_measure_row_warns_at_10_percent_never_fails(state, tmp_path):
     assert (c.ok, c.warn) == (True, True)
     assert "engine 30000 tokens" in c.detail and "meter 18000 tokens" in c.detail
     assert "drift 40.0%" in c.detail
-    assert doctor.render(doctor.Report([c])).splitlines()[0].startswith("warn measure ")
+    assert "  ! measure " in doctor.render(doctor.Report([c]))
 
 
 # ---- criterion 4: nothing that decides reads it -----------------------------------------

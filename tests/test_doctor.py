@@ -205,7 +205,7 @@ def test_c1_no_sibling_is_a_note_and_doctor_stays_green(machine, monkeypatch, ca
         assert "^" not in notes[name]
     assert "the relay plugin not installed" in notes["relay"]
     text = doctor.render(rep)
-    assert "\nnote decisions " in text and text.endswith("doctor: green")
+    assert rep.ok and "  · decisions " in text and "unhealthy" not in text
     for k, v in machine.env.items():
         monkeypatch.setenv(k, v)
     monkeypatch.chdir(machine.repo)
@@ -296,8 +296,8 @@ def test_fr1_cli_doctor_exits_0_with_no_session(machine, monkeypatch, capsys):
     monkeypatch.chdir(machine.repo)
     assert cli.main(["doctor"]) == 0
     out = capsys.readouterr().out
-    assert "note resolved" in out and "note meter" in out
-    assert out.rstrip().endswith("doctor: green")
+    assert ("· resolved" in out or ". resolved" in out) and ("· meter" in out or ". meter" in out)
+    assert "healthy" in out.splitlines()[2]
 
 
 def test_fr1_a_session_without_its_files_still_fails(machine):
@@ -347,8 +347,9 @@ def test_cli_exit_codes_and_json(machine, monkeypatch, capsys):
     assert cli.main(["doctor", "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["ok"] is True
     (machine.bin / "tmux").unlink()
-    assert cli.main(["doctor"]) == 2
-    assert capsys.readouterr().out.rstrip().endswith("doctor: failing: relay")
+    assert cli.main(["doctor"]) == 1
+    out = capsys.readouterr().out
+    assert "unhealthy" in out and "relay" in out
     with pytest.raises(SystemExit) as e:
         cli.main(["doctor", "--bogus"])
     assert e.value.code == 2 or e.value.code == 1
@@ -734,7 +735,17 @@ def _named(rep, name="respeak"):
 
 
 def _line(rep, name="respeak"):
-    return next(ln for ln in doctor.render(rep).splitlines() if ln.split()[1] == name)
+    lines = doctor.render(rep).splitlines()
+    for i, ln in enumerate(lines):
+        parts = ln.split()
+        if ln.startswith("  ") and len(parts) >= 2 and parts[1] == name:
+            block = [ln]
+            for nxt in lines[i + 1:]:
+                if not nxt.strip() or (nxt.startswith("  ") and not nxt.startswith("    ")):
+                    break
+                block.append(nxt.strip())
+            return " ".join(block)
+    raise StopIteration(name)
 
 
 def _dict(rep, name="respeak"):

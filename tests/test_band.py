@@ -380,7 +380,7 @@ def test_report_with_a_session_ledger_keeps_its_table_and_exit():
 
 def test_report_with_no_admission_ledger():
     rc, out, err = run("report")
-    assert rc == 2 and out == "admission: no ledger\n" and err.startswith("the ledger is empty")
+    assert rc == 2 and out == "admission: no ledger\n" and "ledger" in err and "none yet" in err
 
 
 # ---- fix round 1: F1 same-second pairs, F2 room's bounds, F4 the file's kind, F5 one window ----

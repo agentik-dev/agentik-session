@@ -169,7 +169,7 @@ def test_the_resolved_file_holds_no_ledger_section(box):
     assert KEY not in open(SHIPPED).read()
 
 
-PIN_EXITS = {"profile": 0, "rules": 0, "status": 0, "doctor --json": 2,
+PIN_EXITS = {"profile": 0, "rules": 0, "status": 0, "doctor --json": 1,
              "describe --json": 0, "describe config --json": 0,
              "describe config --json session.model": 0}
 

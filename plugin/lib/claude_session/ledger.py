@@ -10,11 +10,13 @@ append-only. Packet rj2-rejoin adds a third chain kind, `rejoin`, written before
 
 from __future__ import annotations
 
+import io
 import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
 
+from agentik_term import term
 from . import gitinfo
 
 LEDGER = "ledger.jsonl"
@@ -257,13 +259,13 @@ def entry_for(m: dict, *, project, profile, cwd, exit_reason, claude_md_bytes=No
     }
 
 
-def table(rows: list[dict]) -> str:
+def table(rows: list[dict], term_inst=None) -> str:
     head = ("ended", "session", "project", "turns", "tokens", "max_ctx", "zone", "exit")
     body = [(str(r.get("ended") or "")[:16], str(r.get("session") or "")[:8],
              _project(r), str(r.get("turns")), str(r.get("tokens")),
              str(r.get("max_context")), str(r.get("zone_at_end")), str(r.get("exit_reason")))
             for r in rows]
-    return _columns(head, body)
+    return _columns(head, body, term_inst=term_inst)
 
 
 def _project(r: dict) -> str:
@@ -273,7 +275,7 @@ def _project(r: dict) -> str:
     return base or str(r.get("project") or "")[-24:]
 
 
-def chain_table(rows: list[dict]) -> str:
+def chain_table(rows: list[dict], term_inst=None) -> str:
     """`report --chains`: one row per restart, stop or rejoin line; `why` is a restart's
     `ended_by`, a stop's `reason` or the reason a rejoin follows, `restarts` a restart's
     `restarts_24h/cap`."""
@@ -292,10 +294,31 @@ def chain_table(rows: list[dict]) -> str:
                      str(r.get("ended_by") if re_ else r.get("reason")),
                      str(r.get("sitting_seconds")),
                      f"{r.get('restarts_24h')}/{r.get('cap')}" if re_ else str(r.get("restarts"))))
-    return _columns(head, body)
+    return _columns(head, body, term_inst=term_inst)
 
 
-def _columns(head: tuple, body: list) -> str:
-    widths = [max(len(x) for x in col) for col in zip(head, *body)]
-    fmt = "  ".join(f"{{:<{w}}}" for w in widths)
-    return "\n".join(fmt.format(*r).rstrip() for r in [head, *body])
+def _columns(head: tuple, body: list, term_inst=None) -> str:
+    buf = io.StringIO()
+    if term_inst is not None:
+        m = term_inst.mode(err=False)
+        env = dict(term_inst.out.env)
+        env["COLUMNS"] = str(term_inst.out.width())
+        t = term.Term(
+            no_color=not m.color,
+            env=env,
+            out=buf,
+            err=io.StringIO(),
+            plain=(m.surface == term.SURFACE_PLAIN),
+            force_color=m.color,
+            ascii_mode=m.ascii,
+            tier=m.effective_tier(),
+        )
+        t.out.tty = term_inst.out.tty
+        t.out.mode = m
+        t.out.colour = m.color
+        t.out.ascii = m.ascii
+    else:
+        t = term.Term(plain=True, no_color=True, out=buf, err=io.StringIO())
+    table_rows = [(None, [(h, "name") for h in head], None)] + [(None, list(r), None) for r in body]
+    t.table(table_rows, indent=0)
+    return buf.getvalue().rstrip("\n")

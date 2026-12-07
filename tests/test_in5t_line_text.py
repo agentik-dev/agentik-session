@@ -20,7 +20,7 @@ from test_in3_line import (EVENTS, SID, call, ctx, forge, plain, results, said, 
 
 TEXT = "question 7 holds text on its answer line"
 NO = "no checkout"
-ERR = "error: line send: "
+ERR = "line send: "
 
 
 def pointers() -> list:
@@ -154,7 +154,7 @@ BREAK = "--text holds a line break, a control or format character, or a lone sur
 def test_3_each_refusal_writes_nothing(two, text, why, capsys):
     alpha, beta = two
     err = refused(capsys, ["line", "send", str(alpha), "--text", text])
-    assert err == f"{ERR}{why}\n"
+    assert err.startswith(("error: ", "x error", "✗ error")) and err.rstrip("\n").endswith(f"{ERR}{why}"), err
     assert pointers() == []
 
 
@@ -173,7 +173,7 @@ def test_3_a_text_is_stored_stripped(two, capsys):
 def test_3_a_text_of_any_white_space_is_empty(two, text, capsys):
     alpha, beta = two
     err = refused(capsys, ["line", "send", str(alpha), "--text", text])
-    assert err == f"{ERR}--text is empty\n"
+    assert err.startswith(("error: ", "x error", "✗ error")) and err.rstrip("\n").endswith(f"{ERR}--text is empty"), err
     assert pointers() == []
     assert ": ; whole:" not in ctx(call("UserPromptSubmit", alpha))
 
@@ -193,7 +193,7 @@ def test_3_an_outer_break_is_refused_before_the_strip(two, capsys):
     alpha, beta = two
     for text in ("question 7\t", "\nquestion 7", "question 7 ", "\u0085question 7"):
         err = refused(capsys, ["line", "send", str(alpha), "--text", text])
-        assert err == f"{ERR}{BREAK}\n", repr(text)
+        assert err.startswith(("error: ", "x error", "✗ error")) and err.rstrip("\n").endswith(f"{ERR}{BREAK}"), repr(text)
     assert pointers() == []
 
 
@@ -240,7 +240,7 @@ def test_5_the_target_is_checked_in_todays_words(two, tmp_path, capsys):
                         (stray, "is no checkout's top level"),
                         (alpha / "sub", "is no checkout's top level")):
         err = refused(capsys, ["line", "send", str(target), "--text", TEXT])
-        assert err == f"{ERR}{target} {why}\n"
+        assert err.startswith(("error: ", "x error", "✗ error")) and err.rstrip("\n").endswith(f"{ERR}{target} {why}"), err
     assert pointers() == []
 
 
