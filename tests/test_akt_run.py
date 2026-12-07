@@ -24,7 +24,7 @@ MAKE_ONE = 'agentik session charter open "<goal>"'
 SAID_STARTER = ("akt: the profile here is starter, which never restarts; to restart from a "
                 "written plan instead of compacting, run the first line below, or write the "
                 "lines after it in the user file:")          # ux3-starter-edges R1
-SAID_TTY = "error: akt: stdin or stdout is not a terminal; run akt at a terminal"
+SAID_TTY = "akt: stdin or stdout is not a terminal; run akt at a terminal"
 
 
 def _git_init(path):
@@ -93,9 +93,10 @@ def test_akt_2_a_given_model_or_prompt_wins(box):
 def test_akt_2_a_list_option_that_would_swallow_the_prompt_is_still_refused(box):
     rc, out, err = _run(box, box["crate"], "run", "--dry-run", "--", "--allowedTools", "Bash")
     assert rc == 2 and out == "", (out, err)
-    assert err.strip() == ("error: akt: no first prompt, since --allowedTools takes every "
-                           "argument after it as its value; write --allowedTools=<value>, or "
-                           'give one: akt "<first prompt>"'), err
+    assert err.strip().startswith(("error: ", "x error", "✗ error")) and err.strip().endswith(
+        "akt: no first prompt, since --allowedTools takes every "
+        "argument after it as its value; write --allowedTools=<value>, or "
+        'give one: akt "<first prompt>"'), err
 
 
 # ---- R2, R2a: the no-setup line -----------------------------------------------------------
@@ -120,7 +121,7 @@ def test_akt_3_a_given_prompt_is_not_checked(box, where):
 
 def test_akt_3_bare_run_in_a_setup_repo_reaches_the_tty_refusal(box):
     rc, _, err = _run(box, box["crate"], "run")
-    assert rc == 2 and err.strip() == SAID_TTY and NO_SETUP not in err
+    assert rc == 2 and err.strip().endswith(SAID_TTY) and NO_SETUP not in err
 
 
 # ---- R1: the settings ---------------------------------------------------------------------
@@ -168,7 +169,7 @@ def test_akt_4_a_bad_run_block_is_refused(box, text, said):
     d.mkdir(parents=True)
     (d / "config.yaml").write_text(text)
     rc, out, err = _run(box, box["crate"], "run", "--dry-run")
-    assert rc == 2 and out == "" and err.strip().startswith("error: akt: "), (out, err)
+    assert rc == 2 and out == "" and err.strip().startswith(("error: ", "x error", "✗ error")) and "akt: " in err, (out, err)
     assert err.strip().endswith(said), err
 
 
@@ -192,7 +193,7 @@ def test_akt_5_install_cli_writes_the_link_and_akt_dry_run_prints_r1s_command(bo
     # Every other word goes to claude, and the plain form reaches `run` (its TTY refusal).
     d = subprocess.run([str(akt), "--model", "opus"], cwd=box["crate"], env=_akt_env(box),
                        capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
-    assert d.returncode == 2 and d.stderr.strip() == SAID_TTY, d.stderr
+    assert d.returncode == 2 and d.stderr.strip().endswith(SAID_TTY), d.stderr
     d = subprocess.run([str(akt)], cwd=box["loose"], env=_akt_env(box),
                        capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
     assert d.returncode == 2 and d.stderr.splitlines()[0] == SAID_STARTER, d.stderr
@@ -281,13 +282,13 @@ def test_akt_6_uninstall_takes_the_link_back(box):
                              "allowlist")])
 def test_akt_r4a_the_argument_refusals(box, args, said):
     rc, out, err = _run(box, box["crate"], "run", "--dry-run", "--", *args)
-    assert rc == 2 and out == "" and err.strip() == f"error: akt: {said}", err
+    assert rc == 2 and out == "" and err.strip().startswith(("error: ", "x error", "✗ error")) and err.strip().endswith(f"akt: {said}"), err
 
 
 def test_akt_r4a_the_chain_name(box):
     rc, out, err = _run(box, box["crate"], "run", "--dry-run", "--chain", "a/b", "--", "do X")
-    assert rc == 2 and err.strip() == ("error: akt: chain name 'a/b' refused; use 1 to 64 "
-                                       "characters of A-Z a-z 0-9 . _ -"), err
+    assert rc == 2 and err.strip().endswith("akt: chain name 'a/b' refused; use 1 to 64 "
+                                          "characters of A-Z a-z 0-9 . _ -"), err
 
 
 def test_akt_r4a_the_long_loop_warning(box):

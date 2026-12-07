@@ -25,10 +25,62 @@ from . import SEMVER
 from .yamlsubset import dump
 from .sessionconfig import (IN_SESSION_EQUIVALENT, LAUNCH_ONLY, LIVE,
                             SETTABLE, SessionConfig)
+from agentik_term import term
 
 
-def _die(msg: str, code: int = 1):
-    print(f"error: {msg}", file=sys.stderr)
+_UX_FLAGS = frozenset(("--plain", "--color", "--no-color", "--ascii", "--accessible", "--no-input"))
+_ACTIVE_FLAGS: dict | None = None
+
+
+def _make_term(flags: dict | None = None, env=None, out=None, err=None) -> term.Term:
+    f = flags or {}
+    e = os.environ if env is None else env
+    return term.Term(
+        no_color=bool(f.get("no_color", False)),
+        env=e,
+        out=sys.stdout if out is None else out,
+        err=sys.stderr if err is None else err,
+        plain=bool(f.get("plain", False)),
+        force_color=bool(f.get("force_color", False)),
+        ascii_mode=bool(f.get("ascii_mode", False)),
+        accessible=bool(f.get("accessible", False)),
+    )
+
+
+def _ux_term(args=None) -> term.Term:
+    flags = getattr(args, "_ux_flags", None) if args is not None else None
+    if flags is None:
+        flags = _ACTIVE_FLAGS
+    return _make_term(flags)
+
+
+def _split_ux_argv(raw: list[str], env=None) -> tuple[dict, list[str]]:
+    e = os.environ if env is None else env
+    if "--" in raw:
+        cut = raw.index("--")
+        head, tail = raw[:cut], raw[cut:]
+    else:
+        head, tail = list(raw), []
+    flags, _ = term.parse_global_flags(head, env=e)
+    rest_head = []
+    for arg in head:
+        name = arg.split("=", 1)[0] if arg.startswith("--") and "=" in arg else arg
+        if name in _UX_FLAGS:
+            continue
+        rest_head.append(arg)
+    return flags, rest_head + tail
+
+
+def _die(msg: str, code: int = 1, fix: str = ""):
+    if code == 2:
+        if "\n" in msg:
+            head, rest = msg.split("\n", 1)
+            _ux_term().refusal_card(label="error", state=head, fix=fix, next_command=bool(fix))
+            print(rest, file=sys.stderr)
+        else:
+            _ux_term().refusal_card(label="error", state=msg, fix=fix, next_command=bool(fix))
+    else:
+        print(f"error: {msg}", file=sys.stderr)
     raise SystemExit(code)
 
 
@@ -354,6 +406,7 @@ def _fmt_value(v):
 
 
 def cmd_doctor(args) -> int:
+    t = _ux_term(args)
     try:
         rep = doctor.run()
     except doctor.NoCwd as no:     # review 2, R2-F3: one line, or the envelope's error
@@ -361,26 +414,42 @@ def cmd_doctor(args) -> int:
         if args.json:
             print(plug.dumps(d))
         else:
-            print(f"agentik-session: doctor: {d['error']['message']}", file=sys.stderr)
+            t.refusal_card(label="doctor", state=d["error"]["message"])
         return 2
-    print(json.dumps(rep.as_dict(), indent=2) if args.json else doctor.render(rep))
-    return 0 if rep.ok else 2
+    rc = doctor.exit_code(rep)
+    if args.json:
+        print(plug.dumps(rep.as_dict()))
+        return rc
+    show_all = bool(getattr(args, "all", False))
+    more = "" if show_all or not any(c.status == "ok" for c in rep.checks) else "agentik session doctor --all"
+    t.out.write(doctor.render(rep, mode=t.mode(), width=t.out.width(),
+                              all_rows=show_all, more=more))
+    return rc
 
 
 def cmd_describe(args) -> int:
     """Packet ak5: `describe --json` and `describe config --json [KEY]`, the reads the suite's
     `agentik config` and `agentik doctor` take; one JSON object on stdout, nothing written."""
+    t = _ux_term(args)
     words = list(args.words or [])
     if not args.json:
-        print("agentik-session: describe: say describe --json, or describe config --json [KEY]",
-              file=sys.stderr)
+        t.refusal_card(
+            label="describe",
+            state="missing --json",
+            fix="agentik session describe --json",
+            next_command=True,
+        )
         return 2
     if not words:
         print(plug.dumps(plug.describe(build_parser())))
         return 0
     if words[0] != "config" or len(words) > 2:
-        print(f"agentik-session: describe: no read {' '.join(words)[:60]!r}; say describe "
-              "--json, or describe config --json [KEY]", file=sys.stderr)
+        t.refusal_card(
+            label="describe",
+            state=f"no read {' '.join(words)[:60]!r}",
+            fix="agentik session describe config --json",
+            next_command=True,
+        )
         return 2
     try:
         cwd = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
@@ -424,17 +493,18 @@ def cmd_install_cli(args) -> int:
     """Freeze this code and write the launcher, the old name's link where ours stands, and the
     door (design/04 §3); a newer command install-cli wrote is left, unless --force (row
     up3s-session-forward R2)."""
+    t = _ux_term(args)
     try:
         done = install.install(args.prefix, force=args.force)
     except (OSError, KeyError, ValueError) as e:
-        print(f"agentik-session: install-cli: {e}", file=sys.stderr)
+        t.refusal_card(label="install-cli", state=str(e))
         return 1
     if done["kept"]:     # row up3s-session-forward R2: commons' line; no link, door or prune moved
         print(f"Left {_from_home(done['launcher'], os.environ)} at {done['kept']}, newer than this "
               f"plugin's {done['version']}; --force places it.")
         return 0
-    link = f"{done['link']} links to it; " if done["link"] else ""    # is1-old-name R4
-    print(f"installed {done['launcher']} -> {done['tree']} ({done['version']}); {link}{done['door']}")
+    link = f"{done['link']} links to it, " if done["link"] else ""    # is1-old-name R4
+    print(f"installed {done['launcher']} -> {done['tree']} ({done['version']}), {link}{done['door']}")
     for line in done["pruned"]:
         print(line)
     for line in _path_lines(os.path.dirname(done["launcher"]), os.environ):
@@ -670,6 +740,7 @@ def cmd_measure(args) -> int:
 
 def cmd_report(args) -> int:
     """The ledger, one row per ended session; then admission's five-hour windows."""
+    t = _ux_term(args)
     if args.since:
         try:
             time.strptime(args.since, "%Y-%m-%d")
@@ -680,10 +751,13 @@ def cmd_report(args) -> int:
     if args.chains:
         rows = ledger.read_chains(resolver.state_dir(os.environ), args.since)
         if not rows:
-            print("the ledger holds no chain lines" + (f" since {args.since}" if args.since
-                                                       else ""), file=sys.stderr)
+            t.empty_section("chains", count_note=f"since {args.since}" if args.since else "",
+                            err=True)
             return 2
-        print(json.dumps(rows, indent=2) if args.json else ledger.chain_table(rows))
+        if args.json:
+            t.json(rows)
+        else:
+            print(ledger.chain_table(rows, term_inst=t))
         return 0
     # Packet ux10 R1: no --since and no --all reads the last REPORT_DAYS days alone.
     from datetime import datetime, timedelta, timezone
@@ -691,26 +765,30 @@ def cmd_report(args) -> int:
         _die("report: --all reads the whole ledger and --since from a day; name one", 2)
     since = args.since or (None if args.all else (
         datetime.now(timezone.utc) - timedelta(days=REPORT_DAYS)).strftime("%Y-%m-%d"))
-    window = (f"the last {REPORT_DAYS} days, since {since}; --all reads the whole ledger"
+    window = (f"last {REPORT_DAYS} days since {since} (--all reads the whole ledger)"
               if since and not args.since else None)
     # Packet S54 R4, R5: `read`'s rows, each session's last, and the count folded, in one read.
     rows, folded = ledger.fold(ledger.lines(resolver.state_dir(os.environ)), since)
-    note = (f"folded: {folded} earlier rows; a resumed session reads as its last"
+    note = (f"folded: {folded} earlier rows (a resumed session reads as its last)"
             if folded > 0 else None)
     # The admission section (packet S27b ruling 5) follows the plain table, and stands alone
     # when the session ledger is empty: an idle window is reported, never hidden (§3.6).
     if not rows:
-        print("the ledger is empty" + (f" in {window}" if window else
-                                       f" since {since}" if since else ""), file=sys.stderr)
+        t.empty_section(
+            "ledger",
+            start_cmd="agentik session report --all" if window else "",
+            count_note=f"since {since}" if since else "",
+            err=True,
+        )
         if not args.json:
             print(admission.report(os.environ))
         return 2
     if args.json:
-        print(json.dumps(rows, indent=2))
+        t.json(rows)
         if note:
             print(note, file=sys.stderr)
         return 0
-    print(ledger.table(rows))
+    print(ledger.table(rows, term_inst=t))
     if note:
         print(note)
     if window:
@@ -723,6 +801,7 @@ def cmd_report(args) -> int:
 def _report_hooks(args) -> int:
     """`report --hooks` (packet S49): this plugin's hooks per event, then claude_md_bytes.
     `--since` filters the ledger's rows only, and the output says so: a hook row has no time."""
+    t = _ux_term(args)
     state = resolver.state_dir(os.environ)
     hook_rows = harness.read_hooks(state)
     stats = harness.hook_stats(hook_rows)
@@ -731,12 +810,11 @@ def _report_hooks(args) -> int:
     md = harness.claude_md_stats(rows)
     line = harness.claude_md_line(rows, args.since)
     if not stats and md is None:
-        print(f"no hook rows; {line}", file=sys.stderr)
+        t.empty_section("hooks", count_note=f"no hook rows ({line})", err=True)
         return 2
     if args.json:
-        print(json.dumps({"events": stats, "events_filtered": False, "since": args.since,
-                          "ledger_rows": len(rows), "claude_md_bytes": md, "cut": cut},
-                         indent=2))
+        t.json({"events": stats, "events_filtered": False, "since": args.since,
+                "ledger_rows": len(rows), "claude_md_bytes": md, "cut": cut})
         return 0
     print(harness.hooks_table(stats))
     if cut:
@@ -1184,7 +1262,8 @@ def cmd_profile(args) -> int:
             if said:
                 print(said, file=sys.stderr)
         shipped = resolver.DEFAULT_PROFILE
-        print(PROFILE_HEADER)
+        t = _ux_term(args)
+        print(t.out.paint(PROFILE_HEADER, "1") if t.mode().surface == term.SURFACE_SCREEN else PROFILE_HEADER)
         for name in sorted(profiles, key=lambda n: n != shipped):   # R3: starter first
             body = profiles[name]
             eff = {**defaults, **(body or {})}
@@ -2645,8 +2724,11 @@ def cmd_gate(args) -> int:
         st = gate.status(root, time.time(), repo=getattr(args, "repo", None),
                          largest=_disk_largest(env, root))      # hw6 fix 1, F1 and F4
         est = gate.entry_estimates(root)
-        print(json.dumps(plug.envelope("gate", {**st, "est": est}), indent=2) if args.json
-              else "\n".join(gate.status_lines(st, est, root=root)))
+        t = _ux_term(args)
+        if args.json:
+            t.json(plug.envelope("gate", {**st, "est": est}))
+        else:
+            print("\n".join(gate.render_status(st, est, root=root, term_inst=t)))
         return 0
     command = list(args.command)
     if command[:1] == ["--"]:
@@ -3170,7 +3252,16 @@ class _Parser(argparse.ArgumentParser):
     _mixing = False
 
     def error(self, message):
-        super().error(_listed_choices(self, message.replace("\0", "")))
+        _ux_term().refusal_card(
+            label="usage",
+            state=_listed_choices(self, message.replace("\0", "")),
+        )
+        raise SystemExit(2)
+
+    def print_help(self, file=None):
+        target = sys.stdout if file is None else file
+        t = _make_term(_ACTIVE_FLAGS, out=target, err=sys.stderr)
+        t.help_page(self.format_help(), version=SEMVER, tool_name="agentik session")
 
     def _get_value(self, action, arg_string):
         return super()._get_value(action, arg_string.lstrip("\0"))
@@ -3283,6 +3374,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     dr = sub.add_parser("doctor", help="check the tool, the plugin and its dependencies")
     dr.add_argument("--json", action="store_true")
+    dr.add_argument("--all", action="store_true", help="show passing checks too")
     dr.set_defaults(func=cmd_doctor)
 
     ds = sub.add_parser("describe", description="The reads the agentik suite takes: "
@@ -4021,19 +4113,111 @@ def _nearest_verb(word: str) -> str | None:
     return near[0] if near else None
 
 
+_HELP_FLAGS_TEXT = """agentik session flags and exit codes
+
+global:
+  --plain        plain output without ANSI color, rules, or redraw
+  --color        force tiered ANSI color even when piped
+  --no-color     disable ANSI color (equivalent to NO_COLOR=1)
+  --ascii        use 1-column ASCII glyphs instead of UTF-8 marks
+  --accessible   screen-reader mode (static lines, no redraw)
+  --no-input     non-interactive mode (no prompts)
+  --json         machine-readable UTF-8 JSON on stdout
+  --version      print version and exit 0 (zero I/O)
+  -h, --help     show help and exit 0 (zero I/O)
+
+exit codes:
+  0  ok          task completed with zero fail and zero unknown rows
+  1  fail        at least one check failed
+  2  usage       bad arguments, unknown verb, or pre-execution refusal
+  3  unknown     at least one check unknown and zero failed
+"""
+
+
+def _run_help(rest: list[str], parser: argparse.ArgumentParser, t: term.Term) -> int:
+    topic = rest[1] if len(rest) > 1 else ""
+    if not topic:
+        t.help_page(parser.format_help(), version=SEMVER, tool_name="agentik session")
+        return 0
+    if topic == "flags":
+        t.help_page(_HELP_FLAGS_TEXT, version=SEMVER, tool_name="agentik session")
+        return 0
+    if topic == "all":
+        chunks = [parser.format_help().rstrip()]
+        for name, sp in _verbs(parser).items():
+            if name not in HIDDEN_VERBS:
+                chunks.append(sp.format_help().rstrip())
+        t.help_page("\n\n".join(chunks), version=SEMVER, tool_name="agentik session")
+        return 0
+    if topic in _verbs(parser):
+        parser.parse_args([topic, "--help"])
+        return 0
+    near = _nearest_verb(topic)
+    t.refusal_card(
+        label="agentik session",
+        state=f"no help topic {topic}",
+        fix=f"agentik session {near or 'help'} --help" if near else "agentik session help",
+        next_command=True,
+    )
+    raise SystemExit(2)
+
+
 def main(argv: list[str] | None = None) -> int:
+    global _ACTIVE_FLAGS
     install.restore_parent_env()    # before anything can spawn (design/04 §3)
     raw = list(sys.argv[1:] if argv is None else argv)
-    parser = build_parser()
-    word = (raw[1:] if raw[:1] == ["--"] else raw)[:1]
-    if word and not word[0].startswith("-") and word[0] not in _verbs(parser):
-        near = _nearest_verb(word[0])     # R2: in place of argparse's usage and choice list
-        print(f"agentik session: no verb {word[0]}\n"
-              f"next: agentik session {near or '--help'}", file=sys.stderr)
-        raise SystemExit(2)
-    args = parser.parse_args(raw)
-    args.raw_argv = raw             # `run` prints its own start line from it
-    return args.func(args)
+    try:
+        flags, rest = _split_ux_argv(raw, env=os.environ)
+    except ValueError as exc:
+        _make_term({"plain": True}).refusal_card(
+            label="usage",
+            state="refused",
+            why=str(exc),
+            fix="use either --json or --plain",
+            next_command=True,
+        )
+        return 2
+    prev_flags = _ACTIVE_FLAGS
+    _ACTIVE_FLAGS = flags
+    try:
+        t = _make_term(flags)
+        parser = build_parser()
+        if not rest:
+            t.welcome(
+                name="agentik session",
+                version=SEMVER,
+                state="ok",
+                summary="session profiles, meter, and gate CLI",
+                commands=[
+                    ("1. ", "agentik session status", "current session meter and mode"),
+                    ("2. ", "agentik session doctor", "check plugin, hooks, and siblings"),
+                    ("3. ", "agentik session profile", "list resolved profiles"),
+                ],
+                footers=[("Every command", "agentik session help")],
+                err=True,
+            )
+            raise SystemExit(2)
+        if rest == ["version"]:
+            print(f"agentik-session {SEMVER}")
+            return 0
+        if rest[0] == "help":
+            return _run_help(rest, parser, t)
+        word = (rest[1:] if rest[:1] == ["--"] else rest)[:1]
+        if word and not word[0].startswith("-") and word[0] not in _verbs(parser):
+            near = _nearest_verb(word[0])     # R2: in place of argparse's usage and choice list
+            t.refusal_card(
+                label="agentik session",
+                state=f"no verb {word[0]}",
+                fix=f"agentik session {near or '--help'}",
+                next_command=True,
+            )
+            raise SystemExit(2)
+        args = parser.parse_args(rest)
+        args.raw_argv = rest             # `run` prints its own start line from it
+        args._ux_flags = flags
+        return args.func(args)
+    finally:
+        _ACTIVE_FLAGS = prev_flags
 
 
 if __name__ == "__main__":

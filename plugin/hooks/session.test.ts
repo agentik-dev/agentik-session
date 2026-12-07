@@ -1,6 +1,6 @@
 // The band's offline tests (mod-r1 §7 criterion 6, packet M1 ruling 7), run by
 // `claude plugin test plugin`, which runs no model: the host's process, files and clock faked.
-import { test, expect } from 'claude-code/testing'
+import { test, expect, mock } from 'claude-code/testing'
 import { register, admissionLine, mixPart, subCount, spendPart, DRAFT_RESTORED, heldWord, respawnPart } from './session'
 
 const DIR = '/state/sessions/sess-1'
@@ -58,7 +58,9 @@ const BIN = `${ROOT}/bin/agentik-session`
 const ARGV = [BIN, 'mod', 'start', '--session', 'sess-1']
 const NO_METER = 'session: no meter · agentik-session doctor'
 
-const band = async (t: any, on: any, files: Record<string, string>, columns = 120, ran = 0) => {
+const band = async (t: any, on: any, files: Record<string, string>, columns = 120, ran = 0,
+                    legacy = true) => {
+  mock.env(on, legacy ? { AGENTIK_LEGACY_ABOVE_PROMPT: '1' } : {})
   on('session.start', ($: any, e: any) => e)
   on('session.id', () => ({ value: 'sess-1' }))
   on('process.run', ($: any, e: any) => ({ value: { code: JSON.stringify(e.argv) === JSON.stringify(ARGV) ? ran : 9, stdout: ran === 0 ? JSON.stringify({ dir: DIR }) : '', stderr: '' } }))
@@ -472,6 +474,7 @@ test('another mod\'s line is kept under the two', async (t: any, on: any) => {
 // Fix round 1: the classic SessionStart hook makes the session dir after the module's
 // session.start has run, so `mod start` is retried on every 5 s tick until it answers.
 const retrying = async (t: any, on: any, failures: number, refuse: { sleep?: any, invalidate?: any } = {}) => {
+  mock.env(on, { AGENTIK_LEGACY_ABOVE_PROMPT: '1' })
   const argvs: string[] = []
   const logged: unknown[] = []
   const sleepers: Array<(v: unknown) => void> = []
@@ -585,6 +588,7 @@ const faked = (invalidate: (n: number) => Promise<void>, plugin: any = { root: R
   const seen = { sleeps: 0, redraws: 0, starts: 0 }
   const ran: string[][] = []
   const $: any = {
+    env: { get: async (k: string) => k === 'AGENTIK_LEGACY_ABOVE_PROMPT' ? '1' : undefined },
     session: { id: async () => 'sess-1' },
     clock: {
       now: async () => NOW,
@@ -774,6 +778,7 @@ test('al5: a record set that counts nothing draws the pin line in all three form
 // The band with `mod start` printing the lane's folder; `entries` is what fs.list answers there.
 const apiBand = async (t: any, on: any, files: Record<string, string>, entries: any[] | null,
                        columns = 120, reads: string[] = []) => {
+  mock.env(on, { AGENTIK_LEGACY_ABOVE_PROMPT: '1' })
   on('session.start', ($: any, e: any) => e)
   on('session.id', () => ({ value: 'sess-1' }))
   on('process.run', () => ({ value: { code: 0, stdout: JSON.stringify({ dir: DIR, api: API }), stderr: '' } }))
@@ -919,6 +924,7 @@ test('sb1 d2: a spend file that cannot be read as one draws the count alone', ()
 // itself reads: spend.json, or any other name beside it.
 const spendBand = async (t: any, on: any, files: Record<string, string>, state: any[] | null,
                          live: any[] = [], reads: string[] = []) => {
+  mock.env(on, { AGENTIK_LEGACY_ABOVE_PROMPT: '1' })
   on('session.start', ($: any, e: any) => e)
   on('session.id', () => ({ value: 'sess-1' }))
   on('process.run', () => ({ value: { code: 0, stdout: JSON.stringify({ dir: DIR, api: API }), stderr: '' } }))
@@ -992,6 +998,7 @@ type Box = { writes: any[], removes: string[], fills: any[], toasts: string[], l
              sleeps: Array<{ ms: number, go: () => void }>, hangWrite: boolean, hangRemove: boolean }
 const draftWorld = async (t: any, on: any, opts: { draft?: string, files?: Record<string, string>,
                           failWrite?: boolean, failRemove?: boolean, box?: string, held?: string, there?: string[] } = {}): Promise<Box> => {
+  mock.env(on, { AGENTIK_LEGACY_ABOVE_PROMPT: '1' })
   const w: Box = { writes: [], removes: [], fills: [], toasts: [], log: [], runs: [], clock: NOW,
                    nowGate: null, writeGate: null, sleeps: [], hangWrite: false, hangRemove: false }
   const files = opts.files ?? {}
@@ -1461,4 +1468,50 @@ for (const [form, b, head] of CD_FORMS) {
 test('cd1 C5: a band of plain figures colours nothing else on either line', async (t: any, on: any) => {
   const got = await cd(t, on, { marker: undefined, band: JSON.stringify({ ...JSON.parse(BAND), P: 99, P7: 41 }) }, 200, 1)
   expect(got.runs).toEqual([['7d 41%', 'green']])
+})
+
+test('AbovePrompt band is retired by default without AGENTIK_LEGACY_ABOVE_PROMPT=1 while lifecycle hooks stay active', async (t: any, on: any) => {
+  const calls: string[][] = []
+  mock.env(on, {})
+  on('session.start', ($: any, e: any) => e)
+  on('session.id', () => ({ value: 'sess-1' }))
+  on('process.run', ($: any, e: any) => {
+    calls.push(e.argv ?? [])
+    return { value: { code: 0, stdout: JSON.stringify({ dir: DIR }), stderr: '' } }
+  })
+  on('fs.read', ($: any, e: any) => {
+    if (e.path === `${DIR}/meter.json`) return { value: METER }
+    if (e.path === BAND_JSON) return { value: BAND }
+    throw new Error(`ENOENT ${e.path}`)
+  })
+  on('clock.now', () => ({ value: NOW }))
+  on('clock.sleep', () => new Promise(() => {}))
+  on('ui.invalidate', () => ({ value: undefined }))
+  on('ui.log', () => ({ value: undefined }))
+  const engineNode = { type: 'engine', ref: 0 }
+  on('ui.render', () => engineNode)
+  await t.session.start({ cwd: '/repo' })
+  const tree: any = await t.ui.render(PROPS(120))
+  expect(tree?.type).toBe('engine')
+  expect(JSON.stringify(tree)).not.toContain('session:')
+  expect(JSON.stringify(tree)).not.toContain('no 5h window')
+  expect(calls.some(a => a[1] === 'mod' && a[2] === 'start')).toBe(true)
+  expect(calls.some(a => a[1] === 'admission' && a[2] === 'record')).toBe(true)
+})
+
+test('AbovePrompt band stays silent when AGENTIK_LEGACY_ABOVE_PROMPT is not 1', async (t: any, on: any) => {
+  mock.env(on, { AGENTIK_LEGACY_ABOVE_PROMPT: '0' })
+  on('session.start', ($: any, e: any) => e)
+  on('session.id', () => ({ value: 'sess-1' }))
+  on('process.run', () => ({ value: { code: 0, stdout: JSON.stringify({ dir: DIR }), stderr: '' } }))
+  on('fs.read', () => { throw new Error('ENOENT') })
+  on('clock.now', () => ({ value: NOW }))
+  on('clock.sleep', () => new Promise(() => {}))
+  on('ui.invalidate', () => ({ value: undefined }))
+  const beneath = { type: 'Text', props: {}, children: ['other mod'] }
+  on('ui.render', () => beneath)
+  await t.session.start({ cwd: '/repo' })
+  const tree: any = await t.ui.render(PROPS(120))
+  expect(tree).toMatchObject(beneath)
+  expect(JSON.stringify(tree)).not.toContain('session:')
 })

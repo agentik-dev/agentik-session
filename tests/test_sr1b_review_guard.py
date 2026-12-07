@@ -749,7 +749,7 @@ def test_p2_read_the_session_s_own_transcript_from_its_meter(world, capsys):
 def _two(rc, capsys, said):
     err = capsys.readouterr().err.strip().splitlines()
     assert rc == 2 and len(err) == 1, (rc, err)
-    assert err[0].startswith("error: security-review models: ") and said in err[0], err
+    assert err[0].startswith(("error: ", "x error", "✗ error")) and "security-review models: " in err[0] and said in err[0], err
 
 
 def test_p4_exit_no_session_id(world, capsys, monkeypatch):

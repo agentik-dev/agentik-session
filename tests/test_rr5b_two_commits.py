@@ -183,9 +183,9 @@ def test_rr5b_a3_a_refusal_before_either_commit_leaves_both(make, tmp_path, case
     assert (w.head(w.clone), w.head(w.hold)) == heads and counter() == 5
     assert w.staged(w.clone) == ["s.txt"] and w.staged(w.hold) == ["repos/demo/x.txt"]
     # one line (git's own reason, as the pin quotes it, may run on: the ignored case)
-    assert [l for l in err.splitlines() if l.startswith("error:")] == [err.splitlines()[0]]
+    assert [l for l in err.splitlines() if l.startswith(("error:", "x error", "✗ error"))] == [err.splitlines()[0]]
     if case == "neither":                                     # the pin's words, the clone named
-        assert err.strip() == f"error: checkpoint --commit: {named} is outside the repo at {w.clone}"
+        assert err.strip().endswith(f"checkpoint --commit: {named} is outside the repo at {w.clone}")
     elif case == "merge":
         assert "the records' repository" in err and str(w.hold) in err and "MERGE_HEAD" in err
     else:

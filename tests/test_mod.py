@@ -178,11 +178,11 @@ def test_doctor_mod_row_is_ok_or_warn_never_fail(state, tmp_path):
     env = dict(os.environ)
     c = doctor._check_mod(env)
     assert (c.name, c.ok, c.warn) == ("mod", True, True) and "not seen" in c.detail
-    assert doctor.render(doctor.Report([c])).splitlines()[0].startswith("warn mod ")
+    assert "  ! mod " in doctor.render(doctor.Report([c]))
     run("mod", "start", "--session", SID)
     c = doctor._check_mod(env)
     assert (c.ok, c.warn) == (True, False) and re.match(r"seen \d+s ago", c.detail)
-    assert doctor.render(doctor.Report([c])).splitlines()[0].startswith("ok   mod ")
+    assert "  ✓ mod " in doctor.render(doctor.Report([c]))
 
 
 def test_criterion_1_hooks_json_keeps_the_classic_block_and_adds_only_modules_and_a_description():

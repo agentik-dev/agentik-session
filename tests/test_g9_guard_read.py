@@ -400,8 +400,13 @@ def test_x1_a_folder_above_that_cannot_be_read(box, argv):
                f"the working directory cannot be read ({os.strerror(errno.EACCES)})")
     for words in ["doctor"], *[["describe", "config"]] * len(argv):      # lp1: P3, as the guard
         q = run(str(tool), *words, *argv)
-        assert (q.returncode, q.stdout, q.stderr) == (
-            2, *(text.replace("guard", words[-1]) for text in (p.stdout, p.stderr)))
+        if argv or words[-1] != "doctor":
+            assert (q.returncode, q.stdout, q.stderr) == (
+                2, *(text.replace("guard", words[-1]) for text in (p.stdout, p.stderr)))
+        else:
+            msg = f"the working directory cannot be read ({os.strerror(errno.EACCES)})"
+            assert q.returncode == 2 and q.stdout == ""
+            assert "doctor" in q.stderr and msg in q.stderr
 
 
 @pytest.mark.parametrize("argv", [["--json"], []])

@@ -23,6 +23,7 @@ from pathlib import Path
 
 from . import (SEMVER, hooks, install, instructionguard, instructions, measure, meter,
                mod, records, resolver)
+from agentik_term import term
 
 PLUGIN_ID = "session@agentik"
 # agentik-r1 §6.3 c7: the ID before the switch (§8.3); alone, it is a warn naming the switch.
@@ -108,6 +109,7 @@ class Check:
     detail: str
     note: bool = False          # an optional piece is absent: ok, printed as a note
     warn: bool = False          # worth a look, never a failure: ok, printed as warn
+    unknown: bool = False       # probe timed out or unread: not ok, status "unknown", exit 3
     remedy: str | None = None   # packet ak5 R8: the one command the detail names, or None
     # fk3 R4: a sibling that is not `<name>@agentik`: {kind, plugin, root, version, declared}
     # (and `seen` when undecided); the id, folder and version leave the detail for it.
@@ -115,6 +117,8 @@ class Check:
 
     @property
     def status(self) -> str:
+        if self.unknown:
+            return "unknown"
         return "fail" if not self.ok else "note" if self.note else "warn" if self.warn else "ok"
 
 
@@ -127,16 +131,24 @@ class Report:
         return bool(self.checks) and all(c.ok for c in self.checks)
 
     def as_dict(self) -> dict:
-        """The plug's doctor read (packet ak5 R8): `ok` says the read ran; `failed` and `warned`
-        count the statuses, so "no check failed" is `failed` 0. The exit stays `ok`'s."""
+        """The plug's doctor read (packet ak5 R8): `ok` says the read ran; `failed`, `warned`,
+        and `unknown` count the statuses, so "no check failed" is `failed` 0."""
         from .plug import withheld     # plug imports this module; a secret's text stays out
         st = [c.status for c in self.checks]
-        return {"schema": "agentik.doctor/1", "ok": True, "tool": "session",
-                "failed": st.count("fail"), "warned": st.count("warn"),
-                "checks": [{"name": c.name, "ok": c.ok, "status": c.status,
-                            "detail": withheld(c.detail), "remedy": c.remedy,
-                            "source": c.source}
-                           for c in self.checks]}
+        doc = {"schema": "agentik.doctor/1", "ok": True, "tool": "session",
+               "failed": st.count("fail"), "warned": st.count("warn")}
+        if "unknown" in st:
+            doc["unknown"] = st.count("unknown")
+        doc["checks"] = [{"name": c.name, "ok": c.ok, "status": c.status,
+                          "detail": withheld(c.detail), "remedy": c.remedy,
+                          "source": c.source}
+                         for c in self.checks]
+        return doc
+
+
+def exit_code(rep: Report) -> int:
+    """Exit code by agentik_term.grade_exit: 1 on fail, 3 on unknown (when zero fail), else 0."""
+    return term.grade_exit([c.status for c in rep.checks])
 
 
 # --- the npm-style range matcher -------------------------------------------------
@@ -228,8 +240,12 @@ def _check_claude(env) -> Check:
     if not exe:
         return Check("claude", False, "`claude` not on PATH")
     r, err = _run([exe, "--help"], env)
-    if r is None or r.returncode != 0:
-        return Check("claude", False, f"`claude --help` failed: {err or r.returncode}")
+    if r is None:
+        is_timeout = bool(err and "timed out" in str(err).lower())
+        return Check("claude", False, f"`claude --help` {'timed out' if is_timeout else 'failed'}: {err}",
+                     unknown=is_timeout)
+    if r.returncode != 0:
+        return Check("claude", False, f"`claude --help` failed: {r.returncode}")
     # a flag is matched whole: `--session-id-file` is not `--session-id` (S20b review F5)
     missing = [f for f in CLAUDE_FLAGS if not re.search(re.escape(f) + r"(?![\w-])", r.stdout)]
     if missing:
@@ -360,7 +376,7 @@ def _waiter_registered(groups) -> bool:
 
 def _check_plugin(plugins, err) -> Check:
     if plugins is None:
-        return Check("plugin", False, err)
+        return Check("plugin", False, err, unknown=(err != "`claude` not on PATH"))
     pid, p, old = _pick_id(plugins, PLUGIN_ID, OLD_PLUGIN_ID)
     if not p:
         return Check("plugin", False, f"{PLUGIN_ID} not installed")
@@ -1106,11 +1122,44 @@ def _from(source) -> str:
         + ", ".join(names) + ")"
 
 
-def render(rep: Report) -> str:
+def render(rep: Report, mode: term.Mode | None = None, width: int | None = None,
+           all_rows: bool = True, more: str = "") -> str:
+    """Render a doctor Report through agentik_term.format_reading."""
     from .plug import withheld     # build 3, L1: the text withholds a secret as the read does
-    lines = [f"{('note' if c.note else 'warn' if c.warn else 'ok  ') if c.ok else 'FAIL'} "
-             f"{c.name:<12} {withheld(c.detail)}{withheld(_from(c.source))}"   # review 1, L4
-             for c in rep.checks]
-    failed = [c.name for c in rep.checks if not c.ok]
-    lines.append("doctor: green" if rep.ok else "doctor: failing: " + ", ".join(failed))
+    m = mode if isinstance(mode, term.Mode) else term.Mode(surface=term.SURFACE_PLAIN, color=False)
+    w = width if width and width >= term.LEAST_WIDTH else term.FALLBACK_WIDTH
+    statuses = [c.status for c in rep.checks]
+    n_fail = statuses.count("fail")
+    n_warn = statuses.count("warn")
+    n_unk = statuses.count("unknown")
+    n_pass = statuses.count("ok") + statuses.count("note")
+    if n_fail > 0:
+        grade = "unhealthy"
+    elif n_unk > 0:
+        grade = "unknown"
+    elif n_warn > 0:
+        grade = "degraded"
+    else:
+        grade = "healthy"
+    rows = [
+        {
+            "state": c.status,
+            "label": c.name,
+            "finding": withheld(c.detail) + withheld(_from(c.source)),
+            "fix": c.remedy or "",
+        }
+        for c in rep.checks
+    ]
+    lines = term.format_reading(
+        header="session doctor",
+        grade=grade,
+        rows=rows,
+        need=n_fail + n_warn,
+        unknown=n_unk,
+        passed=n_pass,
+        more=more,
+        all_rows=all_rows,
+        mode=m,
+        width=w,
+    )
     return "\n".join(lines)

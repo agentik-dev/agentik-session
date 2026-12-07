@@ -108,13 +108,13 @@ def test_s54_a1_another_suffix_refused(tmp_path, monkeypatch):
     empty = tmp_path / "empty"
     empty.mkdir()
     rc, _, err = run("charter", "close", "--dir", str(empty), "--exit", "x")
-    assert (rc, err) == (2, f"error: no charter for today under {empty}\n")
+    assert rc == 2 and err.startswith(("error: ", "x error", "✗ error")) and err.rstrip("\n").endswith(f"no charter for today under {empty}"), err
 
 
 # --- a2: a resumed session reads as its last ledger row -------------------------------
 
 SID_C = "cccccccc-0000-0000-0000-000000000003"
-FOLD_LINE = "folded: 1 earlier rows; a resumed session reads as its last"
+FOLD_LINE = "folded: 1 earlier rows (a resumed session reads as its last)"
 
 
 def _fifty_turns(tmp_path):

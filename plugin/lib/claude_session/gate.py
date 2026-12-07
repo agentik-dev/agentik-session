@@ -62,6 +62,7 @@ from __future__ import annotations
 import bisect
 import fcntl
 import fnmatch
+import io
 import json
 import math
 import os
@@ -79,6 +80,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from agentik_term import term
 from . import install
 from . import machine
 from . import state as statefile
@@ -2910,6 +2912,85 @@ def status_lines(st: dict, est: dict | None = None, now=None, root=None) -> list
     rn = st.get("runner")
     out.append(f"runner: pid {rn['pid']} since {_hm(rn['since'])}" if rn else "runner: none")
     return out
+
+
+def render_status(st: dict, est: dict | None = None, now=None, root=None,
+                  term_inst=None) -> list[str]:
+    """Render gate status lines: machine-pinned plain lines off-TTY, agentik_term Screen
+    table/empty_section on TTY."""
+    if term_inst is None or term_inst.mode(err=False).surface != term.SURFACE_SCREEN:
+        return status_lines(st, est, now=now, root=root)
+    from . import mod
+    est = est or {}
+    now = time.time() if now is None else now
+    m = term_inst.mode(err=False)
+    env = dict(term_inst.out.env)
+    env["COLUMNS"] = str(term_inst.out.width())
+    buf = io.StringIO()
+    t = term.Term(
+        no_color=not m.color,
+        env=env,
+        out=buf,
+        err=io.StringIO(),
+        plain=False,
+        force_color=m.color,
+        ascii_mode=m.ascii,
+        tier=m.effective_tier(),
+    )
+    t.out.tty = True
+    t.out.mode = m
+    t.out.colour = m.color
+    t.out.ascii = m.ascii
+
+    def ago(ts) -> str | None:
+        return mod._ago(max(0.0, now - ts)) if _number(ts) else None
+
+    rows = []
+    for x in st.get("running") or []:
+        a = ago(x.get("since"))
+        det = [f"for {a}"] if a else []
+        if x["id"] in est:
+            det.append(f"est {est_text(est[x['id']])} min")
+        rows.append(("transition", [("running", "name"), _base(x.get("repo")),
+                                    _label(x.get("label")), ", ".join(det), (x["id"], "path")],
+                     None))
+    for x in st.get("queued") or []:
+        det = [f"pos {x['position']}"]
+        if x.get("wait"):
+            det.append(str(x["wait"]).replace("; ", ", "))
+        a = ago(x.get("queued"))
+        if a:
+            det.append(f"for {a}")
+        if x["id"] in est:
+            det.append(f"est {est_text(est[x['id']])} min")
+        rows.append(("note", [("queued", "name"), _base(x.get("repo")),
+                              _label(x.get("label")), ", ".join(det), (x["id"], "path")], None))
+    done = st.get("done") or []
+    shown_done = done[:REPO_SHOWN] if "repo" in st else done
+    for x in shown_done:
+        res = (_load(result_path(root, x["id"])) if root is not None and ID.match(
+            str(x.get("id"))) else None) or {}
+        ew = exit_word({**x, "dropped": res.get("dropped")})
+        st_name = "ok" if ew == "green" else "warn" if ew in ("dropped", "cut") else "fail"
+        a = ago(res.get("ended"))
+        det = [f"took {_minutes(x.get('seconds'))} min"]
+        if a:
+            det.append(f"{a} ago")
+        held = _held_text(x, "")
+        if held:
+            det.append(held)
+        rows.append((st_name, [(ew, "name"), _base(x.get("repo")),
+                               _label(res.get("label")), ", ".join(det), (x["id"], "path")], None))
+    if not rows:
+        note = f"none for {st['repo']}" if "repo" in st else "no running, queued, or recent jobs"
+        t.empty_section("gate", count_note=note)
+    else:
+        t.table(rows, indent=0)
+    if "repo" in st and len(done) > REPO_SHOWN:
+        t.out.write(MORE_REPO.format(n=len(done) - REPO_SHOWN, path=shlex.quote(st["repo"])))
+    rn = st.get("runner")
+    t.out.write(f"runner: pid {rn['pid']} since {_hm(rn['since'])}" if rn else "runner: none")
+    return buf.getvalue().splitlines()
 
 
 # ---- the caller's inbox and ntfy ---------------------------------------------

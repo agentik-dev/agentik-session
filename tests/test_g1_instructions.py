@@ -408,4 +408,4 @@ def test_no_new_row_changes_the_exit(machine, monkeypatch):  # noqa: F811
     monkeypatch.setattr(sys, "stdout", out)
     assert cli.cmd_doctor(type("A", (), {"json": False})()) == 0
     text = out.getvalue()
-    assert "warn tree-file" in text and "note memory-notes" in text and "doctor: green" in text
+    assert "! tree-file" in text and ("· memory-notes" in text or ". memory-notes" in text) and "degraded" in text
