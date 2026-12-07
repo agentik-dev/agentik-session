@@ -14,8 +14,8 @@ orchestrator-opus, security-review), with their one-line descriptions. `(shipped
 marks `starter`, which runs when nothing names a profile; `(your default)`
 marks the profile `defaults.profile` names in the user file, and `(runs here)`
 what runs in its place when that name is no profile. Naming `frontier` under
-`defaults.profile` takes up the sitting discipline. With a name, it is that profile resolved for this repo: the
-model, subagents, posture, ceilings, charter directory and the dependent
+`defaults.profile` takes up the session discipline. With a name, it is that profile resolved for this repo: the
+model, subagents, posture, ceilings, charter (session handoff) directory and the dependent
 plugins' sections. A profile is chosen at launch (`agentik session start
 <profile>`); this command only shows it. Summarise what differs from the
 current session if the user is choosing one.
