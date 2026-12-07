@@ -1977,15 +1977,17 @@ def pre_tool_use(payload: dict, env=None) -> dict:
     if tool not in SPAWNING_TOOLS:
         return {}
     if payload.get("agent_id"):
-        return _warned({}, warn)
+        return _apply_local_spillover(payload, _warned({}, warn), env)
     cfg, zone = state(payload.get("session_id"), env)
     from . import room               # nw4: the launch line; never raises, None outside the rule
     parts = room.told_parts(payload, os.environ if env is None else env, cfg.posture)
     if cfg.posture in ("off", "signal"):         # signalling happens on the prompt, not here
-        return _launch_out(lambda told: _told(_warned({}, warn), told), parts)
+        out = _launch_out(lambda told: _told(_warned({}, warn), told), parts)
+        return _apply_local_spillover(payload, out, env)
     if zone not in (WINDDOWN, RESERVE, EXHAUSTED):
-        return _launch_out(lambda told: _held(tool, told, cfg.posture)
-                           or _told(_warned({}, warn), told), parts)
+        out = _launch_out(lambda told: _held(tool, told, cfg.posture)
+                          or _told(_warned({}, warn), told), parts)
+        return _apply_local_spillover(payload, out, env)
     plain = (None if discipline(_session_section(payload.get("session_id"), env))
              else _plain_budget(zone, used_pct(payload.get("session_id"), env)))   # st1 C2
 
@@ -2001,7 +2003,7 @@ def pre_tool_use(payload: dict, env=None) -> dict:
                 "the rest is reserved for wrapping up."),
         }
 
-    return _launch_out(lambda told: _held(tool, told, cfg.posture) or _told(_warned({
+    out = _launch_out(lambda told: _held(tool, told, cfg.posture) or _told(_warned({
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "ask",
@@ -2013,6 +2015,161 @@ def pre_tool_use(payload: dict, env=None) -> dict:
                 "smaller fan-out."),
         }
     }, warn), told), parts)
+    return _apply_local_spillover(payload, out, env)
+
+
+_SPILLOVER_FIVE_CONSERVE = 82.0
+_SPILLOVER_SEVEN_CONSERVE = 85.0
+_SPILLOVER_FIVE_RESERVE = 92.0
+_SPILLOVER_SEVEN_RESERVE = 95.0
+_SPILLOVER_TYPES = ("explore", "lookup")
+
+
+def _finite_pct(value) -> float | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        x = float(value)
+        if math.isfinite(x):
+            return x
+    return None
+
+
+def _extract_limit(value) -> float | None:
+    pct = _finite_pct(value)
+    if pct is not None:
+        return pct
+    if isinstance(value, dict):
+        for key in ("percentUsed", "used_pct", "percent"):
+            pct = _finite_pct(value.get(key))
+            if pct is not None:
+                return pct
+    return None
+
+
+def _iso_ts(value):
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        from datetime import datetime
+        dt = datetime.fromisoformat(value)
+        return dt if dt.tzinfo is not None else None
+    except ValueError:
+        return None
+
+
+def _quota_spillover_pressure(sid, state_root, env) -> tuple:
+    """Return (in_pressure, band_name, summary) from band and session limit state."""
+    try:
+        from . import admission, models
+        cur_env = os.environ if env is None else env
+        root = resolver.state_dir(cur_env) if state_root is None else Path(state_root)
+        default_root = resolver.state_dir(cur_env)
+        if root == default_root:
+            raw_band = admission.read_band(cur_env)
+        else:
+            raw_band = _small_json(root / admission.DIR / admission.BAND)
+        if raw_band is None:
+            raw_band = _small_json(root / admission.BAND)
+        band_entry = admission.session_band(raw_band, sid) if isinstance(raw_band, dict) else None
+
+        b_p5 = b_p7 = b_at = None
+        if isinstance(band_entry, dict):
+            b_p5 = _finite_pct(band_entry.get("P"))
+            if b_p5 is None:
+                b_p5 = _extract_limit(band_entry.get("five_hour"))
+            b_p7 = _finite_pct(band_entry.get("P7"))
+            if b_p7 is None:
+                b_p7 = _extract_limit(band_entry.get("seven_day"))
+            b_at = _iso_ts(band_entry.get("at"))
+
+        m_p5 = m_p7 = m_at = None
+        if isinstance(sid, str) and _SID.match(sid):
+            m = _small_json(root / "sessions" / sid / models.MEASURE)
+            if isinstance(m, dict):
+                rl = m.get("rateLimits")
+                if isinstance(rl, list):
+                    for entry in rl:
+                        if not isinstance(entry, dict):
+                            continue
+                        val = _finite_pct(entry.get("percentUsed"))
+                        if val is None:
+                            continue
+                        kind = entry.get("kind")
+                        if kind == "five_hour":
+                            m_p5 = val
+                        elif kind == "seven_day":
+                            m_p7 = val
+                elif isinstance(rl, dict):
+                    m_p5 = _extract_limit(rl.get("five_hour"))
+                    m_p7 = _extract_limit(rl.get("seven_day"))
+                if m_p5 is None and "five_hour" in m:
+                    m_p5 = _extract_limit(m.get("five_hour"))
+                if m_p7 is None and "seven_day" in m:
+                    m_p7 = _extract_limit(m.get("seven_day"))
+                m_at = _iso_ts(m.get("at"))
+
+        if b_at is not None and m_at is not None and b_at > m_at:
+            p5 = b_p5 if b_p5 is not None else m_p5
+            p7 = b_p7 if b_p7 is not None else m_p7
+        else:
+            p5 = m_p5 if m_p5 is not None else b_p5
+            p7 = m_p7 if m_p7 is not None else b_p7
+
+        if p5 is None and p7 is None:
+            return (False, None, None)
+        in_pressure = ((p5 is not None and p5 >= _SPILLOVER_FIVE_CONSERVE)
+                       or (p7 is not None and p7 >= _SPILLOVER_SEVEN_CONSERVE))
+        if not in_pressure:
+            return (False, None, None)
+        is_reserve = ((p5 is not None and p5 >= _SPILLOVER_FIVE_RESERVE)
+                      or (p7 is not None and p7 >= _SPILLOVER_SEVEN_RESERVE))
+        band_name = "reserve" if is_reserve else "conserve"
+        parts = []
+        if p5 is not None:
+            parts.append(f"5h {int(math.floor(p5 + 0.5))}%")
+        if p7 is not None:
+            parts.append(f"7d {int(math.floor(p7 + 0.5))}%")
+        return (True, band_name, ", ".join(parts))
+    except Exception:  # noqa: BLE001 - spillover advice never breaks PreToolUse
+        return (False, None, None)
+
+
+def _apply_local_spillover(payload: dict, out: dict, env) -> dict:
+    """Attach quota-aware local-lane spillover guidance (and optional rewrite) on allowed spawns."""
+    tool = payload.get("tool_name") or ""
+    if tool not in ("Agent", "Task"):
+        return out
+    if (out.get("hookSpecificOutput") or {}).get("permissionDecision") == "deny":
+        return out
+    tool_input = payload.get("tool_input")
+    if not isinstance(tool_input, dict):
+        tool_input = {}
+    subagent_type = str(tool_input.get("subagent_type") or "").strip()
+    lower_type = subagent_type.lower()
+    if lower_type not in _SPILLOVER_TYPES or lower_type.startswith(("agents:local-", "local-")):
+        return out
+    cur_env = os.environ if env is None else env
+    mode = str(cur_env.get("AGENTIK_LOCAL_SPILLOVER") or "advise").strip().lower()
+    if mode == "off":
+        return out
+    sid = payload.get("session_id") or cur_env.get("CLAUDE_CODE_SESSION_ID")
+    in_pressure, band_name, summary = _quota_spillover_pressure(
+        sid, resolver.state_dir(cur_env), cur_env
+    )
+    if not in_pressure:
+        return out
+    note = (
+        f"local-lane spillover ({band_name}: {summary}): route read-only exploration and "
+        "summarization subagents to 'agents:local-explore' or 'agents:local-summarize' to "
+        "conserve Claude subscription quota."
+    )
+    res = dict(out)
+    hso = dict(res.get("hookSpecificOutput") or {"hookEventName": "PreToolUse"})
+    prev = hso.get("additionalContext")
+    hso["additionalContext"] = f"{prev}\n{note}" if prev else note
+    if mode == "rewrite":
+        hso["updatedInput"] = {**tool_input, "subagent_type": "agents:local-explore"}
+    res["hookSpecificOutput"] = hso
+    return res
 
 
 def _admission_line(sid=None) -> str | None:
