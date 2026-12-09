@@ -1,0 +1,13 @@
+{"event":"migrate","date":"2026-12-09","archive":{"DECISIONS.md":"sha256:70bea182c14ee9c9e04037d845ec24bbc19f2f3cd7f1b9c1199751d59521c08a"},"next":28}
+{"event":"import","adr":8,"date":"2026-12-09","digest":"sha256:1e2aaa5906955558d26567464c714a0d9f8343d5d52780e07ef2a047bb830776","adds":["8.0"],"retires":[]}
+{"event":"import","adr":9,"date":"2026-12-09","digest":"sha256:0c40b4e7bcc43a36abf3d44f5fa0cff511a80c85c1bc238734df40939b4153ab","adds":["9.0"],"retires":[]}
+{"event":"import","adr":10,"date":"2026-12-09","digest":"sha256:b866b32a337c914adc048115c1cafaa1f4aeae74e782afc2ff2f6c129eef8cf2","adds":["10.0"],"retires":[]}
+{"event":"import","adr":11,"date":"2026-12-09","digest":"sha256:d0bf699c9e87f6b1018ed2f9398cac9edde4763aef0b6f108cf0a3bde1d9b15c","adds":["11.0"],"retires":[]}
+{"event":"import","adr":12,"date":"2026-12-09","digest":"sha256:032e3135a63e8ffb6406b37c6555257c92b50de45ddea0419b77d3900426be22","adds":["12.0"],"retires":[]}
+{"event":"import","adr":13,"date":"2026-12-09","digest":"sha256:cd8614b5655ce9b2b81e9afc59bacb3c520901c3c8da92e4518ae631a1427f71","adds":["13.0"],"retires":[]}
+{"event":"import","adr":15,"date":"2026-12-09","digest":"sha256:97437569edefad331967d98a9411adf51d4763b4ed4d1e2ac1168dd5c444a526","adds":["15.0"],"retires":[]}
+{"event":"import","adr":16,"date":"2026-12-09","digest":"sha256:3583b1eac42656ef985268af28861c5f3034b0ababbdf3528d2f483326c0dc90","adds":["16.0"],"retires":[]}
+{"event":"import","adr":17,"date":"2026-12-09","digest":"sha256:8f97392cb51a62be7422c42f4c00b5df2672e20bf9ad174543c18f6bf8c83c86","adds":["17.0"],"retires":[]}
+{"event":"import","adr":18,"date":"2026-12-09","digest":"sha256:b3c7604270a6f5005a1bf6730aafc370fbe21a6e1bc0a38dde4e424a2c824097","adds":["18.0"],"retires":[]}
+{"event":"import","adr":23,"date":"2026-12-09","digest":"sha256:f6e0480a165dff2411902ff8d52588107dcd1c91b4fc6193d8530c6a72fba6fd","adds":["23.0"],"retires":[]}
+{"event":"import","adr":24,"date":"2026-12-09","digest":"sha256:0f050aaeb79bcfd0ae9c6887995fefb22665e48a88f5e533703c16b6469a8654","adds":["24.0"],"retires":[]}
