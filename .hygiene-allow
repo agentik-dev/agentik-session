@@ -183,3 +183,8 @@ tests/test_gs1_gate_env.py: email
 records: out
 # The rendered decisions block names its plugin.
 CLAUDE.md: sibling
+# mi1-session-import: the imported ledger's ADRs, archive and log name the ledger tool by its word; the log's merge rule names the log's path.
+decisions/*.md: sibling
+decisions/archive/*: sibling
+decisions/log.jsonl: sibling
+.gitattributes: sibling

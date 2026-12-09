@@ -1,1 +1,2 @@
 .hygiene-allow merge=union
+decisions/log.jsonl merge=union
