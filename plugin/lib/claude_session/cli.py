@@ -3298,9 +3298,9 @@ class _Parser(argparse.ArgumentParser):
 def _ambiguous_named(given, message):
     """n608: 3.12.7's ambiguous-option error names the last argument (`true`) where the caller
     gave an abbreviation (`--wa`); name the first word before `--` that is a prefix of every
-    option the message lists. A message that names such a prefix already is kept; one that
-    names any other word, even a word the caller gave (`true` on a line with no `--`), is
-    not. Any other message is returned as it came."""
+    option the message lists. A message that names such a prefix before `--` already is
+    kept; one that names any other word, even a word the caller gave (`true` on a line with
+    no `--`, `--w` after `--`), is not. Any other message is returned as it came."""
     m = re.match(r"ambiguous option: (.*?) could match (--\S+(?:, --\S+)*)$", message)
     if not m:
         return message
@@ -3309,10 +3309,12 @@ def _ambiguous_named(given, message):
     def abbreviates(w):
         return w.startswith("--") and len(w) > 2 and all(o.startswith(w) for o in opts)
 
-    if abbreviates(m.group(1).split("=", 1)[0]):
-        return message                      # it names the abbreviation already
     cut = given.index("--") if "--" in given else len(given)
-    for w in (w.split("=", 1)[0] for w in given[:cut]):
+    head = [w.split("=", 1)[0] for w in given[:cut]]
+    named = m.group(1).split("=", 1)[0]
+    if named in head and abbreviates(named):
+        return message                      # it names the abbreviation already
+    for w in head:
         if abbreviates(w):
             return f"ambiguous option: {w} could match {m.group(2)}"
     return message

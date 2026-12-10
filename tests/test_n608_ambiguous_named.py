@@ -31,12 +31,21 @@ def test_a_line_with_no_double_dash_names_the_abbreviation(capsys, tmp_path):
     (["r", "--wa", "600", "true"], "true"),
     (["true", "--light", "--wa", "600", "--", "true"], "true"),
     (["r", "--light", "--wa", "600", "--", "600"], "600"),
+    (["r", "--wa", "6", "--", "--w"], "--w"),            # sw9b review 2 F1
+    (["r", "--wa", "6", "--", "ls", "--w"], "--w"),
 ])
 def test_a_given_word_that_is_no_abbreviation_is_replaced(given, named):
     """sw9b review 1 B1: the three lines of its repro, as 3.12.7 words them, on any runtime."""
     msg = f"ambiguous option: {named} could match --wall, --wait"
     got = cli._ambiguous_named(given, msg)
     assert got == "ambiguous option: --wa could match --wall, --wait", got
+
+
+def test_a_command_word_after_the_double_dash_is_never_named(capsys, tmp_path):
+    """sw9b review 2 F1: 3.12.7 named `--w`, the command's last word, after `--`."""
+    err = _refused(capsys, "gate", "run", str(tmp_path), "--wa", "600", "--", "ls", "--w")
+    assert "ambiguous option: --wa could match" in err, err
+    assert "--w could match" not in err, err
 
 
 def test_a_message_that_names_a_given_word_is_kept():
