@@ -1057,7 +1057,9 @@ def _unquoted(text: str, frames: list | None = None) -> str:
     Review 1 of sw12b, B2 and B3: each frame in `frames` is (its text with each cased frame in
     it blanked to `$( )`, its whole text where it is outermost, else None), a frame after the
     frames it holds; each character is copied into one frame's text, so the cost stays linear
-    in the line however deep the frames nest."""
+    in the line however deep the frames nest. Review 2 of sw12b, B1: the whole text is wrapped
+    as the frame sits, `"$(...)"` in double quotes and `$(...)` directly under a backtick,
+    whose text the reader reads unquoted."""
     masked = _masked(text)
     starts = {}     # id of an open `$(` frame: [where its text starts, whether it held a case,
     opened = []     # its cased frames' spans, the id of the frame around it]; `opened`: the ids
@@ -1081,7 +1083,8 @@ def _unquoted(text: str, frames: list | None = None) -> str:
                 stack.pop()
             elif c == "$" and masked[i + 1:i + 2] in _PAREN_OPEN:
                 stack.append([0])
-                starts[id(stack[-1])] = [i + 2, False, [], opened[-1] if opened else None]
+                starts[id(stack[-1])] = [i + 2, False, [], opened[-1] if opened else None,
+                                         '"$(%s)"']
                 opened.append(id(stack[-1]))
                 out.append(" ")
                 i, start, cmd = i + 1, True, True
@@ -1101,7 +1104,8 @@ def _unquoted(text: str, frames: list | None = None) -> str:
             continue
         if sub and c == "$" and masked[i + 1:i + 2] in _PAREN_OPEN:     # n428: in any frame
             stack.append([0])
-            starts[id(stack[-1])] = [i + 2, False, [], opened[-1] if opened else None]
+            starts[id(stack[-1])] = [i + 2, False, [], opened[-1] if opened else None,
+                                     "$(%s)" if top == "`" else '"$(%s)"']  # review 2, B1
             opened.append(id(stack[-1]))
             out.append("  ")
             i, start, cmd = i + 2, True, True
@@ -1136,7 +1140,7 @@ def _unquoted(text: str, frames: list | None = None) -> str:
             elif len(top) > 1:
                 top.pop()
             else:
-                at, cased, held, up = starts.pop(id(top))
+                at, cased, held, up, wrap = starts.pop(id(top))
                 opened.pop()
                 if cased and up is not None:        # sw12b: the frame around it is cased
                     starts[up][1] = True
@@ -1149,7 +1153,7 @@ def _unquoted(text: str, frames: list | None = None) -> str:
                     parts.append(masked[k:i])
                     frames.append(("".join(parts).translate(shellreader._UNMASK),
                                    None if up is not None
-                                   else masked[at:i].translate(shellreader._UNMASK)))
+                                   else wrap % masked[at:i].translate(shellreader._UNMASK)))
                 stack.pop()
                 start = cmd = False                 # n428: a closing mark is no break
             out.append(" ")
@@ -1208,7 +1212,7 @@ def _frames_again(texts: list, here, env) -> tuple:
     n428 (sw5 review 2 F2): an `eval`'s and a shell's script is searched too. Review 1 of
     sw12b: each frame is read with the cased frames it holds blanked, as each of those is read
     on its own (B2, B3); a frame's sleeps are matched against the reader's own read of its
-    outermost frame in quotes alone, never against a sleep outside it (B1), and that read is
+    outermost frame alone, as it sits, never against a sleep outside it (B1), and that read is
     made only where the frames hold a sleep."""
     again, missed = [], []
     for t in texts:
@@ -1221,7 +1225,7 @@ def _frames_again(texts: list, here, env) -> tuple:
             found = [c for c in group if _sleep_args(c) is not None]
             if found:
                 seen = {}
-                for c in shellreader.commands('"$(' + whole + ')"', here, env)[0]:
+                for c in shellreader.commands(whole, here, env)[0]:
                     sa = _sleep_args(c)
                     if sa is not None:
                         seen[tuple(sa)] = seen.get(tuple(sa), 0) + 1

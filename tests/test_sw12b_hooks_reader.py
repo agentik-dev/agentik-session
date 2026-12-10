@@ -175,3 +175,46 @@ def test_fix1_long_line_in_time():
     took = time.monotonic() - t
     assert clause(out) == "a sleep in a loop"
     assert took < 2.5, took
+
+
+# ---- review 2 of sw12b --------------------------------------------------------------------
+
+FIX2 = [
+    # B1: a cased group frame in backticks inside double quotes is counted once
+    ('echo "`echo $( (case a in a) echo;; esac); sleep 35)`"', None),
+    ('x="`echo $( (case a in a) echo;; esac); sleep 35)`"', None),
+    ('echo "`x=$( (case a in a) echo;; esac); sleep 35)`"', None),
+    ('echo "`echo $( (case a in a) echo;; esac); sleep 35)`"; sleep 30', "sleeps of 65 s"),
+]
+
+
+@pytest.mark.parametrize("command,said", FIX2)
+def test_fix2_backtick_frame(command, said):
+    _session()
+    assert clause(call(command)) == said
+
+
+ONCE = (
+    [c for c, _ in N428 + FIX1 + FIX2] + N428_PASSED + FIX1_PASSED
+    + [
+        # review 2's controls: the frame in a `$(` frame in quotes, a plain case in backticks
+        'x="$(echo "`echo $( (case a in a) echo;; esac); sleep 35)`")"; sleep 30',
+        'echo "`echo $(case a in a) echo;; esac; sleep 35)`"',
+        'x="`echo $( (case a in a) echo;; esac); sleep 20)`"; sleep 1',
+        'x=`echo "$( (case a in a) echo;; esac); sleep 35)"`',
+        'x="$(echo $( (case a in a) echo;; esac); sleep 35))"',
+        'x="$( (case a in a) echo;; esac); sleep 35)"; y="`echo $( (case a in a) echo;; esac);'
+        ' sleep 10)`"',
+    ])
+
+
+@pytest.mark.parametrize("command", ONCE)
+def test_fix2_no_sleep_counted_twice(command, monkeypatch):
+    """The sum never passes the sleeps written in the line: with the bound set just above
+    that sum, no line is refused for its sleeps' sum."""
+    import re
+    written = sum(int(s) for s in re.findall(r"\bsleep (\d+)\b", command))
+    assert written > 0
+    monkeypatch.setattr(hooks, "LONG_SLEEP", written + 0.5)
+    _session()
+    assert not (clause(call(command)) or "").startswith("sleeps of"), written
