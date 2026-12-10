@@ -74,7 +74,10 @@ _PERL_I = re.compile(r"-[pnlaws0]*i")
 _LITERAL = re.compile(r"""(['"])((?:\\.|(?!\1)[^\\\n])*)\1""")
 _TAKES = {"install": frozenset({"-m", "-o", "-g", "-S", "--mode", "--owner", "--group",
                                 "--suffix"}),
-          "cp": frozenset({"-S", "--suffix"}), "mv": frozenset({"-S", "--suffix"})}
+          "cp": frozenset({"-S", "--suffix"}), "mv": frozenset({"-S", "--suffix"}),
+          "ln": frozenset({"-S", "--suffix"})}     # n187: `ln` writes its link as `cp` its copy
+_SHORT = {"cp": "abdfHilLnPpRrsStTuvxZ", "mv": "bfinStTuvZ", "ln": "bdfFiLnPrsStTv",
+          "install": "bcCdDgmopsStTvZ"}   # sw2b fix 1: the GNU short flags; `t` after these
 
 
 def _heredocs(text: str):
@@ -300,26 +303,36 @@ def _copy_args(name: str, args: list):
             srcs.append(a)
         elif a == "--":
             done = True
-        elif a in ("-t", "--target-directory"):
-            tdir = args[i + 1] if i + 1 < len(args) else None
-            i += 1
-        elif a.startswith("--target-directory="):
-            tdir = a.split("=", 1)[1]
-        elif a.startswith("-t") and not a.startswith("--"):
-            tdir = a[2:]
+        elif a.startswith("--t") and "--target-directory".startswith(a.split("=", 1)[0]):
+            if "=" in a:                  # sw2b fix 1: a long option may be cut short
+                tdir = a.split("=", 1)[1]
+            else:
+                tdir = args[i + 1] if i + 1 < len(args) else None
+                i += 1
         elif a in _TAKES.get(name, ()):
             i += 1
+        elif not a.startswith("--"):      # sw2b fix 1: a `t` anywhere in a group of the
+            for j, c in enumerate(a[1:], 2):                  # command's own flags
+                if c not in _SHORT.get(name, ""):
+                    break
+                if c == "t" or "-" + c in _TAKES.get(name, ()):
+                    word = a[j:] or (args[i + 1] if i + 1 < len(args) else None)
+                    if c == "t":
+                        tdir = word
+                    i += not a[j:]
+                    break
         i += 1
     return srcs, tdir
 
 
 def _copy_like(name: str, args: list, cwd, env):
-    """(sources, destinations) of `cp`, `mv` or `install`."""
+    """(sources, destinations) of `cp`, `mv`, `install` or `ln` (n187: `ln` with one source
+    links it into the folder by its name)."""
     srcs, tdir = _copy_args(name, args)
     if tdir is not None:
         return srcs, [os.path.join(tdir, os.path.basename(s.rstrip("/"))) for s in srcs]
     if len(srcs) < 2:
-        return srcs, []
+        return srcs, [os.path.basename(s.rstrip("/")) for s in srcs if name == "ln"]
     dst, srcs = srcs[-1], srcs[:-1]
     r = _resolve(dst, cwd, env)
     if r is not None and os.path.isdir(r):
@@ -749,10 +762,13 @@ def _brace_end(text: str, i: int, bash3: bool, depth: int) -> int:
 def _sub_end(text: str, i: int, bash3: bool, depth: int) -> int:
     """The index of the `)` that closes a `$(` opened before `i`, or the text's end (g8a R6):
     quoting starts afresh; a `case` pattern's `)` and one in a `${` close nothing, where bash 3.2
-    reads otherwise (`bash3`); past `_NEST` nested substitutions it raises `_Bound`."""
+    reads otherwise (`bash3`); past `_NEST` nested substitutions it raises `_Bound`. n424: the
+    word after `function NAME` starts a command, so a `case` in its `{` body is counted, and a
+    word after a redirection operator (`>`, `&>`, `>&`, `>|`) starts none."""
     if depth > _NEST:
         raise _Bound(text[:80])
     n, par, cases, quote, word, cmd = len(text), 0, 0, None, True, True
+    fn, rd = False, -2                    # n424: after `function`; the last `<` or `>`
     while i < n:
         c = text[i]
         if quote in ("'", "$'"):
@@ -789,7 +805,9 @@ def _sub_end(text: str, i: int, bash3: bool, depth: int) -> int:
             m = _KEY.match(text, i) if cmd and not bash3 else None
             w = m.group() if m else ""
             cases += (w == "case") - (w == "esac" and cases > 0)
-            cmd = w in _LEAD
+            cmd, fn = w in _LEAD or fn, w == "function"
+        if c in ";&|()<>\n":
+            fn = False
         if c in "'\"":
             quote = c
         elif c == "$" and text[i + 1:i + 2] == "'":
@@ -802,8 +820,10 @@ def _sub_end(text: str, i: int, bash3: bool, depth: int) -> int:
             elif not cases:
                 return i
             cmd = True                    # a pattern's `)`: its body starts
+        elif c in "<>":
+            cmd, rd = False, i
         elif c in ";&|\n":
-            cmd = True
+            cmd = c not in "&|" or rd != i - 1    # `>&`, `<&`, `>|`: a redirection still
         word = c in " \t\n;&|()<>"
         i += 1
     return n
@@ -1242,10 +1262,93 @@ def _sinks(command: str) -> bool:
 
 # ---- g6: the loose reading, a second reading that no quote, comment or heredoc can hide ----
 
-_LOOSE_SEP = re.compile(r"(?<!\\)(?:[;|\n(){}`]|(?<![<>])&|(?<=\\[<>])&)")  # r1 R5: no split in
-                                          # `>&`; r2 R3: but at `\>&`, where `&` runs a command
+_LOOSE_SEP = re.compile(r"[;|\n(){}`&]")    # n186: `_loose_seps` reads the backslashes before
+
+
+def _run(text: str, i: int) -> int:
+    """How many backslashes stand right before `text[i]`."""
+    k = i
+    while k and text[k - 1] == "\\":
+        k -= 1
+    return i - k
+
+
+_UNQUOTED = re.compile(r"(?:[^\\'\"#$]|\\[\s\S]|\$'(?:[^'\\]|\\[\s\S])*'?"
+                       r"|(?<![^\s;&|()<>])#[^\n]*|[#$])*")   # sw2b fix 2: up to a `"` or `'`
+_DQ_BODY = re.compile(r"(?:[^\"\\]|\\[\s\S])*")
+_TO_SHELL = re.compile(r"(?:^|[\s;&|(`'\"/${])(?:eval|trap|source|su|ssh|watch|xargs|parallel|"
+                       r"script|sh|bash|zsh|dash|ksh|fish|SHELL)(?=[\s;&|)}`'\"]|\Z)")
+
+
+def _blank_bodies(text: str) -> str:
+    """The text with each heredoc body's characters blanked and its length kept (sw2b fix 2):
+    a quote in a body is no quoting of the line. The bodies are those `_heredocs` finds."""
+    if "<<" not in text:
+        return text
+    lines, i = text.split("\n"), 0
+    while i < len(lines):
+        pending = [(m.group(1) == "-", next(g for g in m.group(2, 3, 4) if g is not None))
+                   for m in _HEREDOC.finditer(lines[i])]
+        i += 1
+        for strip, delim in pending:
+            while i < len(lines):
+                line, i = lines[i], i + 1
+                if (line.lstrip("\t") if strip else line) == delim:
+                    break
+                lines[i - 1] = " " * len(line)
+    return "\n".join(lines)
+
+
+def _quote_spans(text: str) -> list:
+    r"""[(start, end, quote)]: the double- and single-quoted spans of the line's own layer
+    (sw2b fixes 1 and 2). A `\\` escapes in and out of a `"`; a `$'...'`, a comment and a
+    heredoc body hold no quote; a `$(` or a backtick inside one does not nest, so a span may
+    be misread, and `_loose` reads the text unsplit too wherever it splits after a run."""
+    text, spans, i = _blank_bodies(text), [], 0
+    while True:
+        i = _UNQUOTED.match(text, i).end()
+        if i >= len(text):
+            return spans
+        if text[i] == "'":
+            e = text.find("'", i + 1)
+            e = len(text) if e < 0 else e
+        else:
+            e = _DQ_BODY.match(text, i + 1).end()
+        spans.append((i + 1, e, text[i]))
+        i = e + 1
+
+
+def _loose_seps(text: str) -> list:
+    r"""The separators the loose reading splits at: none after an odd run of backslashes (n186:
+    an even run escapes nothing), the run counted as the shell this text is passed to sees it
+    (sw2b fix 1: in double quotes `\\` is one backslash, so `"\\;"` is `\;` to an `eval` or a
+    `-c` shell, and a `\\|` in a quoted `grep` pattern is no pipe); sw2b fix 2: in single
+    quotes the run splits only where the line names a command that hands text to a shell
+    (`_TO_SHELL`: `eval`, a shell, `trap`, `xargs`, ...), else none splits, as before n186,
+    so `grep 'a\\|tee' f` passes and `eval 'echo \\; cp a f'` splits; r1 R5: no split in `>&`;
+    r2 R3: but where a backslash stands before the `>`, since `&` then runs a command where the
+    `>` is escaped. After an even run the `>&` is a redirect read unquoted and an escape read
+    in double quotes: it splits there and `_loose` reads the redirect's word too."""
+    out, spans, k = [], None, 0
+    for m in _LOOSE_SEP.finditer(text):
+        i = m.start()
+        n = _run(text, i)
+        if n > 1:                         # one backslash stays one in double quotes
+            if spans is None:
+                spans, shell = _quote_spans(text), _TO_SHELL.search(text)
+            while k < len(spans) and spans[k][1] <= i:
+                k += 1
+            if k < len(spans) and spans[k][0] <= i:
+                n = n // 2 + n % 2 if spans[k][2] == '"' else n if shell else 1
+        if n % 2:
+            continue
+        if m.group() == "&" and i and text[i - 1] in "<>" and not _run(text, i - 1):
+            continue
+        out.append(m)
+    return out
 _LOOSE_W = re.compile(r"(?<![-=])(?:&>>|&>|>>|>\||>&(?=[ \t]*[^\s\d-])|>)[ \t]*"
                       r"([^\s;&|<>(){}`]+)")         # r1 R5: `>&` before a word
+_LOOSE_AFTER = re.compile(r"[ \t]*(?![\d-])([^\s;&|<>(){}`]+)")    # the word after `>&`
 _LOOSE_REDIR = re.compile(r"(?<!\d)\d*(?:&>>|&>|>>|>\||>&|<<<|<<-?|<&|<>|>|<)[ \t]*[^\s;&|<>(){}`]*")
 _LOOSE_COMMENT = re.compile(r"(?:^|[ \t])#")
 _LOOSE_SKIP = frozenset({"then", "do", "else", "elif", "if", "while", "until", "!", "eval"})
@@ -1264,12 +1367,29 @@ def _loose(text: str) -> list:
     its command's number)]: `loose_targets` with the folder moves a plain line makes (g6 R2).
     n176: a target where the text is not plain follows, number -1, joined to each `cd` word
     seen before it and to their chain, so a folder the strict reading missed is tried; at most
-    `_JOIN_BOUND` of them, past which the guard's own bound denies the line."""
+    `_JOIN_BOUND` of them, past which the guard's own bound denies the line. sw2b fix 1: where
+    it splits after a run of backslashes, the text is read unsplit there too, as before n186,
+    and a target only that reading finds follows with no `cd` words, so a misread quote loses
+    no word the reading found before."""
     text = text.replace("\\\n", "")
+    seps = _loose_seps(text)
+    out = _loose_read(text, seps)
+    whole = [m for m in seps if text[m.start() - 1:m.start()] != "\\"]
+    if len(whole) < len(seps):
+        have, top = {(k, w) for k, w, _, _ in out}, 1 + max([n for *_, n in out] or [0])
+        for k, w, _, n in _loose_read(text, whole):
+            if (k, w) not in have:
+                have.add((k, w))
+                out.append((k, w, None, -1 if n == -1 else n + top))
+    return out
+
+
+def _loose_read(text: str, seps: list) -> list:
+    r"""`_loose` of a text split at `seps`."""
     hard = _LOOSE_HARD.search(text)
     plain_to = hard.start() if hard else len(text)
     found, cds, start, segs, tried, dirs, chain = [], [], 0, [], {}, {}, ""
-    for n, sep in enumerate([*_LOOSE_SEP.finditer(text), None]):
+    for n, sep in enumerate([*seps, None]):
         segs += [n] * (len(found) - len(segs))
         end = sep.start() if sep else len(text)
         seg, plain = text[start:end], start <= plain_to
@@ -1280,6 +1400,11 @@ def _loose(text: str) -> list:
             w = _clean(m.group(1))
             if w:
                 found.append(("write", w, moves))
+        if sep is not None and text[sep.start() - 1:sep.end()] == ">&" and \
+                not _run(text, sep.start() - 1) % 2:          # n186: `\\>&`, a redirect too
+            m = _LOOSE_AFTER.match(text, sep.end())
+            if m and _clean(m.group(1)):
+                found.append(("write", _clean(m.group(1)), moves))
         cut = _LOOSE_COMMENT.search(seg)          # the command's words end at a blank then `#`
         words = [w for w in (_clean(x) for x in
                              _LOOSE_REDIR.sub(" ", seg[:cut.start()] if cut else seg).split())
@@ -1313,6 +1438,8 @@ def _loose(text: str) -> list:
             elif len(srcs) > 1:
                 found.append(("write", srcs[-1], moves))
                 srcs = srcs[:-1]
+            elif name == "ln" and srcs:           # n187: one source, linked by its name
+                found.append(("write", os.path.basename(srcs[0].rstrip("/")), moves))
             if name == "mv":
                 found += [("remove", s, moves) for s in srcs]
         elif name in ("rm", "unlink"):
