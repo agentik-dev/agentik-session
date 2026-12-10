@@ -140,13 +140,15 @@ def scratch_path(repo, gid):
     return path
 
 
-def scratch_add(repo, path, m0, linked):
+def scratch_add(repo, path, m0, linked, checks=None):
     """R3: the scratch worktree at M0, then the links, each name put in `linked` once made."""
+    if checks is None:
+        checks = land.SessionChecks()
     at("worktree")
     code = land.run(repo, "git", "worktree", "add", "-q", "--detach", path, m0)
     if code != 0:
         raise land.Red("worktree", code, "git worktree add exit %d: no scratch worktree" % code)
-    for name in land.check_config()[1]:
+    for name in checks.links():
         src, dst = os.path.join(repo, name), os.path.join(path, name)
         if os.path.lexists(src) and not os.path.lexists(dst):
             os.symlink(os.path.realpath(src), dst)
@@ -345,16 +347,18 @@ def land_cars(repo, cars, name, gid, first=None):
     return first
 
 
-def train(repo, cars, name, log=None, root=None, gid=None):
+def train(repo, cars, name, log=None, root=None, gid=None, checks=None):
     """The steps; the exit."""
     global MOVED, TRIED, REPO, CARS
+    if checks is None:
+        checks = land.SessionChecks()
     REPO, CARS = repo, cars
     m0 = reads(repo, cars)
     stamped = land.stamps(repo)
     scratch, linked, s, cut = None, [], m0, None
     try:
         scratch = scratch_path(repo, gid)
-        scratch_add(repo, scratch, m0, linked)
+        scratch_add(repo, scratch, m0, linked, checks=checks)
         for car in cars:
             ready_car(scratch, car, s, stamped)
             s = merge_car(scratch, car, s, stamped)
@@ -363,7 +367,7 @@ def train(repo, cars, name, log=None, root=None, gid=None):
         unscanned = scans(scratch, "%s..%s" % (m0, s))
         at("check")
         note("check: runs its own (a train)")
-        code, begin = land.run_check(scratch, root, gid, log)
+        code, begin = checks.run(scratch, root, gid, log)
         if code != 0:
             raise land.Red("check", code,
                            unrun=land.refused(log, begin) if begin is not None else "")
@@ -414,7 +418,7 @@ def log_lines(path, gid, name):
     return [ln for ln in lines if ln.startswith(opens) and not ln.startswith(skip)]
 
 
-def main(argv, log=None, root=None, gid=None):
+def main(argv, log=None, root=None, gid=None, checks=None):
     global FIRST, MOVED
     sys.stdout.reconfigure(errors="backslashreplace")
     sys.stderr.reconfigure(errors="backslashreplace")
@@ -433,7 +437,7 @@ def main(argv, log=None, root=None, gid=None):
         cars = [Car(argv[i], argv[i + 1], os.path.abspath(argv[i + 2]))
                 for i in range(1, len(argv), 3)]
         FIRST = cars[0].branch
-        return train(repo, cars, name, log, root, gid)
+        return train(repo, cars, name, log, root, gid, checks=checks)
     except Exception as err:
         red = err if isinstance(err, land.Red) else land.Red(STEP, 1, "%s: %s"
                                                              % (type(err).__name__, err))
