@@ -87,3 +87,17 @@ def test_n611_the_main_thread_passes(box):
          "tool_name": "Bash", "tool_input": {"command": "gh pr merge 3 --body --help"},
          "tool_use_id": TUID, "cwd": str(box.a)}
     assert not (hooks.pre_tool_use(p, box.env).get("hookSpecificOutput") or {})
+
+
+# ---- n614: a URL fragment is dropped as a query is -------------------------------------------
+
+@pytest.mark.parametrize("line", ["gh api -X PUT 'repos/o/r/pulls/3/merge#x'",
+                                  "gh api -X PUT 'repos/o/r/pulls/3/merge#'",
+                                  "gh api 'repos/o/r/merges#x' -f base=main -f head=x",
+                                  "gh api -X PATCH 'repos/o/r/git/refs/heads/main#x' -f sha=1"])
+def test_n614_a_merge_path_with_a_fragment_is_a_push(box, line):
+    _refused(box, line)
+
+
+def test_n614_a_read_with_a_fragment_passes(box):
+    assert _run(box, "gh api 'repos/o/r/pulls/3/merge#x'")[0] is None
