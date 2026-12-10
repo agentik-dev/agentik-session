@@ -75,6 +75,49 @@ def test_mirror_holds_commit_parser():
     real = sorted(s for a in act.choices["commit"]._actions for s in a.option_strings
                   if s not in ("-h", "--help"))
     assert sorted(unattended._COMMIT_OPTIONS) == real
+    assert _mirror_differs(act.choices["commit"]) == []
+
+
+def _mirror_differs(commit):
+    """n618: where commit's parser and the reader's copy differ beyond the strings: each value
+    option is a plain store of one operand, each flag pair one store_true. `required` is not
+    compared: the copy reads a line the verb would refuse for a missing option as well."""
+    import argparse
+    from claude_session import unattended
+    flags = {f: pair for pair in unattended._COMMIT_FLAGS for f in pair}
+    out = []
+    for a in commit._actions:
+        strings = [s for s in a.option_strings if s not in ("-h", "--help")]
+        if not strings:
+            continue
+        if strings[0] in unattended._COMMIT_VALUES:
+            want = (argparse._StoreAction, None, (strings[0],))
+        else:
+            want = (argparse._StoreTrueAction, 0, flags.get(strings[0]))
+        got = (type(a), a.nargs, tuple(a.option_strings))
+        if got != want:
+            out.append((strings[0], got, want))
+    return out
+
+
+def test_mirror_reads_each_action_not_its_strings_only():
+    """n618: `--check` as `action="append"`, or a flag that takes an operand, is a difference."""
+    import argparse
+    from claude_session import cli
+    act = cli.build_parser()._subparsers._group_actions[0]
+    commit = act.choices["commit"]
+    real = next(a for a in commit._actions if "--check" in a.option_strings)
+    mutant = argparse.ArgumentParser(add_help=False)
+    for a in commit._actions:
+        if not a.option_strings or a.option_strings == ["-h", "--help"]:
+            continue
+        if a is real:
+            mutant.add_argument("--check", action="append")
+        elif a.nargs == 0:
+            mutant.add_argument(*a.option_strings, action="store_true")
+        else:
+            mutant.add_argument(*a.option_strings)
+    assert [d[0] for d in _mirror_differs(mutant)] == ["--check"]
 
 
 # Fix 2 (review 2 F1): a malformed `--check` the reader cannot parse reads as main read it
