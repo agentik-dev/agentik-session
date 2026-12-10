@@ -116,6 +116,7 @@ class Fx:
 # ---- the refusals before the run's folder (rulings 2-4) ----------------------
 
 _HHMM = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)\Z")
+_AT_HHMM = re.compile(r"T[0-9]{2}:[0-9]{2}\Z")      # the absolute form's two-digit hours and minutes
 
 
 def _runs_relay(words: list) -> bool:
@@ -168,6 +169,8 @@ def until_at(text: str, start: float) -> float:
                 return float(at)
             prev, at = cur, at + 60
     try:
+        if not _AT_HHMM.search(text):           # strptime reads `T6:00` (hq NICE n626)
+            raise ValueError(text)
         return time.mktime(time.strptime(text, "%Y-%m-%dT%H:%M")[:8] + (-1,))
     except (ValueError, OverflowError):
         raise UnattendedError(f"until: {text[:40]!r} is neither HH:MM nor YYYY-MM-DDTHH:MM") from None
@@ -382,6 +385,8 @@ def plan(q: dict, keep, log) -> list:
         for k in b:
             if k not in BUDGET_KEYS:
                 log(f"ignored {rid}.budget.{k}")
+        if rid is not None and rid in [p["id"] for p in out]:     # hq NICE n626: one report row
+            raise UnattendedError(f"queue: row id {str(rid)[:66]!r} is in two rows")
         out.append({"id": rid, "packet": r.get("packet"), "model": r.get("model", d.get("model")),
                     "turns": b.get("turns", d.get("turns")), "usd": b.get("usd", d.get("usd")),
                     "context": b.get("context", d.get("context")),
@@ -1418,10 +1423,20 @@ def _last_nonempty(path: str, gate_id: str) -> str | None:
     return lines[-1] if lines else None
 
 
-def verdict(rc, out: str, sha: str) -> tuple:
+GATE_DROPS = ("CLAUDE_CODE_SESSION_ID", gate.CHAIN_VAR)
+
+
+def gate_env(env: dict) -> dict:
+    """The land job's environment: the run's less the session id and the chain it may have
+    inherited from a sitting, so the gate addresses the job's result to none (hq NICE n626)."""
+    return {k: v for k, v in env.items() if k not in GATE_DROPS}
+
+
+def verdict(rc, out: str, sha: str, repo=None) -> tuple:
     """(state, reason, the gate's fields) from `gate run --wait`'s rc and stdout: `landed`
     on `ok <sha>` with exit 0, or on a `remove` or `branch` red (`land-<step>`); `red
-    land-<step>` on another red; anything else `red gate-unrun`, never a pass."""
+    land-<step>` on another red; anything else `red gate-unrun`, never a pass. hq NICE n626:
+    with `repo`, a land line naming another repo than its base name is anything else."""
     lines = [ln for ln in (out or "").splitlines() if ln.strip()]
     g = GATE_LINE.match(lines[-1].strip()) if lines else None
     rec = {"gate_id": g and g.group(1), "gate_line": g and g.group(0)[:300], "land_line": None,
@@ -1431,6 +1446,9 @@ def verdict(rc, out: str, sha: str) -> tuple:
     land = _last_nonempty(rec["log"], rec["gate_id"]) or ""
     rec["land_line"] = land[:300] or None
     ok, red = LAND_OK.match(land), LAND_RED.match(land)
+    name = None if repo is None else os.path.basename(os.path.realpath(str(repo)))
+    if name is not None and (ok or red) and (ok or red).group(1) != name:
+        return "red", "gate-unrun", rec
     if ok and rec["exit"] == 0 and ok.group(2) == sha:
         return "landed", None, rec
     if red:
@@ -1606,7 +1624,7 @@ class _Run:
         err = os.fdopen(os.open(self.dir / f"{rid}.gate.stderr",
                                 os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), "ab")
         try:
-            proc = self.fx.popen(argv, cwd=str(self.repo), env=dict(self.fx.env),
+            proc = self.fx.popen(argv, cwd=str(self.repo), env=gate_env(self.fx.env),
                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err,
                                  start_new_session=True)
             out, rc = proc.communicate()[0].decode(errors="replace"), proc.returncode
@@ -1615,7 +1633,7 @@ class _Run:
             out, rc = "", None
         finally:
             err.close()
-        state, reason, rec = verdict(rc, out, sha)
+        state, reason, rec = verdict(rc, out, sha, self.repo)
         self.record("gate", row=rid, **rec)
         if state == "landed":
             self.landed.add(rid)
