@@ -9,6 +9,7 @@ a shell's `-c` text behind a runner and a heredoc's body are texts not read, a s
 glued to the command word is read as empty, and the walk returns early on a plain line.
 """
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -511,6 +512,7 @@ PIECES = ["git add -A", "rm x", "make x", "cp a CLAUDE.md", "echo a", "cd /p8/x"
           "git --namespace n rm y", "git --super-prefix p rm y", "git --config-env a=B rm y",
           "git --attr-source t rm y"]
 NEW_OPTS = ("--namespace", "--super-prefix", "--config-env", "--attr-source")
+_EVEN_RUN = re.compile(r"(?<!\\)(?:\\\\)+[;|\n(){}`&]")    # sw2b n186: a separator after `\\`
 
 
 def _pin_reader():
@@ -545,9 +547,11 @@ def test_13_the_loose_reading_is_the_pins(monkeypatch):
     lines = ["".join(rnd.choice(PIECES) for _ in range(rnd.randint(2, 10))) for _ in range(6000)]
     lines += [s.format(G=G) for s in T1 + T2 + T3] + [s for s, _ in T4] + RUNNERS + BODIES
     differ = [ln for ln in lines if _loose_reading(pin, ln) != _loose_reading(shellreader, ln)]
-    assert differ and all(any(o in ln for o in NEW_OPTS) for ln in differ), differ[:3]
+    assert differ and all(any(o in ln for o in NEW_OPTS) or _EVEN_RUN.search(ln)
+                          for ln in differ), differ[:3]
     monkeypatch.setattr(shellreader, "_git_paths", pin._git_paths)
-    assert [ln for ln in lines if _loose_reading(pin, ln) != _loose_reading(shellreader, ln)] == []
+    assert [ln for ln in lines if _loose_reading(pin, ln) != _loose_reading(shellreader, ln)
+            and not _EVEN_RUN.search(ln)] == []
 
 
 # ---- 14: fix of review 2 (R2-F1, R2-F2): the make rule's brace reading, linear and capped first --

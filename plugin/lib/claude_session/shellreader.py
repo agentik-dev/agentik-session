@@ -1242,10 +1242,33 @@ def _sinks(command: str) -> bool:
 
 # ---- g6: the loose reading, a second reading that no quote, comment or heredoc can hide ----
 
-_LOOSE_SEP = re.compile(r"(?<!\\)(?:[;|\n(){}`]|(?<![<>])&|(?<=\\[<>])&)")  # r1 R5: no split in
-                                          # `>&`; r2 R3: but at `\>&`, where `&` runs a command
+_LOOSE_SEP = re.compile(r"[;|\n(){}`&]")    # n186: `_loose_seps` reads the backslashes before
+
+
+def _run(text: str, i: int) -> int:
+    """How many backslashes stand right before `text[i]`."""
+    k = i
+    while k and text[k - 1] == "\\":
+        k -= 1
+    return i - k
+
+
+def _loose_seps(text: str):
+    """The separators the loose reading splits at: none after an odd run of backslashes (n186:
+    an even run escapes nothing); r1 R5: no split in `>&`; r2 R3: but where a backslash stands
+    before the `>`, since `&` then runs a command where the `>` is escaped. After an even run
+    the `>&` is a redirect read unquoted and an escape read in double quotes, which this reading
+    cannot tell apart: it splits there and `_loose` reads the redirect's word too."""
+    for m in _LOOSE_SEP.finditer(text):
+        i = m.start()
+        if _run(text, i) % 2:
+            continue
+        if m.group() == "&" and i and text[i - 1] in "<>" and not _run(text, i - 1):
+            continue
+        yield m
 _LOOSE_W = re.compile(r"(?<![-=])(?:&>>|&>|>>|>\||>&(?=[ \t]*[^\s\d-])|>)[ \t]*"
                       r"([^\s;&|<>(){}`]+)")         # r1 R5: `>&` before a word
+_LOOSE_AFTER = re.compile(r"[ \t]*(?![\d-])([^\s;&|<>(){}`]+)")    # the word after `>&`
 _LOOSE_REDIR = re.compile(r"(?<!\d)\d*(?:&>>|&>|>>|>\||>&|<<<|<<-?|<&|<>|>|<)[ \t]*[^\s;&|<>(){}`]*")
 _LOOSE_COMMENT = re.compile(r"(?:^|[ \t])#")
 _LOOSE_SKIP = frozenset({"then", "do", "else", "elif", "if", "while", "until", "!", "eval"})
@@ -1269,7 +1292,7 @@ def _loose(text: str) -> list:
     hard = _LOOSE_HARD.search(text)
     plain_to = hard.start() if hard else len(text)
     found, cds, start, segs, tried, dirs, chain = [], [], 0, [], {}, {}, ""
-    for n, sep in enumerate([*_LOOSE_SEP.finditer(text), None]):
+    for n, sep in enumerate([*_loose_seps(text), None]):
         segs += [n] * (len(found) - len(segs))
         end = sep.start() if sep else len(text)
         seg, plain = text[start:end], start <= plain_to
@@ -1280,6 +1303,11 @@ def _loose(text: str) -> list:
             w = _clean(m.group(1))
             if w:
                 found.append(("write", w, moves))
+        if sep is not None and text[sep.start() - 1:sep.end()] == ">&" and \
+                not _run(text, sep.start() - 1) % 2:          # n186: `\\>&`, a redirect too
+            m = _LOOSE_AFTER.match(text, sep.end())
+            if m and _clean(m.group(1)):
+                found.append(("write", _clean(m.group(1)), moves))
         cut = _LOOSE_COMMENT.search(seg)          # the command's words end at a blank then `#`
         words = [w for w in (_clean(x) for x in
                              _LOOSE_REDIR.sub(" ", seg[:cut.start()] if cut else seg).split())

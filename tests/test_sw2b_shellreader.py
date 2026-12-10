@@ -91,3 +91,36 @@ def test_n185_the_kept_top_is_the_nearest_checkout(tmp_path):
             assert got == (str(tmp_path / top) if top else instructionguard._top(
                 str(tmp_path / p))), p
     assert instructionguard._top(str(tmp_path / "o" / "s"), True, cache) == str(tmp_path / "o/s")
+
+
+# ---- n186: the loose reading counts the backslashes before a separator --------------------
+
+C = "/sw2b/r/CLAUDE.md"
+N186 = [r"eval 'echo x \\>& CLAUDE.md'",          # review 3 F1: `\\>&` is a redirect
+        r"eval 'echo \\>&CLAUDE.md'",
+        r"eval 'echo a\\>&./CLAUDE.md'",
+        r"eval 'echo \\& cp a CLAUDE.md'",         # lead 3: `\\&`, `\\;`, `>\\&` split
+        r"eval 'echo \\; cp a CLAUDE.md'",
+        r"eval 'echo x >\\& cp a CLAUDE.md'",
+        r"eval 'echo \\\\\\\\; cp a CLAUDE.md'"]
+
+
+@pytest.mark.parametrize("line", N186, ids=[str(i) for i in range(len(N186))])
+def test_n186_an_even_run_escapes_nothing(line, gate):
+    assert shellreader.bash_targets(line, "/sw2b/r", E) == []     # `eval`: the loose alone
+    assert gate(line, "/sw2b/r", {C}) == (C, instructionguard.LOOSE)
+
+
+@pytest.mark.parametrize("line", [r"eval 'echo a\; cp a CLAUDE.md'",
+                                  r"eval 'echo a\\\; cp a CLAUDE.md'",
+                                  r"eval 'echo a\& cp a CLAUDE.md'"])
+def test_n186_an_odd_run_escapes_the_separator(line, gate):
+    assert "CLAUDE.md" not in _loose(line)
+    assert gate(line, "/sw2b/r", {C}) is None
+
+
+def test_n186_an_escaped_redirect_still_runs_the_next_command(gate):
+    for line in (r"eval 'echo \\\>& cp a CLAUDE.md'", r"eval 'cp a \>& cp b CLAUDE.md'"):
+        assert gate(line, "/sw2b/r", {C}) == (C, instructionguard.LOOSE)
+    assert _loose("echo x >&2; echo y >& CLAUDE.md") == {"CLAUDE.md"}
+    assert _loose("cat a 2>&1 | tee b") == {"b"}
