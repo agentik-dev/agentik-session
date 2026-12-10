@@ -25,6 +25,9 @@ PLUGIN = "entry 11 of agentik-session's DECISIONS.md, in every session"   # g10 
 PLUGIN_RULE = "a rule of the agentik-session plugin, in every session"
 STRICT, LOOSE = instructionguard.STRICT, instructionguard.LOOSE
 ARM_BYTES = 262144                        # R7: the first bytes of each file read for a title
+# n276: the longest line read, in characters; past it the reader's cost (a quoted word's length
+# squared, 1.8 s at 300 KB on 2026-12-09) nears the hook's 5 s, after which the line would pass
+LINE_BYTES = 262144
 _ID = re.compile(r"^[A-Za-z0-9_-]{1,128}\Z")
 
 # ---- R5: the first look ---------------------------------------------------------------------
@@ -1773,6 +1776,20 @@ def failed(payload: dict, env, exc: BaseException) -> dict:
                      "write the command more simply and report this line.")
 
 
+def _too_long(payload: dict, env, size: int) -> dict:
+    """n276: a line R5's look passes, longer than `LINE_BYTES`, refused unread with the mark
+    `error`, before the hook's time runs out and the line passes. Never raises."""
+    try:
+        _mark(payload, env, ["error"])
+        instructionguard.log(payload, env, "deny", None, why=f"bound: {size} characters",
+                             rule=["error"])
+    except Exception:                                   # noqa: BLE001 - it still refuses
+        pass
+    return _deny(f"{HEAD} its own bound: this line is {size} characters, past the {LINE_BYTES} "
+                 "it reads inside the hook's time. Write the long part to a file first, then "
+                 "run a short line that reads it.")
+
+
 def _judge(payload: dict, env, command: str) -> list:
     """[(rule, cell, top, arming, how)] of the rules a line breaks, in the table's order."""
     cwd = payload.get("cwd")
@@ -1828,6 +1845,8 @@ def check(payload: dict, env) -> dict:
     command = _command(payload)
     if command is None or not looks(command, bool(payload.get("agent_id"))):
         return {}
+    if len(command) > LINE_BYTES:
+        return _too_long(payload, env, len(command))
     try:
         hits = _judge(payload, env, command)
     except Exception as e:                              # noqa: BLE001 - R14: an error refuses
