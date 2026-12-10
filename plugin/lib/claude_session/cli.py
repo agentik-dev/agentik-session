@@ -468,7 +468,7 @@ def cmd_gates(args) -> int:
         return instructionguard.gates_write(args.file, args.draft, args.expect, os.environ,
                                             os.getcwd(), sys.stdout, sys.stderr)
     for line in instructionguard.listing(os.environ, os.getcwd()):
-        print(line)
+        print(plug.plain(line))          # n512: a path stdout cannot hold is escaped
     return 0
 
 
@@ -486,7 +486,8 @@ def cmd_guard(args) -> int:
             print(f"agentik-session: guard: {d['error']['message']}", file=sys.stderr)
         return 2
     d = guardread.read(folder, os.environ, sessionconfig.session_id())
-    print(plug.dumps(plug.envelope("guard", d)) if args.json else "\n".join(guardread.lines(d)))
+    print(plug.dumps(plug.envelope("guard", d)) if args.json
+          else plug.plain("\n".join(guardread.lines(d))))      # n512, the plain form
     return 0
 
 
@@ -1080,7 +1081,7 @@ def _charter_show(args) -> int:
     if args.json:
         print(plug.dumps(doc))
     else:
-        sys.stdout.write(charter.show_text(doc))
+        sys.stdout.write(plug.plain(charter.show_text(doc)))      # n512, the plain form
     return 0
 
 

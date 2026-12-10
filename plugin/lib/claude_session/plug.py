@@ -147,6 +147,20 @@ def dumps(d) -> str:
     return text
 
 
+def plain(text: str) -> str:
+    """`text` for a plain print: as it is where stdout's encoding holds it; else (n512's plain
+    forms, a non-UTF-8 locale and a path it cannot hold) each character it cannot hold escaped
+    (`\\u65e5`) and every other one kept, so the print ends without a traceback."""
+    enc = getattr(sys.stdout, "encoding", None) or "utf-8"
+    try:
+        text.encode(enc)
+    except UnicodeEncodeError:
+        return text.encode(enc, "backslashreplace").decode(enc)
+    except LookupError:
+        return text.encode("ascii", "backslashreplace").decode("ascii")
+    return text
+
+
 # ---- describe --json (the contract's §3) ---------------------------------------------------
 
 def describe(parser) -> dict:
