@@ -1590,3 +1590,30 @@ test('sw11b n637: a keystroke that is throttled with no clear before it writes n
   await settle()
   expect(w.log).toEqual(['write ab'])
 })
+
+// sw11b fix round, review 1's B1 (n636): the trailing write keeps the folder of its text.
+test("sw11b B1: an old session's trailing write after a new start: the new text stays in the new folder", async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  await t.prompt.change({ text: 'a1' })
+  await settle()
+  w.clock = NOW + 100
+  await t.prompt.change({ text: 'a12' })
+  await settle()                         // throttled: the old session's trailing wait
+  const old = w.sleeps.splice(0)
+  w.sid = 'sess-2'
+  w.dir = '/state/sessions/sess-2'
+  await t.session.start({ cwd: '/repo' })
+  await settle()
+  w.clock = NOW + 200
+  await t.prompt.change({ text: 'b1' })
+  await settle()
+  w.clock = NOW + 300
+  await t.prompt.change({ text: 'b12' })
+  await settle()                         // throttled: the new session's trailing wait
+  old.forEach(x => x.go())               // the old session's wait ends first
+  await settle()
+  w.sleeps.splice(0).forEach(x => x.go())
+  await settle()
+  expect(w.writes.map((x: any) => [x.path, x.doc.text])).toEqual([
+    [DRAFT_FILE, 'a1'], ['/state/sessions/sess-2/draft.json', 'b1'], ['/state/sessions/sess-2/draft.json', 'b12']])
+})
