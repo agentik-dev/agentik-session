@@ -10,15 +10,22 @@ process; chain re-exports each name as the same object, chain.Effects takes the 
 process methods from ProcessEffects, no other session module binds a moved name by a
 `from` import of chain (a patch on chain.<name> reaches every caller), and no core
 function calls a name tests patch on chain.
+
+r1-m5-land-train: land and train are the core's; session's land.py and train.py re-export, by
+one explicit import list each, the names session's modules and tests read, each the same
+object as the core's; neither list holds a global a landing or a train rebinds, nor a name
+nobody reads; and no test or module rebinds a re-exported name on session's land or train.
 """
 
 import ast
 import dataclasses
 import subprocess
+import warnings
 from pathlib import Path
 
 from agentik_runner import claude_args, launch, process
-from claude_session import chain, cli
+from agentik_runner import land as runner_land, train as runner_train
+from claude_session import chain, cli, land, train
 from claude_session.sessionconfig import SessionConfig
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -156,3 +163,99 @@ def test_no_core_function_calls_a_name_tests_patch_on_chain():
     assert hits == []
     assert _calls_patched(ast.parse("x = _status(rc)\n")) == 1
     assert _calls_patched(ast.parse("process.on_tty()\n")) == 1
+
+
+REBINDS = {
+    "land": {"REACHED", "STANDS", "LEFT", "UNSCANNED", "READIED", "PLUGIN", "KEPT", "TAIL"},
+    "train": {"STEP", "CAR", "MOVED", "FIRST", "TRIED", "CLEANING", "REPO", "CARS"},
+}
+SESSION = {"land": LIB / "claude_session" / "land.py", "train": LIB / "claude_session" / "train.py"}
+
+
+def _listed(name):
+    """The names session's module imports from the core's module of the same name."""
+    tree = ast.parse(SESSION[name].read_text(encoding="utf-8"))
+    return [a.asname or a.name for n in tree.body if isinstance(n, ast.ImportFrom)
+            and n.module == "agentik_runner." + name for a in n.names]
+
+
+def _sources():
+    for base in ("plugin", "tests"):
+        for path in sorted((ROOT / base).rglob("*.py")):
+            if "agentik_runner" not in path.parts and path.name != "test_r1_runner.py":
+                with warnings.catch_warnings():     # a test file's own bad escape is not ours
+                    warnings.simplefilter("ignore", SyntaxWarning)
+                    yield path, ast.parse(path.read_text(encoding="utf-8"), str(path))
+
+
+def test_every_re_exported_name_is_one_object_in_session_and_the_core():
+    assert land._runner is runner_land and train._runner is runner_train
+    assert Path(runner_land.__file__).resolve() == LIB / "agentik_runner" / "land.py"
+    assert Path(runner_train.__file__).resolve() == LIB / "agentik_runner" / "train.py"
+    for mod, core in ((land, runner_land), (train, runner_train)):
+        names = _listed(mod.__name__.rsplit(".", 1)[1])
+        assert names and "*" not in names
+        for name in names:
+            assert getattr(mod, name) is getattr(core, name), name
+
+
+def _reads(tree, base):
+    """Each `<base>.<name>` read in `tree`; a `setattr(<base>, "<name>", ...)` counts too."""
+    out = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) \
+                and node.value.id == base:
+            out.add(node.attr)
+    return out
+
+
+def test_the_import_lists_hold_no_rebinding_global_and_no_name_nobody_reads():
+    for name in ("land", "train"):
+        listed = set(_listed(name))
+        assert listed & REBINDS[name] == set(), name
+        read = set()
+        for path, tree in _sources():
+            if path != SESSION[name]:
+                read |= _reads(tree, name)
+        if name == "land":    # the check proof's own bodies read some by their bare name
+            tree = ast.parse(SESSION["land"].read_text(encoding="utf-8"))
+            read |= {n.id for d in tree.body if isinstance(d, (ast.FunctionDef, ast.ClassDef))
+                     for n in ast.walk(d) if isinstance(n, ast.Name)}
+        assert sorted(listed - read) == [], name
+    assert _reads(ast.parse("land.read(x)\nland.MAIN\n"), "land") == {"read", "MAIN"}
+
+
+def _rebinds(tree, names):
+    """The line of a `setattr(land|train, "<name>", ...)`, a `patch.object` of one, or a
+    `land.<name> = ...` for a listed name; None."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            f = node.func
+            fname = f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else ""
+            if fname in ("setattr", "object") and len(node.args) >= 2 \
+                    and isinstance(node.args[0], ast.Name) and node.args[0].id in names \
+                    and isinstance(node.args[1], ast.Constant) \
+                    and node.args[1].value in names[node.args[0].id]:
+                return node.lineno
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target] \
+            if isinstance(node, (ast.AugAssign, ast.AnnAssign)) else []
+        for t in targets:
+            if isinstance(t, ast.Attribute) and isinstance(t.value, ast.Name) \
+                    and t.value.id in names and t.attr in names[t.value.id]:
+                return node.lineno
+    return None
+
+
+def test_no_test_or_module_rebinds_a_re_exported_name():
+    names = {"land": set(_listed("land")), "train": set(_listed("train"))}
+    hits = []
+    for path, tree in _sources():
+        line = _rebinds(tree, names)
+        if line:
+            hits.append(f"{path.relative_to(ROOT)}:{line}")
+    assert hits == []
+    for text in ('monkeypatch.setattr(land, "run", f)\n', "land.read = f\n",
+                 'mock.patch.object(train, "USAGE", "x")\n', "train.shape += 1\n"):
+        assert _rebinds(ast.parse(text), names) == 1, text
+    assert _rebinds(ast.parse('setattr(runner_land, "run", f)\nland.SessionChecks = f\n'),
+                    names) is None

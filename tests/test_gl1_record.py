@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from agentik_runner import land as runner_land
 from claude_session import cli, gate, land, resolver
 from test_gate import ENV, T0, World
 
@@ -449,13 +450,13 @@ def test_gl1_f3_a_stop_line_that_opens_the_tail_is_read(tmp_path):
     made = subprocess.run(["make", "-C", str(probe), "--no-print-directory", "check"], env=env,
                           capture_output=True).stderr.splitlines()[-1] + b"\n"
     stop = b"bounded: stop: load\n"
-    fill = land.TAIL - len(stop) - len(made)
+    fill = runner_land.TAIL - len(stop) - len(made)
     write = f"import sys; sys.stdout.write(chr(10) * {fill})"
     crate = Crate(tmp_path, ["@echo pre", "@echo 'bounded: stop: load' >&2; "
                              f"{sys.executable} -c '{write}'; exit 2"])
     rc, out, _ = crate.land()
     log = crate.log().read_bytes()
-    assert log.index(b"land crate: ") - log.index(stop) == land.TAIL       # the edge, exactly
+    assert log.index(b"land crate: ") - log.index(stop) == runner_land.TAIL       # the edge, exactly
     assert log.index(stop) > log.index(b"pre\n")
     assert (rc, out) == (2, "land crate: red check exit 2, unrun load\n")
 
@@ -537,5 +538,5 @@ def test_gl1_7_a_writer_the_check_leaves_behind_cannot_hold_the_landing(tmp_path
 def test_gl1_f3_only_a_line_the_tail_cuts_is_dropped(tmp_path, monkeypatch, tail, begin, want):
     log = tmp_path / "log"
     log.write_bytes(b"pre\nab\ncd\nef\n")
-    monkeypatch.setattr(land, "TAIL", tail)
+    monkeypatch.setattr(runner_land, "TAIL", tail)
     assert land.tail_lines(str(log), begin) == want
