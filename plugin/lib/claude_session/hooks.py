@@ -656,10 +656,12 @@ def _close_call(payload: dict, env) -> None:
 
 def _helper_charter(payload: dict) -> bool:
     """Packet n33 R6: a helper's (agent_id) Bash whose command names this tool's `charter`
-    with any word but a read-only verb right after it (HELPER_CHARTER)."""
+    with any word but a read-only verb right after it (HELPER_CHARTER). n506: a `tool_input`
+    that is no dict is False, so the rules after it still run."""
     if not payload.get("agent_id") or payload.get("tool_name") != "Bash":
         return False
-    cmd = (payload.get("tool_input") or {}).get("command")
+    ti = payload.get("tool_input")
+    cmd = ti.get("command") if isinstance(ti, dict) else None
     return isinstance(cmd, str) and HELPER_CHARTER.denies(cmd)
 
 
