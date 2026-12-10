@@ -76,6 +76,8 @@ _TAKES = {"install": frozenset({"-m", "-o", "-g", "-S", "--mode", "--owner", "--
                                 "--suffix"}),
           "cp": frozenset({"-S", "--suffix"}), "mv": frozenset({"-S", "--suffix"}),
           "ln": frozenset({"-S", "--suffix"})}     # n187: `ln` writes its link as `cp` its copy
+_SHORT = {"cp": "abdfHilLnPpRrsStTuvxZ", "mv": "bfinStTuvZ", "ln": "bdfFiLnPrsStTv",
+          "install": "bcCdDgmopsStTvZ"}   # sw2b fix 1: the GNU short flags; `t` after these
 
 
 def _heredocs(text: str):
@@ -301,15 +303,24 @@ def _copy_args(name: str, args: list):
             srcs.append(a)
         elif a == "--":
             done = True
-        elif a in ("-t", "--target-directory"):
-            tdir = args[i + 1] if i + 1 < len(args) else None
-            i += 1
-        elif a.startswith("--target-directory="):
-            tdir = a.split("=", 1)[1]
-        elif a.startswith("-t") and not a.startswith("--"):
-            tdir = a[2:]
+        elif a.startswith("--t") and "--target-directory".startswith(a.split("=", 1)[0]):
+            if "=" in a:                  # sw2b fix 1: a long option may be cut short
+                tdir = a.split("=", 1)[1]
+            else:
+                tdir = args[i + 1] if i + 1 < len(args) else None
+                i += 1
         elif a in _TAKES.get(name, ()):
             i += 1
+        elif not a.startswith("--"):      # sw2b fix 1: a `t` anywhere in a group of the
+            for j, c in enumerate(a[1:], 2):                  # command's own flags
+                if c not in _SHORT.get(name, ""):
+                    break
+                if c == "t" or "-" + c in _TAKES.get(name, ()):
+                    word = a[j:] or (args[i + 1] if i + 1 < len(args) else None)
+                    if c == "t":
+                        tdir = word
+                    i += not a[j:]
+                    break
         i += 1
     return srcs, tdir
 
@@ -1333,17 +1344,6 @@ def _loose(text: str) -> list:
     and a target only that reading finds follows with no `cd` words, so a misread quote loses
     no word the reading found before."""
     text = text.replace("\\\n", "")
-    hard = _LOOSE_HARD.search(text)
-    plain_to = hard.start() if hard else len(text)
-    found, cds, start, segs, tried, dirs, chain = [], [], 0, [], {}, {}, ""
-    for n, sep in enumerate([*seps, None]):
-        segs += [n] * (len(found) - len(segs))
-        end = sep.start() if sep else len(text)
-        seg, plain = text[start:end], start <= plain_to
-        start = sep.end() if sep else end
-        moves = tuple(cds) if plain else None
-        had, seen = len(found), len(dirs)
-        for m in _LOOSE_W.finditer(seg):
     seps = _loose_seps(text)
     out = _loose_read(text, seps)
     whole = [m for m in seps if text[m.start() - 1:m.start()] != "\\"]
@@ -1358,6 +1358,17 @@ def _loose(text: str) -> list:
 
 def _loose_read(text: str, seps: list) -> list:
     r"""`_loose` of a text split at `seps`."""
+    hard = _LOOSE_HARD.search(text)
+    plain_to = hard.start() if hard else len(text)
+    found, cds, start, segs, tried, dirs, chain = [], [], 0, [], {}, {}, ""
+    for n, sep in enumerate([*seps, None]):
+        segs += [n] * (len(found) - len(segs))
+        end = sep.start() if sep else len(text)
+        seg, plain = text[start:end], start <= plain_to
+        start = sep.end() if sep else end
+        moves = tuple(cds) if plain else None
+        had, seen = len(found), len(dirs)
+        for m in _LOOSE_W.finditer(seg):
             w = _clean(m.group(1))
             if w:
                 found.append(("write", w, moves))

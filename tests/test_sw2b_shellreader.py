@@ -242,3 +242,22 @@ def test_fix1_the_row_holds_through_the_quoting_layer(gate):
         assert (gate(line, "/sw2b/r", {C}) or (None,))[0] == C, line
     assert gate(r'eval "echo \\; tee CLAUDE.md"', "/sw2b/r", {C}) is None    # review 1 note 3
 
+
+R1_F3 = [("ln -st . x/CLAUDE.md", C), ("ln -fst sub x/CLAUDE.md", "/sw2b/r/sub/CLAUDE.md"),
+         ("ln -st. x/CLAUDE.md", C), ("cp -rt . x/CLAUDE.md", C), ("mv -ft . x/CLAUDE.md", C),
+         ("install -Dt . x/CLAUDE.md", C), ("install -Dt sub x/CLAUDE.md", "/sw2b/r/sub/CLAUDE.md"),
+         ("cp --target-dir=. x/CLAUDE.md", C), ("mv --target-directory=. x/CLAUDE.md", C),
+         ("ln -s --target-directory . x/CLAUDE.md", C)]
+
+
+@pytest.mark.parametrize("line,dst", R1_F3, ids=[str(i) for i in range(len(R1_F3))])
+def test_fix1_f3_a_t_anywhere_in_a_short_group_names_the_folder(line, dst, gate):
+    assert dst in _strict(line)
+    assert (gate(line, "/sw2b/r", {dst}) or (None,))[0] == dst
+    assert dst.replace("/sw2b/r/", "") in {os.path.normpath(w) for w in _loose("eval '%s'" % line)}
+
+
+def test_fix1_f3_an_option_that_takes_a_word_ends_the_group():
+    assert _strict("cp -fSt a b") == ["/sw2b/r/b"]        # `-S t`: the suffix, no folder
+    assert _strict("install -Dmt a b") == ["/sw2b/r/b"]     # `-m t`: the mode, no folder
+    assert _strict("ln -sS .b a b") == ["/sw2b/r/b"]
