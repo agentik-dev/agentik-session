@@ -1365,6 +1365,9 @@ _GH_WRITE_TAKES = {
     ("pr", "merge"): (("--body", "--subject", "--body-file", "--author-email",
                        "--match-head-commit", "--repo"), "btFAR"),
     ("repo", "sync"): (("--branch", "--source", "--repo"), "bsR")}
+# n613: a field flag glued to its value; a GraphQL variable a query declares (`$name:`)
+_GH_GLUED = ("--field=", "--raw-field=", "-F", "-f")
+_GQL_VAR = re.compile(r"\$([A-Za-z_]\w*)")
 
 
 def _gh_help(a: list, verb: list) -> bool:
@@ -1433,10 +1436,26 @@ def _gh_push(c) -> bool:
 
 def _gql_moves(a: list) -> bool:
     """Fix 1 F2: whether `gh api graphql` may merge or move a branch: a mutation that does, or a
-    query the guard cannot read (`--input`, `query=@file`, a value with no `{`); fails closed."""
-    if "--input" in a or any(_GQL_MOVES.search(w) for w in a):
+    query the guard cannot read (`--input`, `query=@file`, a value with no `{`); fails closed.
+    n613: `--input=`, a field flag glued to its value, and a `$` that is no variable the query
+    declares (the shell's, a substitution's) read as unread too."""
+    if any(w == "--input" or w.startswith("--input=") or _GQL_MOVES.search(w) for w in a):
         return True
-    return any(w.startswith("query=") and (w[6:7] == "@" or "{" not in w) for w in a)
+    for w in a:
+        v = next((w[len(p):] for p in _GH_GLUED if w.startswith(p)), w)
+        if v.startswith("query=") and (v[6:7] == "@" or "{" not in v or _gql_unread(v)):
+            return True
+    return False
+
+
+def _gql_unread(v: str) -> bool:
+    """n613: whether a query holds a `$` or a backtick the shell may have filled: any but a
+    `$name` the query declares as `$name:`."""
+    if "`" in v:
+        return True
+    found = _GQL_VAR.findall(v)
+    return v.count("$") != len(found) or any(
+        not re.search(r"\$" + n + r"\s*:", v) for n in set(found))
 
 
 def _pathlike(w: str) -> bool:

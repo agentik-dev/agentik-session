@@ -102,6 +102,29 @@ def test_n612_a_read_query_there_passes(box, path):
     assert _run(box, f"gh api {path} -f query='query {{ viewer {{ login }} }}'")[0] is None
 
 
+# ---- n613: a GraphQL query the guard cannot read fails closed --------------------------------
+
+N613_PUSHES = ["gh api graphql --input=q.json", "gh api graphql --field=query=@m.graphql",
+               "gh api graphql -Fquery=@m.graphql", 'gh api graphql --raw-field=query="$Q"',
+               'gh api graphql -f query="mutation { $Q }"', 'gh api graphql -fquery="$Q"',
+               'gh api graphql -f query="mutation { $(cat m.graphql) }"',
+               'gh api graphql -f query="mutation { ${Q} }"']
+N613_PASSES = ["gh api graphql --raw-field=query='query { viewer { login } }'",
+               "gh api graphql -fquery='query { viewer { login } }'",
+               "gh api graphql -f query='query($n: String!) { repository(owner: \"o\", name: $n) "
+               "{ id } }' -f n=r"]
+
+
+@pytest.mark.parametrize("line", N613_PUSHES)
+def test_n613_an_unread_query_is_refused(box, line):
+    _refused(box, line)
+
+
+@pytest.mark.parametrize("line", N613_PASSES)
+def test_n613_a_read_query_with_its_own_variables_passes(box, line):
+    assert _run(box, line)[0] is None, line
+
+
 # ---- n614: a URL fragment is dropped as a query is -------------------------------------------
 
 @pytest.mark.parametrize("line", ["gh api -X PUT 'repos/o/r/pulls/3/merge#x'",
