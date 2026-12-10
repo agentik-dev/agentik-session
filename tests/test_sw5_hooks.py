@@ -99,6 +99,73 @@ def test_n428_no_loop_passes(command):
     assert "permissionDecision" not in json.dumps(call(command))
 
 
+# ---- n429: the reach of `_sleep_seconds` and of the sleep's name --------------------------
+
+N429 = [
+    ("/usr/bin/env sleep 90", "a sleep of 90 s"),
+    ("/usr/bin/env -i sleep 90", "a sleep of 90 s"),
+    ("env -- sleep 61", "a sleep of 61 s"),
+    ("sleep 1e2", "a sleep of 100 s"),
+    ("sleep 0x60", "a sleep of 96 s"),
+    ("sleep 6E1", "a sleep of 60 s"),
+    ("sleep 0X3C", "a sleep of 60 s"),
+    ("sleep 1e0m", "a sleep of 60 s"),
+    ("sleep 30; sleep 3e1", "sleeps of 60 s"),
+]
+
+
+@pytest.mark.parametrize("command,clause", N429)
+def test_n429_sleep_reach_refused(command, clause):
+    _session()
+    assert call(command) == denied(clause)
+
+
+N429_INNER = [
+    ("sh -c \"sh -c 'sleep 90'\"", "a sleep of 90 s"),
+    ("sh -c \"sh -c 'while :; do sleep 5; done'\"", LOOP),
+    ("bash -c \"sh -c 'bash -c \\\"sleep 61\\\"'\"", "a sleep of 61 s"),
+    ("eval 'sleep 90'", "a sleep of 90 s"),
+    ('echo "$(eval "while :; do sleep 5; done")"', LOOP),
+    ("eval 'sleep 30'; sleep 30", "sleeps of 60 s"),
+    ("eval \"eval 'sleep 70'\"", "a sleep of 70 s"),
+]
+
+
+@pytest.mark.parametrize("command,clause", N429_INNER)
+def test_n429_inner_scripts_refused(command, clause):
+    _session()
+    assert call(command) == denied(clause)
+
+
+@pytest.mark.parametrize("command", [
+    "sh -c \"sh -c 'sh -c \\\"sleep 30\\\"'\"",      # read once each, so 30 s, not 60
+    "sh -c \"sh -c 'sleep 30'\"; sleep 20",
+    "eval sleep 5", 'eval "$CMD"',
+    "sh -c \"sh -c 'echo while'\"",
+])
+def test_n429_inner_short_passes(command):
+    _session()
+    assert "permissionDecision" not in json.dumps(call(command))
+
+
+@pytest.mark.parametrize("command", ["sleep 5e1", "sleep 0x3b", "sleep 1e", "sleep 0x",
+                                     "sleep e2", "/usr/bin/env FOO=1 true; sleep 2",
+                                     "sleep 0x1p4"])
+def test_n429_short_or_unread_passes(command):
+    _session()
+    assert "permissionDecision" not in json.dumps(call(command))
+
+
+def test_n429_sleep_seconds_reads_both_forms():
+    assert hooks._sleep_seconds(["1e2"]) == 100.0
+    assert hooks._sleep_seconds(["0x60"]) == 96.0
+    assert hooks._sleep_seconds(["1.5e1s"]) == 15.0
+    assert hooks._sleep_seconds(["0x10m"]) == 960.0
+    assert hooks._sleep_seconds(["1e"]) is None
+    assert hooks._sleep_seconds(["0x"]) is None
+    assert hooks._sleep_seconds(["5"]) == 5.0
+
+
 # ---- n506: a helper's Bash with no dict for its input -------------------------------------
 
 REVIEWER = "session:security-reviewer"

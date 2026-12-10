@@ -712,7 +712,10 @@ _TOOL_WORDS = frozenset({"agentik-session", "claude-session", "claude_session"})
 _LOOP_WORDS = frozenset({"while", "until", "for"})
 _RUN_WAIT = frozenset({"--wai", "--wait"})    # `gate run`'s `--wait` and its one abbreviation
 _WORD = re.compile(r"[^ \t\r\n;&|<>()`]+")
-_DURATION = re.compile(r"(\d+(?:\.\d*)?|\.\d+)([smhd]?)\Z")
+_DURATION = re.compile(r"((?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"      # n429: as strtod reads
+                       r"|0[xX](?:[0-9a-fA-F]+(?:\.[0-9a-fA-F]*)?|\.[0-9a-fA-F]+)"
+                       r"(?:[pP][+-]?\d+)?)([smhd]?)\Z")
+INNER_DEPTH = 3                         # n429: an `eval`'s or nested shell's script, read so deep
 _UNIT = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
 
 
@@ -1149,10 +1152,10 @@ def _heavy_forms(c, index: dict) -> set:
     return forms
 
 
-def _loops(command: str, cmds) -> bool:
+def _loops(command: str, cmds, inner=()) -> bool:
     """hw2 H1, L10: `while`, `until` or `for` as a word of the line's masked text, or of a
-    first-level shell's `-c` script the reader yields."""
-    texts = [command]
+    first-level shell's `-c` script the reader yields; n429: or of a script in `inner`."""
+    texts = [command, *inner]
     for c in cmds:
         if c.level == 0 and c.name in shellreader._SHELLS5:
             kind, k = shellreader._script(c.args)
@@ -1162,7 +1165,8 @@ def _loops(command: str, cmds) -> bool:
 
 
 def _sleep_seconds(args: list) -> float | None:
-    """GNU sleep's sum of its arguments, None where one is not read as a duration."""
+    """GNU sleep's sum of its arguments, None where one is not read as a duration. n429: a
+    number is read as strtod reads it, an exponent and a hex number included."""
     total = 0.0
     for a in args or [None]:
         if a in ("inf", "infinity"):
@@ -1170,8 +1174,53 @@ def _sleep_seconds(args: list) -> float | None:
         m = _DURATION.match(a) if isinstance(a, str) else None
         if m is None:
             return None
-        total += float(m.group(1)) * _UNIT[m.group(2)]
+        num = m.group(1)
+        try:
+            v = float.fromhex(num) if num[:2] in ("0x", "0X") else float(num)
+        except OverflowError:
+            v = math.inf
+        total += v * _UNIT[m.group(2)]
     return total
+
+
+def _sleep_args(c) -> list | None:
+    """The arguments of a `sleep` the command runs, None where it runs none. n429: a wrapper
+    the reader kept as the command, since it was named by a path (`/usr/bin/env sleep 90`),
+    is read past as the reader reads a bare one."""
+    words, name = [c.name, *c.args], c.name     # the reader's name is a base name already
+    for _ in range(INNER_DEPTH + 1):
+        if name == "sleep":
+            return words[1:]
+        if name not in shellreader._WRAPPERS:
+            return None
+        i, _, split = shellreader._head([name, *words[1:]], set())
+        if split is not None or i >= len(words):
+            return None
+        words = words[i:]
+        name = os.path.basename(words[0])
+    return None
+
+
+def _inner(cmds, here, env) -> tuple:
+    """n429: (the commands, the scripts) of each `eval`'s words joined and each nested
+    shell's `-c` script (one the reader yields past level 0, whose script it does not read),
+    read again by the reader down to INNER_DEPTH."""
+    found, texts, todo = [], [], [(c, 0) for c in cmds]
+    while todo:
+        c, depth = todo.pop(0)
+        text = None
+        if c.name == "eval" and c.args:
+            text = " ".join(c.args)
+        elif c.name in shellreader._SHELLS5 and c.level > 0:     # level 0's: the reader's
+            kind, k = shellreader._script(c.args)
+            text = c.args[k] if kind == "c" and k is not None else None
+        if text is None or depth >= INNER_DEPTH:
+            continue
+        got, _ = shellreader.commands(text, here, env)
+        texts.append(text)
+        found += got
+        todo += [(g, depth + 1) for g in got]
+    return found, texts
 
 
 def _seconds_word(n: float) -> str:
@@ -1270,9 +1319,10 @@ def _helper_wait(payload: dict, env) -> dict | None:
                 if m:
                     heavy = True                             # hw2 H4: told
                     hit |= m
-            if c.name == "sleep":
+            sa = _sleep_args(c)
+            if sa is not None:
                 sleeps = True
-                n = _sleep_seconds(c.args)
+                n = _sleep_seconds(sa)
                 slept += n or 0.0
                 if clause is None and n is not None and n >= LONG_SLEEP:
                     clause = f"a sleep of {_seconds_word(n)} s"
@@ -1291,11 +1341,21 @@ def _helper_wait(payload: dict, env) -> dict | None:
                 continue
             seen.add((aid, j))
             new.append([aid, j])
+        inner, scripts = _inner(cmds, here, env)
+        for c in inner:                                      # n429: a sleep's judgement alone
+            sa = _sleep_args(c)
+            if sa is not None:
+                sleeps = True
+                n = _sleep_seconds(sa)
+                slept += n or 0.0
+                if clause is None and n is not None and n >= LONG_SLEEP:
+                    clause = f"a sleep of {_seconds_word(n)} s"
         clause = (clause or (ti.get("run_in_background") is True and "a background shell")
                   or (run_wait and "gate run --wait")
                   or (unbounded and f"a wait with no bound of {WAIT_BOUND} s or less")
                   or (slept >= LONG_SLEEP and f"sleeps of {_seconds_word(slept)} s")
-                  or (sleeps and _loops(command, cmds) and "a sleep in a loop") or None)
+                  or (sleeps and _loops(command, cmds, scripts) and "a sleep in a loop")
+                  or None)
         if clause and value == "refuse":
             return _deny(f"agentik-session: an agent is never the wait ({clause}). "
                          + HELPER_WAIT_RULE, HELPER_WAIT_DENY)
