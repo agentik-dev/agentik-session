@@ -686,29 +686,35 @@ const DRAFT = 'draft.json'
 const DRAFT_EVERY_MS = 1000
 const DRAFT_DAY_MS = 86400 * 1000
 export const DRAFT_RESTORED = 'session: your unsent prompt from the last sitting is back in the box'
+// sw11b: a disk call's folder is the one at the event, never the one at its turn (n636); and a
+// clear that a throttled keystroke superseded is written at once (n637).
 let draftAt = -Infinity  // the last write's time, ms
 let draftLen = 0         // and its length: an empty box writes only over text
 let draftSeq = 0         // the last box event's number; a disk call of an older one is a no-op
-let draftNext: { seq: number, text: string } | null = null   // a throttled edit, for the trailing write
+let draftNext: { seq: number, text: string, at: string } | null = null   // a throttled edit and its folder (B1), for the trailing write
 let draftFlushing = false
 let draftChain: Promise<void> = Promise.resolve()   // the disk calls, one at a time, in order
 let draftFrom = ''       // the predecessor's draft.json, while it waits to be restored
 let draftMade = false    // the file this session wrote is private already (since its last remove)
 let heldAt = ''          // the chain home's held.json, as `mod start` prints it in a chain
 let draftTries = 0
+let draftOwed = false    // a clear was superseded before its write: the next throttled edit writes it
 
 // One disk call after the ones before it; its fault is swallowed and never stops the next.
 function draftQueue(op: () => Promise<void>): void {
   draftChain = draftChain.then(op).catch(() => { /* the next event writes */ })
 }
 
-async function draftWrite($: EngineInterface, seq: number, text: string): Promise<void> {
-  if (!dir || seq !== draftSeq) return
+async function draftWrite($: EngineInterface, seq: number, text: string, at: string): Promise<void> {
+  // Review 1's B3: a clear overtaken here is owed, as one overtaken before its write (n637).
+  const owe = (): void => { if (text === '' && draftLen > 0) draftOwed = true }
+  if (!at || seq !== draftSeq) return owe()
   const now = Number(await $.clock.now())
-  if (seq !== draftSeq) return              // a later event spoke while the clock answered
+  if (seq !== draftSeq) return owe()        // a later event spoke while the clock answered
   draftAt = now
   draftLen = text.length
-  await $.fs.write(`${dir}/${DRAFT}`, JSON.stringify({ at: now / 1000, length: text.length, text }) + '\n')
+  draftOwed = false
+  await $.fs.write(`${at}/${DRAFT}`, JSON.stringify({ at: now / 1000, length: text.length, text }) + '\n')
   // Fix of review 1, O: D1's 0600. The engine's write takes no mode, so the file one makes is
   // narrowed by `mod private`, once a file, after its write and never waited on.
   if (!draftMade && sid) {
@@ -730,14 +736,18 @@ export const heldWord = (held: string | null, session: string): string | null =>
 function draftSaw($: EngineInterface, text: unknown): void {
   if (typeof text !== 'string' || !dir) return
   const seq = ++draftSeq
+  const at = dir
   draftNext = null
   draftQueue(async () => {
-    if (seq !== draftSeq) return
+    const owe = (): void => { if (text.length === 0 && draftLen > 0) draftOwed = true }
+    if (seq !== draftSeq) return owe()
     if (text.length === 0 && draftLen === 0) return
     const now = Number(await $.clock.now())
+    if (seq !== draftSeq) return owe()
+    if (text.length === 0 || !(now - draftAt < DRAFT_EVERY_MS)) return draftWrite($, seq, text, at)
+    if (draftOwed) await draftWrite($, seq, '', at)   // n637: the superseded clear, now
     if (seq !== draftSeq) return
-    if (text.length === 0 || !(now - draftAt < DRAFT_EVERY_MS)) return draftWrite($, seq, text)
-    draftNext = { seq, text }
+    draftNext = { seq, text, at }
     if (draftFlushing) return
     draftFlushing = true
     const wait = Math.max(0, DRAFT_EVERY_MS - (now - draftAt))
@@ -745,7 +755,7 @@ function draftSaw($: EngineInterface, text: unknown): void {
       try { await $.clock.sleep(wait) } catch { /* the next edit writes */ } finally { draftFlushing = false }
       const last = draftNext
       draftNext = null
-      if (last !== null) draftQueue(() => draftWrite($, last.seq, last.text))
+      if (last !== null) draftQueue(() => draftWrite($, last.seq, last.text, last.at))   // B1: its own folder
     })()
   })
 }
@@ -754,11 +764,15 @@ function draftSaw($: EngineInterface, text: unknown): void {
 function draftGone($: EngineInterface): void {
   draftSeq += 1
   draftNext = null
+  const at = dir                            // n636: this session's file, whatever starts after
   draftQueue(async () => {
-    draftLen = 0
-    draftAt = -Infinity
-    draftMade = false
-    if (dir) await $.fs.remove(`${dir}/${DRAFT}`)
+    if (at === dir) {
+      draftLen = 0
+      draftAt = -Infinity
+      draftMade = false
+      draftOwed = false
+    }
+    if (at) await $.fs.remove(`${at}/${DRAFT}`)
   })
 }
 
@@ -805,6 +819,7 @@ export const register: Register = on => {
     draftTries = 0
     draftLen = 0
     draftAt = -Infinity
+    draftOwed = false
     try {
       try {
         legacyEnabled = String((await $.env.get('AGENTIK_LEGACY_ABOVE_PROMPT')) ?? '') === '1'

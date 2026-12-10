@@ -992,21 +992,23 @@ const gate = (): Gate => { let go: () => void = () => {}; const p = new Promise<
 // The box's world: `log` is the disk's calls in the order they land; `clock` is the engine's
 // time, `nowGate` holds the next clock.now, `writeGate` the next write; `sleeps` are the
 // draft's own waits (a second or less), each let go by hand; `hangWrite` and `hangRemove`
-// stall the disk for good.
+// stall the disk for good. sw11b: `sid` and `dir` are what the next start reads (n636).
 type Box = { writes: any[], removes: string[], fills: any[], toasts: string[], log: string[],
              runs: string[][], clock: number, nowGate: Gate | null, writeGate: Gate | null,
-             sleeps: Array<{ ms: number, go: () => void }>, hangWrite: boolean, hangRemove: boolean }
+             sleeps: Array<{ ms: number, go: () => void }>, hangWrite: boolean, hangRemove: boolean,
+             sid: string, dir: string }
 const draftWorld = async (t: any, on: any, opts: { draft?: string, files?: Record<string, string>,
                           failWrite?: boolean, failRemove?: boolean, box?: string, held?: string, there?: string[] } = {}): Promise<Box> => {
   mock.env(on, { AGENTIK_LEGACY_ABOVE_PROMPT: '1' })
   const w: Box = { writes: [], removes: [], fills: [], toasts: [], log: [], runs: [], clock: NOW,
-                   nowGate: null, writeGate: null, sleeps: [], hangWrite: false, hangRemove: false }
+                   nowGate: null, writeGate: null, sleeps: [], hangWrite: false, hangRemove: false,
+                   sid: 'sess-1', dir: DIR }
   const files = opts.files ?? {}
   on('session.start', ($: any, e: any) => e)
-  on('session.id', () => ({ value: 'sess-1' }))
+  on('session.id', () => ({ value: w.sid }))
   on('process.run', ($: any, e: any) => {
     w.runs.push(e.argv ?? e.command ?? [])
-    return { value: { code: 0, stdout: JSON.stringify({ dir: DIR, ...(opts.draft ? { draft: opts.draft } : {}),
+    return { value: { code: 0, stdout: JSON.stringify({ dir: w.dir, ...(opts.draft ? { draft: opts.draft } : {}),
                                                         ...(opts.held ? { held: opts.held } : {}) }), stderr: '' } }
   })
   on('fs.read', ($: any, e: any) => {
@@ -1514,4 +1516,105 @@ test('AbovePrompt band stays silent when AGENTIK_LEGACY_ABOVE_PROMPT is not 1', 
   const tree: any = await t.ui.render(PROPS(120))
   expect(tree).toMatchObject(beneath)
   expect(JSON.stringify(tree)).not.toContain('session:')
+})
+
+// sw11b-session-lines: the queue's wish-list rows n636 and n637 (sd1's review 2, N2 and N3).
+test("sw11b n636: a submit's remove queued before a new start lands in the old session's folder", async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  const held = gate()
+  w.writeGate = held
+  await t.prompt.edit(type('', 'old text'))
+  await settle()
+  await t.prompt.submit({ text: 'old text', origin: { kind: 'composer' } })
+  w.sid = 'sess-2'
+  w.dir = '/state/sessions/sess-2'
+  await t.session.start({ cwd: '/repo' })
+  await settle()
+  held.go()
+  await settle()
+  expect(w.writes.map((x: any) => x.path)).toEqual([DRAFT_FILE])
+  expect(w.removes).toEqual([DRAFT_FILE])
+})
+
+test('sw11b n637: a clear then a keystroke while the queue is busy: the clear lands at once', async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  await t.prompt.change({ text: 'a secret pasted by mistake' })
+  await settle()
+  w.clock = NOW + 400
+  const held = gate()
+  w.nowGate = held                       // the clear's clock.now waits: the queue is busy
+  await t.prompt.change({ text: '' })
+  await settle()
+  await t.prompt.edit(type('', 'k'))
+  held.go()
+  await settle()
+  expect(w.log).toEqual(['write a secret pasted by mistake', 'write '])
+  w.clock = NOW + 1400
+  w.sleeps.filter(x => x.ms === 1000).forEach(x => x.go())   // the keystroke's trailing write
+  await settle()
+  expect(w.log).toEqual(['write a secret pasted by mistake', 'write ', 'write k'])
+})
+
+test('sw11b n637: a keystroke that is throttled with no clear before it writes nothing early', async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  await t.prompt.change({ text: 'ab' })
+  await settle()
+  w.clock = NOW + 400
+  const held = gate()
+  w.nowGate = held
+  await t.prompt.change({ text: 'abc' })
+  await settle()
+  await t.prompt.edit(type('abc', 'd'))
+  held.go()
+  await settle()
+  expect(w.log).toEqual(['write ab'])
+})
+
+// sw11b fix round, review 1's B1 (n636): the trailing write keeps the folder of its text.
+test("sw11b B1: an old session's trailing write after a new start: the new text stays in the new folder", async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  await t.prompt.change({ text: 'a1' })
+  await settle()
+  w.clock = NOW + 100
+  await t.prompt.change({ text: 'a12' })
+  await settle()                         // throttled: the old session's trailing wait
+  const old = w.sleeps.splice(0)
+  w.sid = 'sess-2'
+  w.dir = '/state/sessions/sess-2'
+  await t.session.start({ cwd: '/repo' })
+  await settle()
+  w.clock = NOW + 200
+  await t.prompt.change({ text: 'b1' })
+  await settle()
+  w.clock = NOW + 300
+  await t.prompt.change({ text: 'b12' })
+  await settle()                         // throttled: the new session's trailing wait
+  old.forEach(x => x.go())               // the old session's wait ends first
+  await settle()
+  w.sleeps.splice(0).forEach(x => x.go())
+  await settle()
+  expect(w.writes.map((x: any) => [x.path, x.doc.text])).toEqual([
+    [DRAFT_FILE, 'a1'], ['/state/sessions/sess-2/draft.json', 'b1'], ['/state/sessions/sess-2/draft.json', 'b12']])
+})
+
+// sw11b fix round, review 1's B3 (n637): a clear overtaken while its own write waits on the
+// clock is owed, and the throttled keystroke behind it writes it at once.
+test('sw11b B3: a keystroke while the clear waits on its own write clock: the clear lands at once', async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  await t.prompt.change({ text: 'a secret pasted by mistake' })
+  await settle()
+  w.clock = NOW + 400
+  const held = gate()
+  let reads = 0
+  let used = false
+  Object.defineProperty(w, 'nowGate', { configurable: true,   // holds the clear's second clock.now
+    get: () => { if (used) return null; reads += 1; return reads >= 2 ? held : null },
+    set: (v: any) => { if (v === null && reads >= 2) used = true } })
+  await t.prompt.change({ text: '' })    // the clear's first clock.now answers, its write's waits
+  await settle()
+  await t.prompt.edit(type('', 'k'))
+  held.go()
+  await settle()
+  expect(reads).toBe(3)
+  expect(w.log).toEqual(['write a secret pasted by mistake', 'write '])
 })

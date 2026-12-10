@@ -1164,8 +1164,9 @@ def _drop(p: Path, folder: str) -> None:
 def prune(root, now: float) -> None:
     """R8: a closed pointer whose close is older than KEEP leaves; lr1 N1 and N4: so does a
     printed notice (`taken/`, `again/`) and a set-aside pointer sent longer ago than KEEP, by
-    `_sent_at`. A waiting pointer never leaves, nor an open request. A symlinked `lines/`, box
-    or folder is passed over (C6), each folder alone."""
+    `_sent_at`, which reads a close's `at` too (sw11b n646: one outside 0 to now is its file's
+    time). A waiting pointer never leaves, nor an open request. A symlinked `lines/`, box or
+    folder is passed over (C6), each folder alone."""
     top_dir = Path(root) / DIR
     if os.path.islink(top_dir):
         return
@@ -1180,7 +1181,10 @@ def prune(root, now: float) -> None:
             ptr = _load(p)
             c = ptr.get("closed") if isinstance(ptr, dict) else None
             at = c.get("at") if isinstance(c, dict) else None
-            if isinstance(at, (int, float)) and not isinstance(at, bool) and now - at > KEEP:
+            if not isinstance(at, (int, float)) or isinstance(at, bool):
+                continue
+            at = _sent_at(p, {"sent": at}, now)     # sw11b n646: `sent`'s guard, no overflow
+            if at is not None and now - at > KEEP:
                 _drop(p, CLOSED)
         for f in (TAKEN, AGAIN, ASIDE):
             if os.path.islink(b / f):
