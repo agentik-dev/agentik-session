@@ -145,7 +145,8 @@ import sys
 USAGE = "usage: agentik session gate land <repo> <branch> <sha> <merge-file>"
 DEVNULL = subprocess.DEVNULL
 IN_PROGRESS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
-MAIN = "refs/heads/main"
+MAIN = "refs/heads/main"   # the landing branch's ref (F4)
+MAIN_NAME = "main"         # and its short name (F4)
 CUT = 124    # gate.py's code for its wall: SIGTERM to the job's group, SIGKILL at 5 s
 STATUS = ("status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none")
 NO_FSMONITOR = ("-c", "core.fsmonitor=false")   # a dirt read trusts no hook (brief 3, R2)
@@ -169,6 +170,7 @@ NICE_FILES = ("NICE_TO_HAVE.md", "history/NICE-overflow.md")
 DERIVED = (MANIFEST,) + STATUS_FILES + (SIDECAR,) + NICE_FILES   # land4 R3's files
 REGULAR = ("100644", "100755")    # the modes the job writes (review 1, F1 to F3)
 _ID = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+LAST_NUMBER = re.compile(r"^(.*?)(0|[1-9][0-9]*)$")     # scripts/stamp's (n621)
 SEMVER = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
                     r"(?:-(%s(?:\.%s)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?" % (_ID, _ID))
 
@@ -223,7 +225,8 @@ def run(cwd, *argv, env=None):
     except Red:
         settle(child)
         raise
-    return code if code >= 0 else 128 - code
+    from . import process   # here, not at the top: the module's top imports the standard
+    return process.exit_status(code)   # library alone (session's test_land reads them)
 
 
 def log_size(log):
@@ -352,7 +355,7 @@ def require_main(repo):
         if code != 0 or os.path.lexists(os.path.join(repo, path)):
             raise Red("main", note="%s on the main checkout: someone's work is under way" % name)
     code, head = read(repo, "symbolic-ref", "-q", "--short", "HEAD")
-    if code != 0 or head != "main":
+    if code != 0 or head != MAIN_NAME:
         raise Red("main", note="the main checkout is on %s, not main" % (head or "a detached HEAD"))
     # git merge refuses any staged path, so it would only say so after the whole check.
     code, paths = staged(repo)
@@ -578,7 +581,7 @@ def require_sha(repo, branch, sha):
     _, head = read(repo, "rev-parse", "--verify", "-q", "refs/heads/" + branch)
     if head != full:
         raise Red("sha", note="%s's head is %s, not %s" % (branch, head, full))
-    code, _ = read(repo, "merge-base", "--is-ancestor", full, "main")
+    code, _ = read(repo, "merge-base", "--is-ancestor", full, MAIN)
     if code == 0:
         raise Red("sha", note="%s is already on main" % full)
     return full
@@ -851,7 +854,7 @@ def merge_file(cwd, ours, base, theirs):
     ("conflict", branch's, base's, main's); None when git cannot merge them."""
     marks = ("<" * 40, "|" * 40, "=" * 40, ">" * 40)
     code, data = git_bytes(cwd, "merge-file", "-p", "--diff3", "--marker-size", "40",
-                           "--object-id", "-L", "branch", "-L", "base", "-L", "main",
+                           "--object-id", "-L", "branch", "-L", "base", "-L", MAIN_NAME,
                            ours, base, theirs)
     if code < 0 or code > 127:
         return None
@@ -1201,23 +1204,43 @@ def precedence(version):
                           for i in m.group(4).split("."))
 
 
+def next_version(version):
+    """scripts/stamp's next version: the last number plus one (2.0.0-alpha.98 gives
+    2.0.0-alpha.99), or "" for a version that ends in no number."""
+    m = LAST_NUMBER.match(version)
+    return m.group(1) + str(int(m.group(2)) + 1) if m else ""
+
+
 def branch_floor(cwd, head, ours, plan):
     """Row n610: the branch's version where the merge's plan took main's side of plugin.json's
     version line and the branch's is above main's (semver precedence), the version the stamp is
-    then given; else "", the stamp's own next above main's."""
-    if not plan or MANIFEST not in plan["files"]:
-        return ""
+    then given. Row n621: where the branch's version is not above main's, equal or below, the
+    next above main's, so two mains never share a version (the stamp keeps a version where no
+    plugin path changed, and a branch below main's is at main's once main is merged into it:
+    review 1 of M5f, F1). Else "", the stamp's own next above main's."""
     mine, theirs = (version_of(lines_of(blob_at(cwd, rev, MANIFEST))) for rev in (head, ours))
     a, b = precedence(mine), precedence(theirs)
-    return mine if a is not None and b is not None and a > b else ""
+    if a is None or b is None:
+        return ""
+    if a <= b:
+        new = next_version(theirs)
+        return new if precedence(new) is not None and precedence(new) > b else ""
+    if not plan or MANIFEST not in plan["files"]:
+        return ""
+    return mine
 
 
 def do_stamp(tree, branch, given, base, floor=""):
     """R5: `make stamp` against main's commit as read; its lines as one commit, or none. With
-    `floor` (row n610, branch_floor's) the stamp is given that version as STAMP_VERSION."""
+    `floor` (rows n610 and n621, branch_floor's) the stamp is given that version as
+    STAMP_VERSION; the note says the branch's version is kept where `floor` is the branch's own
+    (row n610, above main's), and says the version given where the landing gives a new one."""
     at("stamp")
-    note("stamp: make stamp in " + tree + (", the branch's version %s kept" % floor
-                                           if floor else ""))
+    if floor and floor == version_of(lines_of(blob_at(tree, given, MANIFEST))):
+        said = ", the branch's version %s kept" % floor
+    else:
+        said = ", STAMP_VERSION %s given" % floor if floor else ""
+    note("stamp: make stamp in " + tree + said)
     before = read(tree, "rev-parse", "-q", "--verify", "HEAD")[1]
     try:
         code = run(tree, "make", "stamp", "STAMP_BASE=" + base,
@@ -1324,7 +1347,7 @@ def rerun(repo, tree, branch, full, steps):
         venv = os.path.join(tree, ".venv")
         if os.path.islink(venv):
             os.symlink(os.path.realpath(venv), os.path.join(place, ".venv"))
-        floor = ""
+        floor = None
         for commit, second in steps:
             cur = read(place, "rev-parse", "HEAD")[1]
             if second:
@@ -1334,7 +1357,10 @@ def rerun(repo, tree, branch, full, steps):
                 floor = branch_floor(place, cur, second, plan)
                 do_merge(place, branch, full, second, plan)
             else:
-                do_stamp(place, branch, full, read(place, "merge-base", cur, MAIN)[1], floor)
+                base = read(place, "merge-base", cur, MAIN)[1]
+                if floor is None:       # no merge before the stamp: ready's floor had no plan
+                    floor = branch_floor(place, cur, base, None)
+                do_stamp(place, branch, full, base, floor)
             if read(place, "rev-parse", "HEAD^{tree}")[1] != \
                     read(repo, "rev-parse", commit + "^{tree}")[1]:
                 note("run again from %s, the job's step does not give %s's tree" % (full, commit))
@@ -1450,7 +1476,7 @@ class PlainChecks:
     def links(self):
         return []
 
-    def kept(self, root, repo, tree, branch, given, head, ours):
+    def kept(self, root, repo, tree, branch, given, head, ours, main=True):
         return None, "no kept record"
 
     def run(self, tree, root=None, gid=None, log=None):
@@ -1566,7 +1592,7 @@ def land(repo, branch, sha, message, log=None, dry=False, root=None, gid=None, f
         raise Red("remove", code, tree + " stays")
     at("branch")
     # `branch -d` tests the branch's upstream, so these two reads are its test here.
-    if read(repo, "merge-base", "--is-ancestor", full, "refs/heads/main")[0] != 0:
+    if read(repo, "merge-base", "--is-ancestor", full, MAIN)[0] != 0:
         raise Red("branch", note="%s is not on main; %s stays" % (full, branch))
     if read(repo, "rev-parse", "--verify", "-q", "refs/heads/" + branch)[1] != full:
         raise Red("branch", note="%s has moved past %s; it stays" % (branch, full))

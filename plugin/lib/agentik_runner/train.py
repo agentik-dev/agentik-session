@@ -221,7 +221,6 @@ def merge_car(scratch, car, ours, stamped):
         raise land.Red("merge", code, "git checkout exit %d in %s" % (code, scratch))
     note("merge: %s into %s in %s" % (car.copy, ours, scratch))
     land.merge(scratch, car.copy, car.message)
-    land.STANDS = ""        # the scratch's merge is no main's
     new = head_of(scratch)
     if stamped and land.read(scratch, "rev-parse", new + "^{tree}")[1] != \
             land.read(scratch, "rev-parse", car.copy + "^{tree}")[1]:
@@ -311,7 +310,8 @@ def cleanup(repo, car, name, gid):
         raise land.Red("branch", code, car.branch + " stays")
     copy = ", as %s%s" % (car.copy, car.plugin and ", plugin " + car.plugin) \
         if car.copy != car.full else ""
-    print("land %s: ok %s, main readied%s, check %s" % (name, car.sha, copy, gid), flush=True)
+    print("land %s: ok %s, main readied%s%s" % (name, car.sha, copy,
+                                                ", check %s" % gid if gid else ""), flush=True)
 
 
 def main_at(repo):

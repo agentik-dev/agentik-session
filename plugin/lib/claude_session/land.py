@@ -416,8 +416,10 @@ class SessionChecks:
     def links(self):
         return check_config()[1]
 
-    def kept(self, root, repo, tree, branch, given, head, ours):
-        return kept_check(root, repo, tree, branch, given, head, ours)
+    def kept(self, root, repo, tree, branch, given, head, ours, main=True):
+        if main:    # kept_check's own default: the call stays the one M4's seam test pins
+            return kept_check(root, repo, tree, branch, given, head, ours)
+        return kept_check(root, repo, tree, branch, given, head, ours, main=False)
 
     def run(self, tree, root=None, gid=None, log=None):
         return run_check(tree, root, gid, log)
