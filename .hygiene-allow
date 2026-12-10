@@ -106,6 +106,9 @@ scripts/doclint: renamed
 tests/test_doclint.py: renamed
 # n33's tests name the old launcher link among the five names the hook denies.
 tests/test_n33.py: renamed
+# n239: the unattended reader still recognises the old CLI name's commit spelling (agentik-r1 §4.3, until r2), and its test names it.
+plugin/lib/claude_session/unattended.py: renamed
+tests/test_n239_option_make.py: renamed
 # g2b: the edit gates name the ledger tool that writes a gated file (its render verb, its skill).
 design/packets/g2b-edit-gates.md: sibling
 plugin/lib/claude_session/instructionguard.py: sibling
