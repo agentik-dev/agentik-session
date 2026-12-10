@@ -1246,6 +1246,7 @@ _LOOSE_REDIR = re.compile(r"(?<!\d)\d*(?:&>>|&>|>>|>\||>&|<<<|<<-?|<&|<>|>|<)[ \
 _LOOSE_COMMENT = re.compile(r"(?:^|[ \t])#")
 _LOOSE_SKIP = frozenset({"then", "do", "else", "elif", "if", "while", "until", "!", "eval"})
 _LOOSE_HARD = re.compile(r"[(){}`#\\]|<<|(?<![|&<>])[|&](?![|&>])")    # a `cd` past one: no move
+_JOIN_BOUND = 4097                        # n176: targets joined to a `cd` word, at most
 _LOOSE_COND = frozenset({"if", "then", "else", "elif", "while", "until", "do", "for", "select",
                          "case", "function", "!", "eval"})
 
@@ -1256,17 +1257,21 @@ def _clean(word: str) -> str:
 
 def _loose(text: str) -> list:
     """[(kind, word, the `cd` words before it, or None where the text before it is not plain,
-    its command's number)]: `loose_targets` with the folder moves a plain line makes (g6 R2)."""
+    its command's number)]: `loose_targets` with the folder moves a plain line makes (g6 R2).
+    n176: a target where the text is not plain follows, number -1, joined to each `cd` word
+    seen before it and to their chain, so a folder the strict reading missed is tried; at most
+    `_JOIN_BOUND` of them, past which the guard's own bound denies the line."""
     text = text.replace("\\\n", "")
     hard = _LOOSE_HARD.search(text)
     plain_to = hard.start() if hard else len(text)
-    found, cds, start, segs = [], [], 0, []
+    found, cds, start, segs, tried, dirs, chain = [], [], 0, [], {}, {}, ""
     for n, sep in enumerate([*_LOOSE_SEP.finditer(text), None]):
         segs += [n] * (len(found) - len(segs))
         end = sep.start() if sep else len(text)
         seg, plain = text[start:end], start <= plain_to
         start = sep.end() if sep else end
         moves = tuple(cds) if plain else None
+        had, seen = len(found), len(dirs)
         for m in _LOOSE_W.finditer(seg):
             w = _clean(m.group(1))
             if w:
@@ -1291,6 +1296,8 @@ def _loose(text: str) -> list:
         if name in ("cd", "pushd", "popd"):
             cds.append(args[0] if name != "popd" and len(args) == 1 else
                        "~" if name != "popd" and not args else None)
+            chain = "" if cds[-1] is None else os.path.join(chain, cds[-1])    # n176: `popd`
+            dirs.update(dict.fromkeys(filter(None, (cds[-1], chain))))    # starts it again
         elif name == "tee" or (name == "sed" and any(_SED_I.match(a) for a in args)) or \
                 (name == "perl" and any(_PERL_I.match(a) for a in args)):
             found += [("write", a, moves) for a in plain_args]
@@ -1312,12 +1319,25 @@ def _loose(text: str) -> list:
                 for d in reversed(chdirs):
                     p = os.path.join(d, p)
                 found.append(("remove", p, moves))
+        if moves is None and seen:
+            for k, w, _ in found[had:]:
+                tried[k, w] = max(tried.get((k, w), 0), seen)
     segs += [len(segs) and segs[-1] + 1] * (len(found) - len(segs))
-    return [(k, w, m, n) for (k, w, m), n in zip(found, segs)]
+    out = [(k, w, m, n) for (k, w, m), n in zip(found, segs)]
+    have, dirs, n = {(k, w) for k, w, _, _ in out}, list(dirs), 0
+    for (kind, word), seen in tried.items():    # n176, n181: each `cd` word and chain before it
+        for d in dirs[:seen] if not word.startswith(("/", "~")) else ():
+            if n >= _JOIN_BOUND:
+                return out
+            n += 1
+            if (kind, os.path.join(d, word)) not in have:
+                have.add((kind, os.path.join(d, word)))
+                out.append((kind, os.path.join(d, word), None, -1))
+    return out
 
 
 def loose_targets(text: str) -> list:
     """[(`write` or `remove`, word)]: every target a reading blind to quotes, comments and
     heredocs finds (g6 R1). Pure: no list, no folder, no file."""
-    return [(k, w) for k, w, _, _ in _loose(text)]
+    return [(k, w) for k, w, _, n in _loose(text) if n != -1]
 
