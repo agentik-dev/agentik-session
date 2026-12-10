@@ -1,11 +1,11 @@
-"""Row sw12b-session-hooks-reader: wish-list rows n428 and n188.
+"""Row sw12b-session-hooks-reader: wish-list row n428 (n188 and n370 are left).
 
 n428 (sw5-hooks review 2, F1 to F3): a `case` in a nested `$(` marks the enclosing frame too,
 so a loop or a long sleep after it is read; an `eval`'s or a shell's script is searched for
 such frames; a frame's sleeps the reader missed reach the line's sum once. The hw2 review 2
-F1 and F2 lines stay refused. n188: the reader's state cap keeps the followed state, so a
-line past it that reaches a gated file through a failed `cd` is still denied, and repeats of
-`cd pK && make > lK && cd ..` still pass.
+F1 and F2 lines stay refused. Review 1 of the row: a sleep outside a frame cancels none in
+it (B1), a cased frame quoted in another frame reaches the sum (B2), and the frames are read
+again in time linear in the line (B3).
 
 Every state is under the per-test temp roots (conftest); no test starts a `claude` or a `make`.
 """
@@ -112,10 +112,66 @@ def test_n428_passes(command):
 
 
 def test_n428_frames_outermost():
-    """A `case` marks each open frame; the nested one is not the outermost."""
+    """A `case` marks each open frame; each frame is read again once, its cased frames blanked,
+    and the sleep the reader missed is the one that reaches the sum."""
     frames = []
     hooks._unquoted('x="$(echo $( (case a in a) echo;; esac)); sleep 5)"', frames)
     assert len(frames) == 2
-    again, outer = hooks._frames_again(
+    again, missed = hooks._frames_again(
         ['x="$(echo $( (case a in a) echo;; esac)); sleep 5)"'], None, _env())
-    assert [c.name for c, o in zip(again, outer) if o].count("sleep") == 1
+    assert [c.name for c in again].count("sleep") == 1
+    assert [(c.name, c.args) for c in missed] == [("sleep", ["5"])]
+
+
+# ---- review 1 of sw12b --------------------------------------------------------------------
+
+FIX1 = [
+    # B1: a sleep outside the frame does not cancel an equal one inside it
+    ('x="$( (case a in a) echo;; esac); sleep 59)"; sleep 59', "sleeps of 118 s"),
+    ('bash -c \'x="$( (case a in a) echo;; esac); sleep 35)"\'; sleep 35', "sleeps of 70 s"),
+    ('eval \'x="$( (case a in a) echo;; esac); sleep 35)"\'; sleep 35', "sleeps of 70 s"),
+    # B2: a cased frame quoted inside another frame
+    ('x="$(echo "$( (case a in a) echo;; esac); sleep 40; sleep 30)")"', "sleeps of 70 s"),
+    ('echo "$(echo "$( (case a in a) echo;; esac); sleep 40)"; sleep 30)"', "sleeps of 70 s"),
+    ('x="$(echo "$( (case a in a) echo;; esac); while :; do sleep 5; done)")"',
+     "a sleep in a loop"),
+]
+
+
+@pytest.mark.parametrize("command,said", FIX1)
+def test_fix1_refused(command, said):
+    _session()
+    assert clause(call(command)) == said
+
+
+FIX1_PASSED = [
+    'x="$(echo "$( (case a in a) echo;; esac); sleep 20)"; sleep 20)"; sleep 15',
+    'x="$(echo $( (case a in a) sleep 20;; esac)); sleep 20)"; sleep 15',
+    'x="$( (case a in a) echo;; esac); sleep 29)"; y="$( (case b in b) echo;; esac); sleep 29)"',
+]
+
+
+@pytest.mark.parametrize("command", FIX1_PASSED)
+def test_fix1_passes(command):
+    _session()
+    assert reason(call(command)) is None
+
+
+def _long_line():
+    """B3's line, 66,875 bytes: 30 nested frames around 1,800 cased groups, then a loop."""
+    return ('x="' + "$(echo " * 30 + "echo $( (case a in a) echo;; esac)); " * 1800 + "echo"
+            + ")" * 30 + '"; while :; do sleep 5; done')
+
+
+def test_fix1_long_line_in_time():
+    """B3: the frames are read again in time linear in the line, well inside the 5 s timeout
+    (main 0.33 s, the first build 9.4 s on the reviewer's machine)."""
+    import time
+    _session()
+    line = _long_line()
+    assert len(line) > 66000
+    t = time.monotonic()
+    out = call(line)
+    took = time.monotonic() - t
+    assert clause(out) == "a sleep in a loop"
+    assert took < 2.5, took

@@ -1052,12 +1052,16 @@ def _unquoted(text: str, frames: list | None = None) -> str:
     `#` glued to it starts no comment. sw5 fix 1, F1: the cases are counted per paren depth,
     so a pattern's `)` in a group is read against the group's cases before it closes one;
     the text of each `$(` frame that counted a `case` is added to `frames`, where the reader's
-    own read of such a frame in quotes can end it early. sw12b, n428: a `case` marks every
-    `$(` frame open around it, so an enclosing frame is read again too; `frames` holds each
-    frame as (where its text starts, where it ends, its text)."""
+    own read of such a frame in quotes can end it early. sw12b, n428: a cased frame marks the
+    `$(` frame around it as cased when it closes, so an enclosing frame is read again too.
+    Review 1 of sw12b, B2 and B3: each frame in `frames` is (its text with each cased frame in
+    it blanked to `$( )`, its whole text where it is outermost, else None), a frame after the
+    frames it holds; each character is copied into one frame's text, so the cost stays linear
+    in the line however deep the frames nest."""
     masked = _masked(text)
-    starts = {}     # id of an open `$(` frame: [where its text starts, whether it held a case]
-    out, i, n, start, cmd = [], 0, len(masked), False, False
+    starts = {}     # id of an open `$(` frame: [where its text starts, whether it held a case,
+    opened = []     # its cased frames' spans, the id of the frame around it]; `opened`: the ids
+    out, i, n, start, cmd = [], 0, len(masked), False, False    # of the open `$(` frames
     stack = []      # the open frames: a quote, or inside double quotes "`" or, for `$(`, the
     while i < n:    # cases open at each paren depth; `cmd`: at a command's start, where `case`
                     # and `esac` count
@@ -1077,7 +1081,8 @@ def _unquoted(text: str, frames: list | None = None) -> str:
                 stack.pop()
             elif c == "$" and masked[i + 1:i + 2] in _PAREN_OPEN:
                 stack.append([0])
-                starts[id(stack[-1])] = [i + 2, False]
+                starts[id(stack[-1])] = [i + 2, False, [], opened[-1] if opened else None]
+                opened.append(id(stack[-1]))
                 out.append(" ")
                 i, start, cmd = i + 1, True, True
             elif c in _TICKS:
@@ -1096,7 +1101,8 @@ def _unquoted(text: str, frames: list | None = None) -> str:
             continue
         if sub and c == "$" and masked[i + 1:i + 2] in _PAREN_OPEN:     # n428: in any frame
             stack.append([0])
-            starts[id(stack[-1])] = [i + 2, False]
+            starts[id(stack[-1])] = [i + 2, False, [], opened[-1] if opened else None]
+            opened.append(id(stack[-1]))
             out.append("  ")
             i, start, cmd = i + 2, True, True
             continue
@@ -1105,10 +1111,8 @@ def _unquoted(text: str, frames: list | None = None) -> str:
             w = m.group() if m else ""
             if isinstance(top, list):
                 top[-1] += (w == "case") - (w == "esac" and top[-1] > 0)
-            if w == "case":                         # sw12b, n428: each open frame is cased
-                for f in stack:
-                    if isinstance(f, list):
-                        starts[id(f)][1] = True
+            if w == "case" and opened:              # sw12b, n428: the innermost frame;
+                starts[opened[-1]][1] = True        # it marks the ones around it as it closes
             cmd = w in shellreader._LEAD
         elif c in ";&|\n" or c in _PAREN_OPEN:
             cmd = True
@@ -1132,9 +1136,20 @@ def _unquoted(text: str, frames: list | None = None) -> str:
             elif len(top) > 1:
                 top.pop()
             else:
-                at, cased = starts.pop(id(top))
-                if cased and frames is not None:
-                    frames.append((at, i, masked[at:i].translate(shellreader._UNMASK)))
+                at, cased, held, up = starts.pop(id(top))
+                opened.pop()
+                if cased and up is not None:        # sw12b: the frame around it is cased
+                    starts[up][1] = True
+                    starts[up][2].append((at, i))
+                if cased and frames is not None:    # review 1 of sw12b, B2, B3: blanked
+                    parts, k = [], at
+                    for a, b in held:
+                        parts += [masked[k:a], " "]
+                        k = b
+                    parts.append(masked[k:i])
+                    frames.append(("".join(parts).translate(shellreader._UNMASK),
+                                   None if up is not None
+                                   else masked[at:i].translate(shellreader._UNMASK)))
                 stack.pop()
                 start = cmd = False                 # n428: a closing mark is no break
             out.append(" ")
@@ -1189,18 +1204,37 @@ def _loops(command: str, cmds, inner=()) -> bool:
 
 def _frames_again(texts: list, here, env) -> tuple:
     """sw5 fix 1, F1: the commands of each cased `$(` frame in quotes in `texts`, read again,
-    and for each whether its frame is outermost there, so its sleeps reach the line's sum once.
-    sw12b, n428 (sw5 review 2 F2): an `eval`'s and a shell's script is searched too."""
-    again, outer = [], []
+    and the sleeps among them the reader missed, so those reach the line's sum once. sw12b,
+    n428 (sw5 review 2 F2): an `eval`'s and a shell's script is searched too. Review 1 of
+    sw12b: each frame is read with the cased frames it holds blanked, as each of those is read
+    on its own (B2, B3); a frame's sleeps are matched against the reader's own read of its
+    outermost frame in quotes alone, never against a sleep outside it (B1), and that read is
+    made only where the frames hold a sleep."""
+    again, missed = [], []
     for t in texts:
-        frames = []
+        frames, group = [], []
         _unquoted(t, frames)
-        for f in frames:
-            top = not any(g is not f and g[0] <= f[0] and f[1] <= g[1] for g in frames)
-            got = shellreader.commands(f[2], here, env)[0]
-            again += got
-            outer += [top] * len(got)
-    return again, outer
+        for blank, whole in frames:
+            group += shellreader.commands(blank, here, env)[0]
+            if whole is None:
+                continue
+            found = [c for c in group if _sleep_args(c) is not None]
+            if found:
+                seen = {}
+                for c in shellreader.commands('"$(' + whole + ')"', here, env)[0]:
+                    sa = _sleep_args(c)
+                    if sa is not None:
+                        seen[tuple(sa)] = seen.get(tuple(sa), 0) + 1
+                for c in found:
+                    sa = tuple(_sleep_args(c))
+                    if seen.get(sa, 0) > 0:
+                        seen[sa] -= 1               # F1: the reader's own, counted once
+                    else:
+                        missed.append(c)
+            again += group
+            group = []
+        again += group                              # a frame left open: judged, not summed
+    return again, missed
 
 
 def _sleep_seconds(args: list) -> float | None:
@@ -1393,23 +1427,15 @@ def _helper_wait(payload: dict, env) -> dict | None:
             seen.add((aid, j))
             new.append([aid, j])
         inner, scripts, deep = _inner(cmds, here, env)
-        again, outer = _frames_again([command, *_shell_scripts(cmds), *scripts], here, env)
-        own = {}                                             # sw12b, n428 (sw5 r2 F3)
-        for c in [*cmds, *inner]:
-            sa = _sleep_args(c)
-            if sa is not None:
-                own[tuple(sa)] = own.get(tuple(sa), 0) + 1
+        again, missed = _frames_again([command, *_shell_scripts(cmds), *scripts], here, env)
+        for c in missed:                                     # sw12b, n428 (sw5 r2 F3)
+            slept += _sleep_seconds(_sleep_args(c)) or 0.0
         for k, c in enumerate(inner + again):                # n429: a sleep's judgement alone
             sa = _sleep_args(c)
             if sa is not None:
                 sleeps = True
                 n = _sleep_seconds(sa)
-                if k < len(inner):
-                    slept += n or 0.0
-                elif outer[k - len(inner)] and own.get(tuple(sa), 0) > 0:
-                    own[tuple(sa)] -= 1                      # F1: the reader's, once
-                elif outer[k - len(inner)]:
-                    slept += n or 0.0                        # sw12b: one the reader missed
+                slept += (n or 0.0) if k < len(inner) else 0.0      # F1: the reader's, once
                 if clause is None and n is not None and n >= LONG_SLEEP:
                     clause = f"a sleep of {_seconds_word(n)} s"
         clause = (clause or (ti.get("run_in_background") is True and "a background shell")
