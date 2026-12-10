@@ -216,7 +216,7 @@ def _commands(text: str, bash3: bool = False, ticks: bool = True, ops: bool = Fa
     lex.whitespace_split = True
     words, outs, expect, before, ins = [], [], None, None, []
     wr, fd = [], None
-    cases: list = []                      # per open `case`: `head`, `pattern` or `body`
+    cases: list = []                      # per open `case`: `head`, `subject`, `pattern`, `body`
     ticks = 0                             # the real backticks read so far
     for tok in lex:
         if tok and set(tok) <= set(_PUNCT):
@@ -225,6 +225,9 @@ def _commands(text: str, bash3: bool = False, ticks: bool = True, ops: bool = Fa
                     fd = words.pop() if words and words[-1].isdigit() else None
                     expect = op                   # `2>`: the descriptor, not a word
                     continue
+                if op == "\n" and cases and cases[-1] == "head" and words[-2:-1] and (
+                        words[-2] == "case" or words[-2].endswith("`case")):
+                    cases[-1] = "subject"     # fix 1 F1: `case a` newline `in`: `in` to come
                 if words or outs:
                     yield (words, outs, before, ins, wr) if ops else (words, outs)
                 words, outs, expect, before, ins, wr = [], [], None, op, [], []
@@ -261,8 +264,9 @@ def _commands(text: str, bash3: bool = False, ticks: bool = True, ops: bool = Fa
         elif (not words and not outs and (tok == "esac" or raw.startswith("esac`"))
               and cases and cases[-1] != "head"):
             cases.pop()
-        elif tok == "in" and cases and cases[-1] == "head" and words[-2:-1] and (
-                words[-2] == "case" or words[-2].endswith("`case")):
+        elif tok == "in" and cases and (cases[-1] == "head" and words[-2:-1] and (
+                words[-2] == "case" or words[-2].endswith("`case")) or
+                cases[-1] == "subject" and not words and not outs):
             cases[-1] = "pattern"
         words.append(tok)
     if words or outs:

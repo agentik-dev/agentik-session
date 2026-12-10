@@ -45,7 +45,10 @@ N174 = ["cat <(echo a)#c; " + PY,
         "cat <<EOF#c\nx\nEOF#c\n" + PY,
         "(( x = 1 << 2 ))\n" + PY,
         "echo $[ 1 << 2 ]\n" + PY,
-        "echo $(true)#c <<EOF\nx\nEOF\n" + PY]
+        "echo $(true)#c <<EOF\nx\nEOF\n" + PY,
+        "case a\nin a) true;; esac; " + PY,          # fix 1 F1: `in` on a line of its own
+        "case a\nin\na) true;;\nesac\n" + PY,
+        "case a\n\nin a) true;; esac; " + PY]
 
 
 @pytest.mark.parametrize("line", N174, ids=[str(i) for i in range(len(N174))])
