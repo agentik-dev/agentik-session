@@ -12,6 +12,7 @@ import os
 import pytest
 
 from claude_session import instructionguard, shellreader
+from test_g10_push_guard import box  # noqa: F401
 
 E = {"HOME": "/sw2b/home"}
 
@@ -150,3 +151,62 @@ def test_n187_ln_elsewhere_passes(gate):
     for line in ("ln -s a b", "ln -sf /x/CLAUDE.md sub/", "ln a sub/CLAUDE.md"):
         assert gate(line, "/sw2b/r", {C}) is None, line
     assert _strict("ln -s a b c") == ["/sw2b/r/c"]
+
+
+# ---- n188: left; the cap's lost state meets n176's cost -------------------------------------
+
+def _p188(tail):
+    return "".join("if true; then cd %s; fi; " % x for x in "pqrs") + tail
+
+
+@pytest.mark.xfail(strict=True, reason="n188 left: denying past _CAP_STATES denies the "
+                   "ordinary line below (sw2a F2's wall)")
+def test_n188_left_the_fifth_conditional_cd(gate):
+    line = _p188("if cd /nonexistent-zz; then :; fi; python3 -c \"open('../../../../CLAUDE.md','w')\"")
+    assert gate(line, "/sw2b/r", {C}) is not None
+
+
+def test_n188_the_ordinary_lines_the_cap_keeps(gate):
+    for line in ("".join("cd p%d && make > l%d && cd ..; " % (k, k) for k in range(5)),
+                 "".join("if test -d p%d; then cd p%d; fi; echo x > o%d; " % (k, k, k)
+                         for k in range(5))):
+        assert gate(line, "/sw2b/r", {C}) is None
+
+
+# ---- n424: `_sub_end` counts a `case` in a `function NAME {` body, none after a redirection ---
+
+SWEEP = "git add -" + "A"
+
+
+def _names(line):
+    return [(c.name, c.args) for c in shellreader.commands(line, "/sw2b/r", E)[0]]
+
+
+@pytest.mark.parametrize("line", [
+    "echo $(function f { case x in a) %s;; esac; }; f)" % SWEEP,
+    "echo $(function f\n{ case x in a) %s;; esac; }; f)" % SWEEP,
+    "echo \"$(function f { case x in a) %s;; esac; }; f)\"" % SWEEP])
+def test_n424_the_case_in_a_function_body_is_counted(line):
+    assert ("git", ["add", "-A"]) in _names(line)
+
+
+@pytest.mark.parametrize("op", ["&>", ">|", ">&", ">", "2>&1 >|", "<"])
+def test_n424_a_redirection_word_starts_no_command(op, gate):
+    for word in ("function f {", ""):
+        line = "echo $(echo x %s %s case x in a); cd sub; cp a CLAUDE.md" % (op, word)
+        assert ("cd", ["sub"]) in _names(line), line
+        g = "/sw2b/r/sub/CLAUDE.md"
+        assert gate(line, "/sw2b/r", {g}) == (g, instructionguard.STRICT), line
+
+
+def test_n424_the_sweep_rule_reads_the_body(box):
+    from test_g10_push_guard import HEAD, _reason, _run
+    d, reason = _reason(_run(box, "echo $(function f { case x in a) %s;; esac; }; f)" % SWEEP,
+                             box.a))
+    assert d == "deny" and reason.startswith(HEAD) and "the sweep rule" in reason
+
+
+def test_n424_the_readings_it_keeps():
+    assert ("cd", ["sub"]) in _names("echo $(case y in b) :;; function) echo { case;; esac); cd sub")
+    assert ("cd", ["sub"]) in _names("echo $(echo \\>& case x in a) :;; esac); cd sub")
+    assert _names("echo $(function) ok")[0][1] == ["$(function)", "ok"]

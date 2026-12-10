@@ -751,10 +751,13 @@ def _brace_end(text: str, i: int, bash3: bool, depth: int) -> int:
 def _sub_end(text: str, i: int, bash3: bool, depth: int) -> int:
     """The index of the `)` that closes a `$(` opened before `i`, or the text's end (g8a R6):
     quoting starts afresh; a `case` pattern's `)` and one in a `${` close nothing, where bash 3.2
-    reads otherwise (`bash3`); past `_NEST` nested substitutions it raises `_Bound`."""
+    reads otherwise (`bash3`); past `_NEST` nested substitutions it raises `_Bound`. n424: the
+    word after `function NAME` starts a command, so a `case` in its `{` body is counted, and a
+    word after a redirection operator (`>`, `&>`, `>&`, `>|`) starts none."""
     if depth > _NEST:
         raise _Bound(text[:80])
     n, par, cases, quote, word, cmd = len(text), 0, 0, None, True, True
+    fn, rd = False, -2                    # n424: after `function`; the last `<` or `>`
     while i < n:
         c = text[i]
         if quote in ("'", "$'"):
@@ -791,7 +794,9 @@ def _sub_end(text: str, i: int, bash3: bool, depth: int) -> int:
             m = _KEY.match(text, i) if cmd and not bash3 else None
             w = m.group() if m else ""
             cases += (w == "case") - (w == "esac" and cases > 0)
-            cmd = w in _LEAD
+            cmd, fn = w in _LEAD or fn, w == "function"
+        if c in ";&|()<>\n":
+            fn = False
         if c in "'\"":
             quote = c
         elif c == "$" and text[i + 1:i + 2] == "'":
@@ -804,8 +809,10 @@ def _sub_end(text: str, i: int, bash3: bool, depth: int) -> int:
             elif not cases:
                 return i
             cmd = True                    # a pattern's `)`: its body starts
+        elif c in "<>":
+            cmd, rd = False, i
         elif c in ";&|\n":
-            cmd = True
+            cmd = c not in "&|" or rd != i - 1    # `>&`, `<&`, `>|`: a redirection still
         word = c in " \t\n;&|()<>"
         i += 1
     return n
