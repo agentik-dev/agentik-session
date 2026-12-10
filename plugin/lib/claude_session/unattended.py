@@ -828,10 +828,19 @@ class _CommitWords(argparse.ArgumentParser):
     def error(self, message):                       # never prints, never exits
         raise _Unparsed(message)
 
+    def _get_values(self, action, arg_strings):
+        # Fix 2 (review 2 F1): `cli._Parser`'s rule. Before 3.11 argparse drops a lone `--`
+        # given as a single value (`--check=--` parsed to `[]`); the verb takes it as `--`.
+        if action.nargs is None and arg_strings == ["--"]:
+            return "--"
+        return super()._get_values(action, arg_strings)
+
 
 def _commit_check(rest: list):
     """`--check`'s value in the commit verb's words after the verb, as its parser takes it, or
-    None where it holds none or the parser would refuse them."""
+    None where it holds none or the parser would refuse them. Fix 2 (review 2 F1): any other
+    failure of this reading, and a value that is not a string, is None too, so the line reads
+    as it read before n239 and the reader never raises."""
     p = _CommitWords(prog="commit", add_help=False)
     p.add_argument("paths", nargs="*")
     for opt in _COMMIT_VALUES:
@@ -840,9 +849,10 @@ def _commit_check(rest: list):
         p.add_argument(*flags, action="store_true")
     try:
         got, _ = p.parse_known_args(list(rest))
-    except (_Unparsed, SystemExit):
+    except (Exception, SystemExit):
         return None
-    return getattr(got, "check", None)
+    value = getattr(got, "check", None)
+    return value if isinstance(value, str) else None
 
 
 def _spelled(a: str) -> bool:

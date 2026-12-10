@@ -75,3 +75,29 @@ def test_mirror_holds_commit_parser():
     real = sorted(s for a in act.choices["commit"]._actions for s in a.option_strings
                   if s not in ("-h", "--help"))
     assert sorted(unattended._COMMIT_OPTIONS) == real
+
+
+# Fix 2 (review 2 F1): a malformed `--check` the reader cannot parse reads as main read it
+# (no make, ""), never an exception; on 3.9 argparse once handed `--check=--` back as a list.
+MALFORMED = [
+    "agentik session commit --check=-- --message-file m x",
+    "agentik session commit --che=-- --message-file m x",
+    "agentik session commit --check= --message-file m x",
+    "agentik session commit --message-file m x --check",
+    "agentik session commit --check",
+    "agentik session commit --check --",
+    "agentik-session commit --check=-- x",
+    "agentik session commit --check -- -- x",
+]
+
+
+def test_malformed_check_reads_as_main():
+    for line in MALFORMED:
+        assert unbounded(line) == "", line
+
+
+def test_malformed_check_value():
+    """The reader takes a lone `--` as `--check`'s value, as the CLI's parser takes it."""
+    from claude_session import unattended
+    assert unattended._commit_check(["--check=--", "x"]) == "--"
+    assert unattended._commit_check(["--check"]) is None
