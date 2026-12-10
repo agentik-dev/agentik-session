@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from claude_session import chain, cli, launch, resolver, security, sessionconfig
+from agentik_runner import launch
+from claude_session import chain, cli, resolver, security, sessionconfig
 from test_chain import OPUS, _fx, _state, end, fake, meter_says, respawn_seq  # noqa: F401
 
 PROMPT = "Read the newest charter under history/sittings and act from its Next act."
