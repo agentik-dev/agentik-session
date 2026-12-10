@@ -49,7 +49,7 @@ _status = exit_status
 
 class ProcessEffects:
     """Everything the launcher does to the world, behind one seam (packet S20 ruling 1):
-    the clock, the child, the signals it sends, the terminal, its lines and the ledger."""
+    the clock, the child, the signals it sends, the terminal and its lines."""
 
     def now(self) -> float:
         return time.time()
@@ -93,7 +93,7 @@ class ProcessEffects:
             return None
 
     def tty_restore(self, attrs) -> None:
-        if attrs is None:
+        if attrs is None or termios is None:   # nothing saved, or no terminal modes here (M3-N3)
             return
         try:
             termios.tcsetattr(0, termios.TCSADRAIN, attrs)

@@ -25,7 +25,7 @@ or a makefile that does not parse, is red, never a skipped scan. The note names 
   land <repo>: ok <sha>, main readied            exit 0
   land <repo>: red <step> exit <code>            exit <code>
 
-Ready (packet land4) runs where the worktree's Makefile holds a line that opens `stamp:`; without
+Ready (packet land4) runs where the worktree's makefile (make's, as above) has a `stamp` rule; without
 one every line and exit is the pin's, a branch behind main red sha. After the worktree's read it
 reads `git merge-tree --write-tree` of the head and main, nothing written: main an ancestor of
 the head is no merge; a merge with no conflict, or whose every conflict hunk is a derived line, is
@@ -135,7 +135,6 @@ goes, after those reads pass, before `worktree remove`, which would refuse it. P
 here: that stays with the orchestrator.
 """
 
-import glob
 import os
 import re
 import signal
@@ -295,14 +294,18 @@ def refused(log, begin):
 
 def settle(child):
     """A cut reached the group, so the child has its signal: give it a second to clean up its
-    locks, and only then push. The grace is 5 s and the abort has to fit in it."""
+    locks, and only then push. The grace is 5 s and the abort has to fit in it, so the wait after
+    the kill is bounded at 2 s too (F14): a child still there is noted and left."""
     for push in (child.terminate, child.kill):
         try:
             child.wait(1)
             return
         except subprocess.TimeoutExpired:
             push()
-    child.wait()
+    try:
+        child.wait(2)
+    except subprocess.TimeoutExpired:
+        note("cut: pid %d still runs 2 s after its kill; not waited for" % child.pid)
 
 
 def worktrees(repo):
@@ -696,9 +699,11 @@ MAKE_VARS = ("MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS", "MAKEFILES", "MAKELEVEL")
 MAKEFILES_READ = ("GNUmakefile", "makefile", "Makefile")   # make's own order (lh1 fix C2)
 
 
-def has_target(tree, name, files=MAKEFILES_READ):
+def has_target(tree, name, files=MAKEFILES_READ, rules_only=False):
     """R1: the makefile make reads in the tree, the first of `files` there, holds a line that
-    opens `<name>:`; read, no recipe run."""
+    opens `<name>:`; read, no recipe run. With `rules_only`, which `stamps` alone passes, a
+    variable assignment (`:=`, `::=`, `:::=`, F10) is no target; every other caller (the
+    scans' roads, a consumer's publish) reads such a line as a target, as before M6."""
     for base in files:
         path = os.path.join(tree, base)
         if os.path.exists(path):
@@ -707,7 +712,10 @@ def has_target(tree, name, files=MAKEFILES_READ):
         return False
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
-            return any(line.startswith(name + ":") for line in fh)
+            return any(line.startswith(name + ":")
+                       and not (rules_only
+                                and line[len(name) + 1:].startswith(("=", ":=", "::=")))
+                       for line in fh)
     except OSError:
         return False
 
@@ -774,8 +782,9 @@ def unscanned(tree, span):
 # line a landing derives, then the stamp, each as one commit closing with the trailer.
 
 def stamps(tree):
-    """R1: the worktree's Makefile holds a line that opens `stamp:` (the pin's read, kept)."""
-    return has_target(tree, "stamp", ("Makefile",))
+    """R1: the makefile make reads in the worktree has a `stamp` rule (F10: by has_target's
+    order, no longer `Makefile` alone; a variable assignment is no rule)."""
+    return has_target(tree, "stamp", rules_only=True)
 
 
 def git_bytes(cwd, *args):
@@ -1449,12 +1458,13 @@ def resolve_repo(arg):
     if arg in ("", ".", ".."):
         raise Red("repo", 1, "%r is no repo name" % arg)
     code = os.path.expanduser("~/code")
-    if is_checkout(os.path.join(code, arg)):
-        return os.path.realpath(os.path.join(code, arg))
+    from .launch import find_checkout   # here, not at the top: the top imports the standard
+    # library alone (session's test_land reads it); a checkout directly in ~/code, by real path
+    direct, _, found = find_checkout([code], [arg], lambda base, name: os.path.realpath(
+        os.path.join(base, name)) if is_checkout(os.path.join(base, name)) else None)
+    if direct is not None:
+        return direct
     below = os.path.join(code, "*", arg)
-    found = sorted({os.path.realpath(p) for p in
-                    glob.glob(os.path.join(glob.escape(code), "*", glob.escape(arg)))
-                    if is_checkout(p)})
     if len(found) == 1:
         return found[0]
     raise Red("repo", 1, "more than one checkout at %s: %s" % (below, ", ".join(found)) if found
