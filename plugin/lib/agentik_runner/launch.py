@@ -145,6 +145,30 @@ def resolve_plugin(name: str) -> Path | None:
         raise LaunchError(f"plugin {name!r}: {e}") from None
 
 
+def find_checkout(bases, names, direct):
+    """A name in a code folder, else the one checkout a folder below (findings F8): the lookup
+    `resolve_plugin` and land's `resolve_repo` share, each caller's rule in the arguments.
+    `direct(base, name)` gives what a name directly in a folder resolves to, or None; it is
+    asked of each name in every base, names first. Where none answers, the checkouts at
+    `bases[0]/*/<name>` (a directory holding .git, by its real path: one reached by two paths
+    counts once) are read for each name holding no separator, in turn. Returns (path, None, [])
+    for a direct answer; (None, (base, name), found) for the first name with a checkout below,
+    `found` sorted; (None, None, []) for none. A caller rules on more than one."""
+    for name in names:
+        for base in bases:
+            p = direct(base, name)
+            if p is not None:
+                return p, None, []
+    for base in bases[:1]:
+        for name in (n for n in names if os.sep not in n):
+            found = sorted({os.path.realpath(f) for f in glob.glob(os.path.join(
+                glob.escape(str(base)), "*", glob.escape(name)))
+                if os.path.isdir(f) and os.path.exists(os.path.join(f, ".git"))})
+            if found:
+                return None, (base, name), found
+    return None, None, []
+
+
 def _find_plugin(name: str) -> Path | None:
     # Names first (the plain name, the agentik-* name, then the old), each searched in every
     # folder, so an old checkout never beats a new one in a later folder (ruling 8).
@@ -153,23 +177,17 @@ def _find_plugin(name: str) -> Path | None:
     if name.rstrip(os.sep).rsplit(os.sep, 1)[-1] in ("", ".", ".."):
         raise LaunchError(f"plugin {name!r}: not a plugin's name (empty, '.' or '..')")
     candidates = [name, *PLUGIN_ALIASES.get(name, ())]
-    search = plugin_search()
-    for cand in candidates:
-        for base in search:
-            p = base / cand
-            if p.is_dir():
-                return p
-    for base in search[:1]:
-        for cand in (c for c in candidates if os.sep not in c):
-            # a checkout, by its real path: one reached by two paths counts once
-            found = sorted({os.path.realpath(f) for f in glob.glob(os.path.join(
-                glob.escape(str(base)), "*", glob.escape(cand)))
-                if os.path.isdir(f) and os.path.exists(os.path.join(f, ".git"))})
-            if len(found) > 1:
-                raise LaunchError(f"plugin {name!r}: more than one checkout at "
-                                  f"{base / '*' / cand}: {', '.join(found)}; name one by its path")
-            if found:
-                return Path(found[0])
+    # any folder of the name in a search folder, as it stands; a checkout below the first alone
+    p, at, found = find_checkout(plugin_search(), candidates,
+                                 lambda base, cand: base / cand if (base / cand).is_dir() else None)
+    if p is not None:
+        return p
+    if len(found) > 1:
+        base, cand = at
+        raise LaunchError(f"plugin {name!r}: more than one checkout at "
+                          f"{base / '*' / cand}: {', '.join(found)}; name one by its path")
+    if found:
+        return Path(found[0])
     # A path only when the name is one (a slash, or `~` first): the folder a session starts
     # in never supplies a plugin, as it never decides the repo (findings F1).
     if os.sep not in name and not name.startswith("~"):
