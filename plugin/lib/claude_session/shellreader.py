@@ -64,6 +64,9 @@ _DECLARES = frozenset({"local", "declare", "typeset", "readonly", "export", "let
 _READS_INTO = frozenset({"read", "mapfile", "readarray", "unset", "for", "select", "getopts"})
 _NEST = 32                                 # g8a R6: substitutions nested, at most
 _CDS = frozenset({"cd", "pushd", "popd"})      # in backticks, no move of the line's folder
+_RUNNERS = frozenset({"sudo", "env", "exec", "nohup", "nice"})    # n180: a `cd` they run is
+                                          # a program's, in its own process: no move
+_MOVE_BOUND = 1 << 20                     # n183: stack entries a line's moves copy, at most
 _PY = re.compile(r"python[0-9.]*\Z")
 _SED_I = re.compile(r"-[nErsuz]*i|--in-place")
 _PERL_I = re.compile(r"-[pnlaws0]*i")
@@ -1110,10 +1113,15 @@ def _walk(text: str, bodies: list, quoted: list, opers: list, st: list, fa: int,
         groups += words[:i].count("{") - (name == "}")
         pipe.append(" ".join(words + mine + strs))
         st0, fa0 = st, fa
-        if name in _CDS:                  # r1 R1: behind a reserved word a `cd` may not run, so
-            moved = [_move(name, [var(a) for a in args], s, env) for s in st]    # it adds a
-                                          # folder, replaces none; g8h2 R3: `cd $X` moves
-            st, fa = _states(st + moved, len(st) + fa) if lead else _states(moved, fa)
+        if name in _CDS and not _RUNNERS.intersection(words[:i]):    # n180: `env cd` moves none
+            cache["moved"] = cache.get("moved", 0) + sum(len(p) + 1 for _, p in st)
+            if cache["moved"] > _MOVE_BOUND:      # n183: each move copies and hashes each stack
+                raise _Bound(text[:80])
+            moved = [_move(name, [var(a) for a in args], s, env) for s in st]    # r1 R1: behind
+            maybe = lead or before in ("&&", "||")    # a reserved word, or n180 `&&` and `||`, a
+            st, fa = _states(st + moved, len(st) + fa) if maybe else _states(moved, fa)  # `cd`
+                                          # may not run: it adds a folder, replaces none;
+                                          # g8h2 R3: `cd $X` moves
         walked.update(ids)
         yield from under([t for k in ids for t in subs[k][1]], st0, fa0)
         for d in docs:
