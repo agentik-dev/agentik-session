@@ -362,5 +362,7 @@ def test_the_module_never_denies_and_never_writes_a_file():
     # sd1-draft-hold: the band's one write is draft.json in the session's folder (test_mod's
     # criterion 2); admission's code writes nothing.
     writes = re.findall(r"fs\.write.*", text)
-    assert len(writes) == 1 and writes[0].startswith("fs.write(`${dir}/${DRAFT}`,"), writes
+    # sw11b n636: the write goes to `at`, the folder captured as the op is queued (test_mod's
+    # criterion 2 checks that each `const at =` reads `const at = dir`).
+    assert len(writes) == 1 and writes[0].startswith("fs.write(`${at}/${DRAFT}`,"), writes
     assert not re.search(r"store\.set", text)
