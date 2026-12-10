@@ -1338,6 +1338,19 @@ _GH_API_PATH = re.compile(r"(?:\A|/)(?:merges|merge|merge-upstream|git/refs(?:/.
 _GH_FIELDS = ("-f", "-F", "--field", "--raw-field", "--input")
 
 
+def _gh_verb(a: list) -> list:
+    """Fix 1 F1: gh's first two words that are no flag, past `-R`/`--repo` and its value wherever
+    it stands (`gh pr -R o/r merge`); any other flag is read as taking no value."""
+    out, i = [], 0
+    while i < len(a) and len(out) < 2:
+        if a[i] in ("-R", "--repo"):
+            i += 1
+        elif not a[i].startswith("-"):
+            out.append(a[i])
+        i += 1
+    return out
+
+
 def _gh_push(c) -> bool:
     """n294: whether a command is gh writing a remote's branch: `gh pr merge`, `gh repo sync`,
     or `gh api` on a merge or ref path with a method other than GET, named (`-X`, `--method`)
@@ -1345,8 +1358,8 @@ def _gh_push(c) -> bool:
     if os.path.basename(c.name).lower() != "gh":
         return False
     a = c.args
-    if a[:2] in _GH_WRITES:
-        return True
+    if _gh_verb(a) in _GH_WRITES:
+        return not any(w in _HELP for w in a)   # fix 1 N1: a write verb's help is a read
     if a[:1] != ["api"] or not any(_GH_API_PATH.search(w) for w in a[1:] if w[:1] != "-"):
         return False
     method = None
@@ -1696,7 +1709,9 @@ _LOOSE_TOOL = re.compile(_W + r"(?i:agentik(?:-|\s+)session|claude[-_]session(?:
 _LOOSE_PUBLISH = re.compile(r"(?<![\w-])gate\s+(?:-\S*\s+)*publish(?![\w-])")
 # sq2b R3; mh1c R1: batch-merge is train
 _LOOSE_LAND = re.compile(r"(?<![\w-])gate\s+(?:-\S*\s+)*(?:land|train|batch-merge)\s")
-_LOOSE_GH = re.compile(_W + r"gh\s+(?:pr\s+merge|repo\s+sync)(?![\w-])")      # n294
+_GH_FLAG = r"(?:-\S*\s+(?:[^-\s]\S*\s+)?)*"         # fix 1 F1: gh's flags, a value each
+_LOOSE_GH = re.compile(_W + r"gh\s+" + _GH_FLAG + r"(?:pr\s+" + _GH_FLAG + r"merge|repo\s+"
+                       + _GH_FLAG + r"sync)(?![\w-])")                            # n294
 _LOOSE_FLAG = re.compile(r"(?<=\s)--p(?:u(?:sh?)?)?(?=[\s'\"]|\Z)")
 _SEP = re.compile(r"[;&|\n]")
 
