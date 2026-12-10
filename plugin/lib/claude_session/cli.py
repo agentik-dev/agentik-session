@@ -2738,7 +2738,8 @@ def cmd_gate(args) -> int:
         if args.check or args.in_job:
             _die("gate run: --light is for a short job; a check is never light", 2)
         if args.wall is not None and args.wall > gate.LIGHT_WALL:
-            _die(f"gate run: --light runs at most {gate.LIGHT_WALL} s, not --wall {args.wall}", 2)
+            _die(f"gate run: --light runs at most {gate.LIGHT_WALL} s, not "
+                 f"{getattr(args.wall, 'flag', '--wall')} {args.wall}", 2)
         if gate.land_branch(command) is not None:
             _die("gate run: --light is for a short job; a landing is never light", 2)
     if args.jvm and args.mem is None:                     # hw6 B1
@@ -3329,12 +3330,26 @@ class _PublishParser(_Parser):
 HIDDEN_VERBS = ("mod", "admission", "measure", "describe", "heavy", "hook")
 
 
+class _Seconds(int):
+    """mh1c fix 1 F2: a --wall or --timeout value, equal to its int, that keeps the spelling
+    the caller gave (`flag`) for a refusal to name."""
+    flag = "--wall"
+
+
+class _SpelledSeconds(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        got = _Seconds(values)
+        got.flag = option_string or got.flag
+        setattr(namespace, self.dest, got)
+
+
 def _wall_or_timeout(parser, text: str) -> None:
     """mh1c R2 (design/48 1.1): --timeout is --wall, the same dest and type; both given exit 2."""
     one = parser.add_mutually_exclusive_group()
-    one.add_argument("--wall", dest="wall", type=_positive_int, metavar="SECONDS", help=text)
+    one.add_argument("--wall", dest="wall", type=_positive_int, metavar="SECONDS", help=text,
+                     action=_SpelledSeconds)
     one.add_argument("--timeout", dest="wall", type=_positive_int, metavar="SECONDS",
-                     help="the same as --wall")
+                     help="the same as --wall", action=_SpelledSeconds)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -3454,6 +3469,7 @@ def build_parser() -> argparse.ArgumentParser:
                      help="the sitting's charter, read for --respawn")
     one.add_argument("--handoff", dest="charter", metavar="FILE",
                      help="the same as --charter: the handoff note, read for --respawn")
+    cp.add_argument("--h", action="help", help=argparse.SUPPRESS)  # fix 1 F3: help, as at main
     cp.add_argument("--state", metavar="FILE",
                     help="with --respawn, optional: the sitting's state for its successor "
                          "(a title line, then ## Helpers, ## Gates, ## Last acts and ## Read "
