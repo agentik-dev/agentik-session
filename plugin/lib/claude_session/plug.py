@@ -14,6 +14,7 @@ from __future__ import annotations
 import fnmatch
 import json
 import re
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -135,7 +136,15 @@ def envelope(read: str, d):
 
 
 def dumps(d) -> str:
-    return json.dumps(d, indent=2, ensure_ascii=False).replace("\x1b", "\\u001b")
+    """`d` as JSON for stdout: its characters as they are where stdout's encoding holds them;
+    else (n512, a non-UTF-8 locale and a path it cannot hold) every one escaped, so the print
+    ends without a traceback and the JSON reads the same."""
+    text = json.dumps(d, indent=2, ensure_ascii=False).replace("\x1b", "\\u001b")
+    try:
+        text.encode(getattr(sys.stdout, "encoding", None) or "utf-8")
+    except (UnicodeEncodeError, LookupError):
+        text = json.dumps(d, indent=2, ensure_ascii=True)
+    return text
 
 
 # ---- describe --json (the contract's §3) ---------------------------------------------------
