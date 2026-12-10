@@ -1419,8 +1419,12 @@ def _push(c, k, ctx, cell):
     return None
 
 
-# gate run's options with an operand; mh1c R2: --timeout is --wall
-_RUN_TAKES = ("--session", "--lock", "--wall", "--timeout", "--label")
+# gate run's options with an operand, and those with none (mh1c fix 1 F1: all of them, as
+# cli's parser has them, which a test holds; a missing one read its operand as the repo)
+_RUN_TAKES = ("--session", "--lock", "--wall", "--timeout", "--label", "--within", "--cpu",
+              "--mem")
+_RUN_FLAGS = ("--help", "--wait", "--fresh", "--check", "--in-job", "--priority", "--light",
+              "--jvm")
 
 
 def _run_repo(words: list):
@@ -1437,7 +1441,7 @@ def _run_repo(words: list):
         w = words[i]
         if not w.startswith("-") or w == "-":
             return w
-        named = [o for o in (*_RUN_TAKES, "--wait", "--help") if o.startswith(w)]
+        named = [o for o in (*_RUN_TAKES, *_RUN_FLAGS) if o.startswith(w)]
         if "=" not in w and len(w) > 2 and named and all(o in _RUN_TAKES for o in named):
             i += 1
         i += 1
