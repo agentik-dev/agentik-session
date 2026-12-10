@@ -3995,7 +3995,10 @@ def _burst_stop(payload: dict, env, start=None) -> dict:
     helper's end between them, and a stamp not written holds nothing. sw11a n630: a job's
     notice delivered inside a turn reaches no prompt hook, so first, while a `jobs/` record
     that is no watcher's is open, the transcript's last 8 MiB (the payload's, else meter.json's)
-    is read: each notice block in an entry that is not the assistant's goes to `_jobs_notice`.
+    is read: each notice the harness wrote goes to `_jobs_notice` (fix 1 F1: only a string that
+    starts with the notice's tag at `queue-operation.content`, at `attachment.prompt` of a
+    `queued_command`, or as a `user` entry's string `message.content`; a tool's result or the
+    assistant's words copied in `api-request-blob` that quote a notice clear nothing).
     Where that removes such a record, an ALL IN was said (`burst.json`) and none is out, the
     Stop says ALL IN with the CHECKPOINT the record held; with no CHECKPOINT it goes on as
     before. An unreadable transcript is read as one with no notice."""
@@ -4010,12 +4013,18 @@ def _burst_stop(payload: dict, env, start=None) -> dict:
         tp = held and (payload.get("transcript_path")
                        or ((meter.load(sdir) or {}).get("transcript") or {}).get("path"))
         if isinstance(tp, str) and tp:
-            def texts(o):
-                if isinstance(o, str):
-                    yield o
-                elif isinstance(o, (dict, list)):
-                    for v in (o.values() if isinstance(o, dict) else o):
-                        yield from texts(v)
+            def notice(o):
+                kind, s = o.get("type"), None
+                if kind == "queue-operation":
+                    s = o.get("content")
+                elif kind == "attachment":
+                    a = o.get("attachment")
+                    if isinstance(a, dict) and a.get("type") == "queued_command":
+                        s = a.get("prompt")
+                elif kind == "user":
+                    m = o.get("message")
+                    s = m.get("content") if isinstance(m, dict) else None
+                return s if isinstance(s, str) and s.startswith(NOTICE_OPEN) else None
             try:
                 with open(tp, "rb") as f:
                     f.seek(max(0, f.seek(0, os.SEEK_END) - (8 << 20)))
@@ -4029,8 +4038,9 @@ def _burst_stop(payload: dict, env, start=None) -> dict:
                         o = json.loads(raw)
                     except ValueError:
                         continue
-                    if isinstance(o, dict) and o.get("type") != "assistant":
-                        got.extend(t for t in texts(o) if NOTICE_OPEN in t)
+                    t = notice(o) if isinstance(o, dict) else None
+                    if t is not None:
+                        got.append(t)
             if got:
                 _jobs_notice({"session_id": sid, "prompt": "\n".join(got)}, env)
             if (any(not p.exists() for p in held) and _stamp_at(_state_json(sdir / BURST).get("at"))
