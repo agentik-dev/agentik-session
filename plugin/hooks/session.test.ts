@@ -986,27 +986,31 @@ for (const [name, text] of SPEND_TORN) {
 
 // ---- Packet sd1-draft-hold: the box's draft (D1) and its restore at a successor's start (D3) ----
 const DRAFT_FILE = `${DIR}/draft.json`
+const DRAFT_HOLD = 4000                  // sw11b n635: session.ts's bound on one disk call
 const PREV_DRAFT = '/state/sessions/sess-0/draft.json'
 type Gate = { p: Promise<void>, go: () => void }
 const gate = (): Gate => { let go: () => void = () => {}; const p = new Promise<void>(r => { go = r }); return { p, go } }
 // The box's world: `log` is the disk's calls in the order they land; `clock` is the engine's
 // time, `nowGate` holds the next clock.now, `writeGate` the next write; `sleeps` are the
 // draft's own waits (a second or less), each let go by hand; `hangWrite` and `hangRemove`
-// stall the disk for good.
+// stall the disk for good. sw11b: `holds` are the queue's bounds on one disk call (n635), let
+// go by hand as `sleeps`; `sid` and `dir` are what the next start reads (n636).
 type Box = { writes: any[], removes: string[], fills: any[], toasts: string[], log: string[],
              runs: string[][], clock: number, nowGate: Gate | null, writeGate: Gate | null,
-             sleeps: Array<{ ms: number, go: () => void }>, hangWrite: boolean, hangRemove: boolean }
+             sleeps: Array<{ ms: number, go: () => void }>, hangWrite: boolean, hangRemove: boolean,
+             holds: Array<() => void>, sid: string, dir: string }
 const draftWorld = async (t: any, on: any, opts: { draft?: string, files?: Record<string, string>,
                           failWrite?: boolean, failRemove?: boolean, box?: string, held?: string, there?: string[] } = {}): Promise<Box> => {
   mock.env(on, { AGENTIK_LEGACY_ABOVE_PROMPT: '1' })
   const w: Box = { writes: [], removes: [], fills: [], toasts: [], log: [], runs: [], clock: NOW,
-                   nowGate: null, writeGate: null, sleeps: [], hangWrite: false, hangRemove: false }
+                   nowGate: null, writeGate: null, sleeps: [], hangWrite: false, hangRemove: false,
+                   holds: [], sid: 'sess-1', dir: DIR }
   const files = opts.files ?? {}
   on('session.start', ($: any, e: any) => e)
-  on('session.id', () => ({ value: 'sess-1' }))
+  on('session.id', () => ({ value: w.sid }))
   on('process.run', ($: any, e: any) => {
     w.runs.push(e.argv ?? e.command ?? [])
-    return { value: { code: 0, stdout: JSON.stringify({ dir: DIR, ...(opts.draft ? { draft: opts.draft } : {}),
+    return { value: { code: 0, stdout: JSON.stringify({ dir: w.dir, ...(opts.draft ? { draft: opts.draft } : {}),
                                                         ...(opts.held ? { held: opts.held } : {}) }), stderr: '' } }
   })
   on('fs.read', ($: any, e: any) => {
@@ -1048,6 +1052,7 @@ const draftWorld = async (t: any, on: any, opts: { draft?: string, files?: Recor
     return { value: w.clock }
   })
   on('clock.sleep', ($: any, e: any) => new Promise<any>(r => {
+    if (e.ms === DRAFT_HOLD) { w.holds.push(() => r({ value: undefined })); return }
     if (!(e.ms <= 1000)) return          // the band's and admission's ticks: never
     w.sleeps.push({ ms: e.ms, go: () => r({ value: undefined }) })
   }))
@@ -1514,4 +1519,74 @@ test('AbovePrompt band stays silent when AGENTIK_LEGACY_ABOVE_PROMPT is not 1', 
   const tree: any = await t.ui.render(PROPS(120))
   expect(tree).toMatchObject(beneath)
   expect(JSON.stringify(tree)).not.toContain('session:')
+})
+
+// sw11b-session-lines: the queue's three wish-list rows (sd1's review 2, N1 to N3).
+test('sw11b n635: a write that never answers holds the queue for its bound, then the remove runs', async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  w.hangWrite = true
+  await t.prompt.edit(type('', 'h'))
+  await settle()
+  await t.prompt.submit({ text: 'h', origin: { kind: 'composer' } })
+  await settle()
+  expect(w.removes).toEqual([])
+  w.holds.splice(0).forEach(go => go())  // the hung write's bound runs out
+  await settle()
+  expect(w.removes).toEqual([DRAFT_FILE])
+  w.hangWrite = false
+  w.clock = NOW + 5000
+  await t.prompt.edit(type('', 'n'))
+  await settle()
+  expect(w.log).toEqual([`remove ${DRAFT_FILE}`, 'write n'])
+})
+
+test("sw11b n636: a submit's remove queued before a new start lands in the old session's folder", async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  const held = gate()
+  w.writeGate = held
+  await t.prompt.edit(type('', 'old text'))
+  await settle()
+  await t.prompt.submit({ text: 'old text', origin: { kind: 'composer' } })
+  w.sid = 'sess-2'
+  w.dir = '/state/sessions/sess-2'
+  await t.session.start({ cwd: '/repo' })
+  await settle()
+  held.go()
+  await settle()
+  expect(w.writes.map((x: any) => x.path)).toEqual([DRAFT_FILE])
+  expect(w.removes).toEqual([DRAFT_FILE])
+})
+
+test('sw11b n637: a clear then a keystroke while the queue is busy: the clear lands at once', async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  await t.prompt.change({ text: 'a secret pasted by mistake' })
+  await settle()
+  w.clock = NOW + 400
+  const held = gate()
+  w.nowGate = held                       // the clear's clock.now waits: the queue is busy
+  await t.prompt.change({ text: '' })
+  await settle()
+  await t.prompt.edit(type('', 'k'))
+  held.go()
+  await settle()
+  expect(w.log).toEqual(['write a secret pasted by mistake', 'write '])
+  w.clock = NOW + 1400
+  w.sleeps.filter(x => x.ms === 1000).forEach(x => x.go())   // the keystroke's trailing write
+  await settle()
+  expect(w.log).toEqual(['write a secret pasted by mistake', 'write ', 'write k'])
+})
+
+test('sw11b n637: a keystroke that is throttled with no clear before it writes nothing early', async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  await t.prompt.change({ text: 'ab' })
+  await settle()
+  w.clock = NOW + 400
+  const held = gate()
+  w.nowGate = held
+  await t.prompt.change({ text: 'abc' })
+  await settle()
+  await t.prompt.edit(type('abc', 'd'))
+  held.go()
+  await settle()
+  expect(w.log).toEqual(['write ab'])
 })
