@@ -1075,7 +1075,11 @@ def close(root, t: str, lid: str, how: str, note=None, now=None, by=None) -> tup
     (C1). A `from` that is no checkout still closes, with no line back (C3). sw11b n649: a
     pointer left in `closing/` by a close cut between its two renames, with no closed copy, is
     finished: checked as a printed one, then published by a link into `closed/`, which only one
-    of two such closes wins; the line back goes as with any close."""
+    of two such closes wins; the line back goes as with any close. Review 1's B4: only one whose
+    claim is older than the sweep's bound (`stranded.OLDER`) was cut; a younger one is a close
+    still running, and this one is refused as `already closed`. A claim's time is its file's
+    mtime, set at the claim, since a rename keeps the time the pointer was written."""
+    from .stranded import OLDER
     verb = "line close"
     if how not in HOWS:
         raise Refused(f"{verb}: --as is one of {', '.join(HOWS)}")
@@ -1095,8 +1099,13 @@ def close(root, t: str, lid: str, how: str, note=None, now=None, by=None) -> tup
         if not src.is_file():
             continue
         cut = f == CLOSING                                  # n649: claimed by a close cut short
-        if cut and (b / CLOSED / f"{lid}.json").exists():
-            continue
+        if cut:
+            try:
+                young = not now - src.stat().st_mtime > OLDER      # B4: a close still running
+            except OSError:
+                young = True
+            if young or (b / CLOSED / f"{lid}.json").exists():
+                continue
         ok = valid(_load(src), lid, t, from_checkout=False, waits=True,
                    printed=cut or f in PRINTED)
         if ok is not None and "closed" not in ok:
@@ -1128,6 +1137,11 @@ def close(root, t: str, lid: str, how: str, note=None, now=None, by=None) -> tup
         got = src if cut else _move(src, b / CLOSING)
         if got is None:
             continue
+        if not cut:
+            try:
+                os.utime(got)                               # B4: the claim's time
+            except OSError:
+                pass
         if ok is None or "closed" in ok:
             _move(got, b / ASIDE)
             raise Refused(f"{verb}: {lid} is not a pointer; set aside")
