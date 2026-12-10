@@ -1359,6 +1359,7 @@ _GH_API_TAKES = ("-X", "--method", "-H", "--header", "-f", "--raw-field", "-F", 
 _GQL_MOVES = re.compile(r"(?<!\w)(?:mergePullRequest|mergeBranch|updateRefs?|createRef|deleteRef"
                         r"|createCommitOnBranch|enablePullRequestAutoMerge)(?!\w)")
 _GH_CUT = re.compile(r"[?#]")         # n614: Go's request drops a `#...` fragment as it sends
+_GQL_PATH = re.compile(r"(?:\A|/)graphql/?\Z")      # n612: `graphql`, `/graphql`, a URL
 # n611: the write verbs' options with a value, long and short, `-R`/`--repo` in both
 _GH_WRITE_TAKES = {
     ("pr", "merge"): (("--body", "--subject", "--body-file", "--author-email",
@@ -1412,8 +1413,8 @@ def _gh_push(c) -> bool:
         return False
     end = next((w for i, w in enumerate(a[1:], 1)
                 if w[:1] != "-" and a[i - 1] not in _GH_API_TAKES), None)
-    if end == "graphql":
-        return _gql_moves(a)
+    if end is not None and _GQL_PATH.search(_GH_CUT.split(end, 1)[0]):
+        return _gql_moves(a)                # n612: gh sends `/graphql` and a URL as they are
     paths = [_GH_CUT.split(w, 1)[0] for w in a[1:] if w[:1] != "-"]     # n614: `#` as `?`
     if not (any(_GH_API_PATH.search(w) for w in paths) or (end and _veiled(end))):
         return False                        # fix 1 F2: a veiled path is a write's unread target

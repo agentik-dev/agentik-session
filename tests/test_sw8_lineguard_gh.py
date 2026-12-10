@@ -89,6 +89,19 @@ def test_n611_the_main_thread_passes(box):
     assert not (hooks.pre_tool_use(p, box.env).get("hookSpecificOutput") or {})
 
 
+# ---- n612: `gh api /graphql` and the full URL are GraphQL ------------------------------------
+
+@pytest.mark.parametrize("path", ["/graphql", "https://api.github.com/graphql", "graphql?x=1",
+                                  "/graphql#x", "https://ghe.example.test/api/graphql"])
+def test_n612_a_graphql_path_spelled_another_way_is_read(box, path):
+    _refused(box, f"gh api {path} -f query={MUTATION}")
+
+
+@pytest.mark.parametrize("path", ["/graphql", "https://api.github.com/graphql"])
+def test_n612_a_read_query_there_passes(box, path):
+    assert _run(box, f"gh api {path} -f query='query {{ viewer {{ login }} }}'")[0] is None
+
+
 # ---- n614: a URL fragment is dropped as a query is -------------------------------------------
 
 @pytest.mark.parametrize("line", ["gh api -X PUT 'repos/o/r/pulls/3/merge#x'",
