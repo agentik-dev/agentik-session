@@ -3585,7 +3585,8 @@ def build_parser() -> argparse.ArgumentParser:
                                       "ceiling, its result to the caller; publish, and land "
                                       "--push, push main's head a gate result proves green")
     gsub = gt.add_subparsers(dest="gate_verb", required=True,
-                             metavar="run|drop|show|wait|status|land|train|publish")
+                             metavar="run|drop|show|wait|status|land|train|batch-merge|"
+                                     "publish")
     gr = gsub.add_parser("run", help="queue a gate command in a repo and print its id")
     gr.add_argument("repo", help="the repo the command runs in")
     gr.add_argument("--session", metavar="SID",
@@ -3663,10 +3664,12 @@ def build_parser() -> argparse.ArgumentParser:
                     help="run the landing's own make check even where a kept check of the "
                          "same tree would prove it")
     gl.add_argument("--in-job", action="store_true", help=argparse.SUPPRESS)
-    gn = gsub.add_parser("train", help="land two or more ready branches of one repo as one "
-                                        "gate job: each readied and merged in a scratch "
-                                        "worktree at main's head, one make check of the last "
-                                        "merge's tree, then main fast-forwarded to it")
+    gn = gsub.add_parser("train", aliases=["batch-merge"],        # mh1c R1: design/48 1.1
+                         help="train, or batch-merge, the same verb: land two or more ready "
+                              "branches of one repo as one gate job: each readied and merged "
+                              "in a scratch worktree at main's head, one make check of the "
+                              "last merge's tree, then main fast-forwarded to it")
+    gn.set_defaults(gate_verb="train")      # mh1c R1: batch-merge dispatches as train
     gn.add_argument("args", nargs="*", metavar="repo branch sha merge-file",
                     help="the repo, then a branch, its head's sha and its merge message's file "
                          "for each car, in order; one car is `gate land` of it")

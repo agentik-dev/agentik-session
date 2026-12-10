@@ -1248,6 +1248,7 @@ def _pushing_verb(words: list, veil: bool = True, split=None, seen=None):
             return None
         i += 1
     verb, rest = words[i - 1], words[i:]
+    verb = "train" if verb == "batch-merge" else verb      # mh1c R1: the same verb
     if verb not in ("publish", "land", "train"):
         return None
     ops, push, done, j, hid, read = [], False, False, 0, False, False
@@ -1591,7 +1592,8 @@ _LOOSE_GIT = re.compile(_W + r"(?i:git)\s")
 _LOOSE_GIT_PUSH = re.compile(r"(?<![\w-])(?i:push|send-pack|http-push)(?![\w-])")
 _LOOSE_TOOL = re.compile(_W + r"(?i:agentik(?:-|\s+)session|claude[-_]session(?:\.\w+)*)\s")
 _LOOSE_PUBLISH = re.compile(r"(?<![\w-])gate\s+(?:-\S*\s+)*publish(?![\w-])")
-_LOOSE_LAND = re.compile(r"(?<![\w-])gate\s+(?:-\S*\s+)*(?:land|train)\s")   # sq2b R3
+# sq2b R3; mh1c R1: batch-merge is train
+_LOOSE_LAND = re.compile(r"(?<![\w-])gate\s+(?:-\S*\s+)*(?:land|train|batch-merge)\s")
 _LOOSE_FLAG = re.compile(r"(?<=\s)--p(?:u(?:sh?)?)?(?=[\s'\"]|\Z)")
 _SEP = re.compile(r"[;&|\n]")
 
@@ -1616,7 +1618,7 @@ def _loose_push(text: str) -> bool:
         land = _LOOSE_LAND.search(seg, m.end())
         if land and _LOOSE_FLAG.search(seg, land.end() - 1):
             return True
-        if land and land.group(0).rstrip().endswith("train") and (
+        if land and land.group(0).rstrip().endswith(("train", "batch-merge")) and (
                 _EXPANDS.search(seg, land.end()) or _BRACE_LIST.search(seg, land.end())):
             return True             # review 3 F1: a train's veil in unread text reads as bare
     return False
