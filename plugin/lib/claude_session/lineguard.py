@@ -1272,7 +1272,10 @@ def _pushing_verb(words: list, veil: bool = True, split=None, seen=None, glob=No
     veiled word it reads as a push. n489: for land and train, a veiled value of an option that
     takes one (`--wall $W`) reads as a push where `split()` holds, and a word before `--` that
     may match a spelling of `--push` as a pattern (`--pu*`, `*`) where `glob()` holds (the line
-    has a glob character outside quotes; no `glob`, it holds)."""
+    has a glob character outside quotes; no `glob`, it holds). Fix 1 F4: so does a land's operand
+    before `--` with a variable or a brace list (`$X`, `{--push,}`; a command's output, as g10
+    reads it, is no flag) where `split()` holds; such a first operand gives every operand as a
+    repo."""
     i = 0
     for want in ("gate", None):
         while i < len(words) and words[i].startswith("-"):
@@ -1305,9 +1308,10 @@ def _pushing_verb(words: list, veil: bool = True, split=None, seen=None, glob=No
         elif w in _LAND_PUSH:
             push = read = True
         if veil and not done and _veiled(w) and (
-                w.startswith("-") or (verb != "train" and len(ops) > 4)):
-            push = True             # review 1 fix 2, review 2 F1: a flag, or past land's 4 operands
-            _saw(seen, veil, "flag", w)
+                w.startswith("-") or (verb != "train" and len(ops) > 4)
+                or (verb == "land" and _var_or_brace(w) and (split is None or split()))):
+            push = True             # review 1 fix 2, review 2 F1: a flag, or past land's 4 operands;
+            _saw(seen, veil, "flag", w)     # fix 1 F4: land's operand the shell may split or brace
         elif verb in ("land", "train") and _takes(w):
             v = rest[j + 1] if j + 1 < len(rest) else ""
             if veil and _veiled(v) and (split is None or split()):
@@ -1323,7 +1327,18 @@ def _pushing_verb(words: list, veil: bool = True, split=None, seen=None, glob=No
         push = True                 # split, or not one repo and whole triples: it may hide one
     if read and seen:               # ux1 fix F3: a `--push` it read decides; no word is named
         seen.clear()
+    if push and ops and veil and _var_or_brace(ops[0]):
+        return ops                  # fix 1 F4: a veiled first operand; the repo may be any after it
     return ops[:1] if push else None
+
+
+def _var_or_brace(w: str) -> bool:
+    """Fix 1 F4: whether a word holds a variable or a brace list, a substitution's output aside."""
+    w = _SUB_TEXT.sub("", w.replace(shellreader._SUB_OUT, ""))
+    return bool(_EXPANDS.search(w) or _BRACE_LIST.search(w))
+
+
+_SUB_TEXT = re.compile(r"\$\((?:[^()]|\([^()]*\))*\)|`[^`]*`")    # fix 1 F4: a substitution's text
 
 
 def _saw(seen, veil: bool, kind: str, w: str) -> None:
