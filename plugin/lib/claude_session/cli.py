@@ -2760,7 +2760,14 @@ def cmd_gate(args) -> int:
              "waits until the wall cuts it: run the command directly, or queue it without "
              "--wait", 2)
     tree = gate.clean_tree(os.path.realpath(args.repo)) if os.path.isdir(args.repo) else None
-    hit = None if args.fresh else gate.open_entry(root, args.repo, command, tree)
+    try:                             # sw12a, n426: where this caller's result line would go
+        to = gate.resolve_caller(args, env)
+        to = gate.chain_for(root, env, to, named=args.session is not None) or to
+    except gate.GateError:
+        to = None                    # refused below, as at the pin, where no job is open
+    hit = None if args.fresh else gate.open_entry(
+        root, args.repo, command, tree, to=to,
+        locks=[gate.lock_path(p) for p in args.lock or []])
     if hit is not None and own is not None and hit[0]["id"] == own["id"]:
         hit = None                   # hw1 R4: never its own open entry; queued as at the pin
     if hit is not None:                                  # hw1 W4: the open job, not a second
