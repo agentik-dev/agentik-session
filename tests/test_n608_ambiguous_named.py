@@ -20,6 +20,25 @@ def test_the_refusal_names_the_abbreviation_not_the_command(capsys, tmp_path):
     assert "true could match" not in err, err
 
 
+def test_a_line_with_no_double_dash_names_the_abbreviation(capsys, tmp_path):
+    """sw9b review 1 B1: with no `--`, 3.12.7 named `true`, a word the caller gave too."""
+    err = _refused(capsys, "gate", "run", str(tmp_path), "--wa", "600", "true")
+    assert "ambiguous option: --wa could match" in err, err
+    assert "true could match" not in err, err
+
+
+@pytest.mark.parametrize("given, named", [
+    (["r", "--wa", "600", "true"], "true"),
+    (["true", "--light", "--wa", "600", "--", "true"], "true"),
+    (["r", "--light", "--wa", "600", "--", "600"], "600"),
+])
+def test_a_given_word_that_is_no_abbreviation_is_replaced(given, named):
+    """sw9b review 1 B1: the three lines of its repro, as 3.12.7 words them, on any runtime."""
+    msg = f"ambiguous option: {named} could match --wall, --wait"
+    got = cli._ambiguous_named(given, msg)
+    assert got == "ambiguous option: --wa could match --wall, --wait", got
+
+
 def test_a_message_that_names_a_given_word_is_kept():
     msg = "ambiguous option: --wa could match --wall, --wait"
     assert cli._ambiguous_named(["r", "--wa", "6"], msg) == msg
