@@ -1930,6 +1930,7 @@ def _runs(cmds: list, unread: list, here, env):
         c = cmds[at]
         text = shells[at][0] if u.why == "runner" else u.text
         cwd = c.heres[0] if len(c.heres) == 1 else here
+        cwd = _run_cwd(c, cwd, env) or cwd        # fix 1 F3: a gate run's script runs in its repo
         got, more = shellreader.commands(text, cwd, env)
         below.setdefault(at, []).extend(d._replace(level=d.level + 1) for d in got)
         left.extend(m for m in more if m not in left)
@@ -1938,6 +1939,28 @@ def _runs(cmds: list, unread: list, here, env):
         out.append(c)
         out.extend(below.get(i, ()))
     return out, left
+
+
+def _run_cwd(c, base, env):
+    """Fix 1 F3: the folder a `gate run`'s command runs in, its repo operand read from `base`
+    (`~` and `$HOME` from the environment, a bare name as the verbs resolve it); None for any
+    other command or an operand it cannot read."""
+    words = _tool_words(c)
+    w = _run_repo(words) if words is not None else None
+    if not w:
+        return None
+    home = env.get("HOME")
+    if home and _HOME.search(w):
+        w = _HOME.sub(lambda m: home, w)
+    if home and (w == "~" or w.startswith("~/")):
+        w = home + w[1:]
+    if _veiled(w) or any(ch in w for ch in "*?[{~"):
+        return None
+    if os.path.isabs(w):
+        return os.path.normpath(w)
+    if _pathlike(w):
+        return os.path.normpath(os.path.join(base, w)) if base else None
+    return _bare(w)
 
 
 def _runner_text(c) -> str:
