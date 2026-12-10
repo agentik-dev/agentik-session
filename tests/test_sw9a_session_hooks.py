@@ -112,3 +112,24 @@ def test_n591_the_block_merged_into_a_user_files_own_defaults_resolves(tmp_path)
     row = _house_row(cwd)
     assert row["value"] == "off"
     assert row["source"]["layer"] == "user-defaults" and row["source"]["line"] == 3
+
+
+# ---- n595: report's window compares instants, not date strings ----------------------------
+
+@pytest.mark.parametrize("ended, kept", [
+    ("2026-12-03T23:59:59+00:00", False),       # the day before the window
+    ("2026-12-04T00:00:00+00:00", True),        # its first second
+    ("2026-12-04T00:00:00Z", True),
+    ("2026-12-04T00:00:00", True),              # no offset: UTC, as the writer stamps
+    ("2026-12-03T20:00:00-05:00", True),        # 2026-12-04T01:00Z, cut by its local date
+    ("2026-12-04T10:00:00+14:00", False),       # 2026-12-03T20:00Z, let in by its local date
+    ("garbage", False),                         # malformed: only --all shows it
+    ("unknown", False),
+    (None, False),
+    (1796413749, False),
+])
+def test_n595_the_window_compares_the_utc_day(ended, kept):
+    from claude_session import ledger
+    rows = [{"session": "s1", "ended": ended}]
+    assert ledger.fold(rows, "2026-12-04")[0] == (rows if kept else [])
+    assert ledger.fold(rows, None)[0] == rows   # --all: every row
