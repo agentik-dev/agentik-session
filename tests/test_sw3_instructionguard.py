@@ -80,6 +80,18 @@ PASS = ["cd notes; cp a CLAUDE.md", "cd notes; cp a ./CLAUDE.md", "cd notes; cp 
         "cd notes; tee \"{repo}/notes/x CLAUDE.md\" < a", "cp a notes/CLAUDE.md",
         "cd {repo}/notes; cp a CLAUDE.md", "cd notes; tee 'x CLAUDE.md' < a; cd ..; cp a b"]
 
+# review 1, F1: a `cd` the loose reading does not follow, before a quoted absolute word with a
+# blank; each passed at the pin and must pass still
+PASS += ["(cd notes; tee \"{repo}/notes/x CLAUDE.md\" < a)",
+         "D=notes; cd $D; tee \"{repo}/notes/x CLAUDE.md\" < a",
+         "cd \"$PWD/notes\"; tee \"{repo}/notes/x CLAUDE.md\" < a",
+         "if cd notes; then tee \"{repo}/notes/x CLAUDE.md\" < a; fi",
+         "cd -P notes; tee \"{repo}/notes/x CLAUDE.md\" < a",
+         "if cd notes; then tee \"{repo}/notes/old AGENTS.md\" < a; fi",
+         "while cd notes; do tee \"{repo}/notes/x CLAUDE.md\" < a; break; done",
+         "{{ cd notes; tee \"{repo}/notes/x CLAUDE.md\" < a; }}",
+         "(cd notes; echo x > \"{repo}/notes/x CLAUDE.md\"; tee \"{repo}/notes/x CLAUDE.md\" < a)"]
+
 
 @pytest.mark.parametrize("line", PASS)
 def test_a_line_the_strict_reading_reads_whole_still_passes(box, here, line):  # noqa: F811
