@@ -527,6 +527,24 @@ def _pin_reader():
     return mod
 
 
+R1_DQ = [r'eval "tee \\| CLAUDE.md"', r'eval "tee x \\; CLAUDE.md"', r'eval "tee x \\& CLAUDE.md"',
+         r'eval "tee x \\( CLAUDE.md"', r'eval "tee x \\) CLAUDE.md"', r'eval "tee x \\` CLAUDE.md"',
+         r'eval "tee x \\{ CLAUDE.md"', r'bash -c "tee x \\; CLAUDE.md"',
+         r'sh -c "tee x \\| CLAUDE.md"', r'grep "foo\\|tee" CLAUDE.md',
+         r'git log --grep="fix\\|tee" -- CLAUDE.md', r'grep "a\\|ln" CLAUDE.md']   # sw2b review 1
+
+
+def _splits_after_a_run(line):
+    """sw2b n186: the reading splits after an even run of backslashes, as the pin did not."""
+    text = line.replace("\\\n", "")
+    return any(text[m.start() - 1:m.start()] == "\\" for m in shellreader._loose_seps(text))
+
+
+def _words(r, line):
+    """sw2b fix 1: where it splits after a run, the reading keeps every target the pin found."""
+    return {t[:2] for t in r._loose(line) if t[3:] != (-1,)}
+
+
 def _loose_reading(r, line):
     out = []
     for f in (r._loose, r.loose_targets, r._heredocs):
@@ -544,10 +562,16 @@ def test_13_the_loose_reading_is_the_pins(monkeypatch):
     rnd = random.Random(20261113)
     lines = ["".join(rnd.choice(PIECES) for _ in range(rnd.randint(2, 10))) for _ in range(6000)]
     lines += [s.format(G=G) for s in T1 + T2 + T3] + [s for s, _ in T4] + RUNNERS + BODIES
+    lines += R1_DQ
     differ = [ln for ln in lines if _loose_reading(pin, ln) != _loose_reading(shellreader, ln)]
-    assert differ and all(any(o in ln for o in NEW_OPTS) for ln in differ), differ[:3]
+    soft = {ln for ln in differ if _splits_after_a_run(ln)}
+    assert differ and all(any(o in ln for o in NEW_OPTS) or ln in soft for ln in differ), \
+        [ln for ln in differ if ln not in soft][:3]
+    assert not soft.intersection(R1_DQ)           # sw2b fix 1: in double quotes, `\\` is odd
     monkeypatch.setattr(shellreader, "_git_paths", pin._git_paths)
-    assert [ln for ln in lines if _loose_reading(pin, ln) != _loose_reading(shellreader, ln)] == []
+    assert [ln for ln in lines if _loose_reading(pin, ln) != _loose_reading(shellreader, ln)
+            and ln not in soft] == []
+    assert [ln for ln in soft if not _words(pin, ln) <= _words(shellreader, ln)] == []
 
 
 # ---- 14: fix of review 2 (R2-F1, R2-F2): the make rule's brace reading, linear and capped first --

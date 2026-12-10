@@ -33,7 +33,7 @@ strict reading stood in, and a gated one is denied with its own reason. So a lin
 reading cannot split, a `cd` it cannot resolve, and text that holds a write (a heredoc body, a
 quoted line, a commit message naming the file after a write word) are refused when the loose
 reading's word is gated; what passes is a target neither reading resolves, a gated file a
-command neither knows writes (`dd`, `ln`, `truncate`, a script, a name in a variable), and a
+command neither knows writes (`dd`, `truncate`, a script, a name in a variable), and a
 `cd` the strict reading wrongly follows on a plain line (`false && cd /tmp; ...`).
 
 R4: an exception lets the call through with one `open` line in the session's `guard.jsonl`;
@@ -151,16 +151,48 @@ def user_lines(env, cache: dict) -> list:
     return [os.path.normpath(_tilde(s, env)) for s in _user_raw(env, cache)]
 
 
-def _top(p: str, itself: bool = False) -> str | None:
-    """The nearest folder above `p` (or `p`, with `itself`) that holds a `.git`."""
+def _top(p: str, itself: bool = False, cache: dict | None = None) -> str | None:
+    """The nearest folder above `p` (or `p`, with `itself`) that holds a `.git`. n185: with
+    `cache`, each folder's answer is kept there, so one line's deep folders cost one look each."""
     d = p if itself else os.path.dirname(p)
+    memo = {} if cache is None else cache.setdefault(("_top",), {})
+    seen = []
     while True:
+        if d in memo:
+            top = memo[d]
+            break
+        seen.append(d)
         if os.path.lexists(os.path.join(d, ".git")):
-            return d
+            top = d
+            break
         up = os.path.dirname(d)
         if up == d:
-            return None
+            top = None
+            break
         d = up
+    for f in seen:
+        memo[f] = top
+    return top
+
+
+def _real(path: str, cache: dict) -> str:
+    """`os.path.realpath`, kept in `cache` (n185): below a folder that does not exist a path's
+    real path is its folder's and its name, so one line's deep folders cost one look each."""
+    p = os.path.abspath(path)
+    if p != path:                         # a relative or unnormalized spelling: read as is
+        return os.path.realpath(path)
+    memo = cache.setdefault(("_real",), {})
+    chain, q = [], p
+    while q not in memo:
+        up = os.path.dirname(q)
+        if up == q or os.path.lexists(up):
+            memo[q] = os.path.realpath(q)
+            break
+        chain.append(q)
+        q = up
+    for c in reversed(chain):
+        memo[c] = os.path.join(memo[os.path.dirname(c)], os.path.basename(c))
+    return memo[p]
 
 
 def _segments(name: list, pat: list) -> bool:
@@ -219,7 +251,7 @@ def folder_lists(p: str, env, cache: dict, fold: bool = False, itself: bool = Fa
     if not _in_home(p, homes, fold):
         return []
     start, vp = (p if itself else os.path.dirname(p)), p
-    top = _top(p, itself)
+    top = _top(p, itself, cache)
     if top is not None and _in_home(top, homes, fold):
         start = os.path.dirname(top)
         up = start
@@ -276,7 +308,7 @@ def _folder_list_of(path: str, env) -> str | None:
 
 
 def _gated_form(p: str, env, cache: dict, fold: bool) -> bool:
-    top = _top(p)
+    top = _top(p, cache=cache)
     if top is not None:
         rel = p[len(top):].lstrip("/")
         if _match(rel, REPO_LIST, fold) or any(_match(rel, pat, fold)
@@ -331,7 +363,7 @@ def gated(path: str, env, cache: dict | None = None) -> bool:
     """True for a file a list names, or a list file itself, by its absolute spelling or its
     real path; a spelling that differs only in case where the volume folds case."""
     cache = {} if cache is None else cache
-    forms = {os.path.abspath(path), os.path.realpath(path)}
+    forms = {os.path.abspath(path), _real(path, cache)}
     if any(_gated_form(p, env, cache, False) for p in forms):
         return True
     return any(_gated_form(p, env, cache, True) and _case_blind(p) for p in forms)
@@ -347,7 +379,7 @@ def _under(a: str, b: str, fold: bool) -> bool:
 def _removes_list(t: str, env, cache: dict) -> str | None:
     """The list file that removing or moving `t` takes away, if any: its checkout's list (`t`
     inside that checkout, never the checkout itself), or the user's."""
-    for p in {os.path.abspath(t), os.path.realpath(t)}:
+    for p in {os.path.abspath(t), _real(t, cache)}:
         for fold in (False, True):
             if fold and not _case_blind(p):
                 continue
@@ -385,7 +417,7 @@ def _folder_list_removed(p: str, env, fold: bool) -> str | None:
 
 # ---- R3, g3: the Bash line --------------------------------------------------------------
 
-_WRITE_WORD = re.compile(r">|\b(?:tee|sed|perl|cp|mv|install|python[0-9.]*|rm|unlink|git)\b")
+_WRITE_WORD = re.compile(r">|\b(?:tee|sed|perl|cp|mv|install|ln|python[0-9.]*|rm|unlink|git)\b")
 
 
 def _loose_gated(command: str, cwd, env, cache: dict, found: list, stood: set):
