@@ -1,0 +1,65 @@
+"""Row sw9a-session-hooks-s4: wish-list rows of `hooks.py`, `plug.py`, `gate.py` and
+`ledger.py`. n596: a prompt held back by posture off drops the cache line's state, as pacing
+off does. n597: a compaction drops the state even when the start raises, and a state that
+cannot be removed never raises out of the hook."""
+import json
+import os
+
+import pytest
+
+from claude_session import hooks
+from test_band import SID
+from test_ux14_cache_line import LINE_1H, _cache, _on
+
+
+def _state():
+    return hooks._session_dir(SID, os.environ, fallback=False) / hooks.CACHE_LINE
+
+
+def _resolved(session: dict) -> None:
+    f = hooks._session_dir(SID, os.environ) / "resolved.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"session": session}))
+
+
+# ---- n596 ---------------------------------------------------------------------------------
+
+def test_n596_posture_off_then_on_says_the_line_again(monkeypatch):
+    _on(monkeypatch)
+    assert _cache() == [LINE_1H]
+    assert _state().exists()
+    _resolved({"posture": "off", "pacing": {"enabled": True}})
+    assert _cache() == []                       # posture off: held back, and the state dropped
+    assert not _state().exists()
+    _resolved({"posture": "signal", "pacing": {"enabled": True}})
+    assert _cache() == [LINE_1H]                # back on: said again
+    assert _cache() == []
+
+
+# ---- n597 ---------------------------------------------------------------------------------
+
+def test_n597_a_start_that_raises_still_drops_the_state(monkeypatch):
+    _on(monkeypatch)
+    assert _cache() == [LINE_1H]
+    assert _state().exists()
+
+    def boom(payload, env):
+        raise RuntimeError("start failed")
+
+    monkeypatch.setattr(hooks, "_start_said", boom)
+    monkeypatch.setattr(hooks, "_left_line", lambda payload, env: None)
+    with pytest.raises(RuntimeError, match="start failed"):
+        hooks.session_start({"session_id": SID, "source": "compact"})
+    assert not _state().exists()
+
+
+def test_n597_a_compaction_meeting_an_unremovable_state_never_raises(monkeypatch):
+    _on(monkeypatch)
+    assert _cache() == [LINE_1H]
+    st = _state()
+    st.unlink()
+    st.mkdir()                                  # unlink() on a folder raises
+    (st / "x").write_text("x")
+    hooks.session_start({"session_id": SID, "source": "compact"})
+    hooks._cache_line_drop({"session_id": SID}, os.environ)
+    assert st.is_dir()
