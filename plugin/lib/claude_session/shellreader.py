@@ -31,7 +31,8 @@ def _tilde(word: str, env) -> str | None:
     return None if word.startswith("~") else word
 
 
-_HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([A-Za-z0-9_.-]+))")
+_HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|"
+                      r"\\?([A-Za-z0-9_.-][A-Za-z0-9_.#-]*))")    # n174: `<<EOF#c`, one word
 _PH = "__g3_heredoc_%d__"
 _PH_RE = re.compile(r"__g3_heredoc_(\d+)__\Z")
 _PUNCT = ";&|<>()\n"
@@ -64,6 +65,9 @@ _DECLARES = frozenset({"local", "declare", "typeset", "readonly", "export", "let
 _READS_INTO = frozenset({"read", "mapfile", "readarray", "unset", "for", "select", "getopts"})
 _NEST = 32                                 # g8a R6: substitutions nested, at most
 _CDS = frozenset({"cd", "pushd", "popd"})      # in backticks, no move of the line's folder
+_RUNNERS = frozenset({"sudo", "env", "exec", "nohup", "nice"})    # n180: a `cd` they run is
+                                          # a program's, in its own process: no move
+_MOVE_BOUND = 1 << 20                     # n183: stack entries a line's moves copy, at most
 _PY = re.compile(r"python[0-9.]*\Z")
 _SED_I = re.compile(r"-[nErsuz]*i|--in-place")
 _PERL_I = re.compile(r"-[pnlaws0]*i")
@@ -152,7 +156,8 @@ def _mask(text: str, bash3: bool = False, ticks: bool = True) -> str:
             elif opened[-1:] == ["${"] and (c == ")" or (c == "(" and prev[:1] != "$")):
                 c = _MASK[c]              # r2 F1, F4: a bare paren in `${` is a word's
             elif c == "(" or (c == "{" and prev == "$" and not (bash3 and "$(" in opened)):
-                opened.append("$" + c if prev[:1] == "$" else c)
+                opened.append("$" + c if prev[:1] == "$" else "w(" if c == "(" and prev in (
+                    "<", ">", "=") else c)    # n174: `<(`, `>(`, `a=(`: a word's, as `$(`
                 cases.append(0)
             elif c == "}" and opened[-1:] == ["${"]:
                 opened.pop()
@@ -165,7 +170,7 @@ def _mask(text: str, bash3: bool = False, ticks: bool = True) -> str:
                         out[-1] = _MASK[c]     # R8: one that closes nothing in a `${`'s tick
                 else:
                     cases.pop()
-                    start = opened.pop() != "$("
+                    start = opened.pop() not in ("$(", "w(")
                 cmd = start
             else:
                 if c == "`":                   # a command starts inside backticks
@@ -211,7 +216,7 @@ def _commands(text: str, bash3: bool = False, ticks: bool = True, ops: bool = Fa
     lex.whitespace_split = True
     words, outs, expect, before, ins = [], [], None, None, []
     wr, fd = [], None
-    cases: list = []                      # per open `case`: `head`, `pattern` or `body`
+    cases: list = []                      # per open `case`: `head`, `subject`, `pattern`, `body`
     ticks = 0                             # the real backticks read so far
     for tok in lex:
         if tok and set(tok) <= set(_PUNCT):
@@ -220,6 +225,9 @@ def _commands(text: str, bash3: bool = False, ticks: bool = True, ops: bool = Fa
                     fd = words.pop() if words and words[-1].isdigit() else None
                     expect = op                   # `2>`: the descriptor, not a word
                     continue
+                if op == "\n" and cases and cases[-1] == "head" and words[-2:-1] and (
+                        words[-2] == "case" or words[-2].endswith("`case")):
+                    cases[-1] = "subject"     # fix 1 F1: `case a` newline `in`: `in` to come
                 if words or outs:
                     yield (words, outs, before, ins, wr) if ops else (words, outs)
                 words, outs, expect, before, ins, wr = [], [], None, op, [], []
@@ -256,8 +264,9 @@ def _commands(text: str, bash3: bool = False, ticks: bool = True, ops: bool = Fa
         elif (not words and not outs and (tok == "esac" or raw.startswith("esac`"))
               and cases and cases[-1] != "head"):
             cases.pop()
-        elif tok == "in" and cases and cases[-1] == "head" and words[-2:-1] and (
-                words[-2] == "case" or words[-2].endswith("`case")):
+        elif tok == "in" and cases and (cases[-1] == "head" and words[-2:-1] and (
+                words[-2] == "case" or words[-2].endswith("`case")) or
+                cases[-1] == "subject" and not words and not outs):
             cases[-1] = "pattern"
         words.append(tok)
     if words or outs:
@@ -626,10 +635,24 @@ def _here_scan(text: str):
             out.append("$(")
             i, word = i + 2, True
             continue
+        elif c == "(" and word and text.startswith("((", i) and \
+                _arith_close(text, i + 2) is not None:    # n174 (n132): `((`, arithmetic
+            stack.append("m")
+            out.append("((")
+            i, word = i + 2, False
+            continue
+        elif text.startswith("$[", i) and "]" in text[i:]:    # n174 (n132): `$[`, arithmetic
+            j = text.index("]", i) + 1
+            out.append(text[i:j])
+            i, word = j, False
+            continue
         elif c == "(":
-            stack.append("p")
+            stack.append("w" if out and out[-1][-1:] in ("<", ">", "=") else "p")
         elif c == ")" and len(stack) > 1:
-            stack.pop()
+            if stack.pop() in "uw":       # n174: a `$(`'s, `<(`'s or `a=(`'s `)` ends no word
+                out.append(c)
+                i, word = i + 1, False
+                continue
         elif c == "<":
             m = _HEREDOC.match(text, i)
             if m:
@@ -1110,10 +1133,15 @@ def _walk(text: str, bodies: list, quoted: list, opers: list, st: list, fa: int,
         groups += words[:i].count("{") - (name == "}")
         pipe.append(" ".join(words + mine + strs))
         st0, fa0 = st, fa
-        if name in _CDS:                  # r1 R1: behind a reserved word a `cd` may not run, so
-            moved = [_move(name, [var(a) for a in args], s, env) for s in st]    # it adds a
-                                          # folder, replaces none; g8h2 R3: `cd $X` moves
-            st, fa = _states(st + moved, len(st) + fa) if lead else _states(moved, fa)
+        if name in _CDS and not _RUNNERS.intersection(words[:i]):    # n180: `env cd` moves none
+            cache["moved"] = cache.get("moved", 0) + sum(len(p) + 1 for _, p in st)
+            if cache["moved"] > _MOVE_BOUND:      # n183: each move copies and hashes each stack
+                raise _Bound(text[:80])
+            moved = [_move(name, [var(a) for a in args], s, env) for s in st]    # r1 R1: behind
+            maybe = lead or before in ("&&", "||")    # a reserved word, or n180 `&&` and `||`, a
+            st, fa = _states(st + moved, len(st) + fa) if maybe else _states(moved, fa)  # `cd`
+                                          # may not run: it adds a folder, replaces none;
+                                          # g8h2 R3: `cd $X` moves
         walked.update(ids)
         yield from under([t for k in ids for t in subs[k][1]], st0, fa0)
         for d in docs:
@@ -1222,6 +1250,7 @@ _LOOSE_REDIR = re.compile(r"(?<!\d)\d*(?:&>>|&>|>>|>\||>&|<<<|<<-?|<&|<>|>|<)[ \
 _LOOSE_COMMENT = re.compile(r"(?:^|[ \t])#")
 _LOOSE_SKIP = frozenset({"then", "do", "else", "elif", "if", "while", "until", "!", "eval"})
 _LOOSE_HARD = re.compile(r"[(){}`#\\]|<<|(?<![|&<>])[|&](?![|&>])")    # a `cd` past one: no move
+_JOIN_BOUND = 4097                        # n176: targets joined to a `cd` word, at most
 _LOOSE_COND = frozenset({"if", "then", "else", "elif", "while", "until", "do", "for", "select",
                          "case", "function", "!", "eval"})
 
@@ -1232,17 +1261,21 @@ def _clean(word: str) -> str:
 
 def _loose(text: str) -> list:
     """[(kind, word, the `cd` words before it, or None where the text before it is not plain,
-    its command's number)]: `loose_targets` with the folder moves a plain line makes (g6 R2)."""
+    its command's number)]: `loose_targets` with the folder moves a plain line makes (g6 R2).
+    n176: a target where the text is not plain follows, number -1, joined to each `cd` word
+    seen before it and to their chain, so a folder the strict reading missed is tried; at most
+    `_JOIN_BOUND` of them, past which the guard's own bound denies the line."""
     text = text.replace("\\\n", "")
     hard = _LOOSE_HARD.search(text)
     plain_to = hard.start() if hard else len(text)
-    found, cds, start, segs = [], [], 0, []
+    found, cds, start, segs, tried, dirs, chain = [], [], 0, [], {}, {}, ""
     for n, sep in enumerate([*_LOOSE_SEP.finditer(text), None]):
         segs += [n] * (len(found) - len(segs))
         end = sep.start() if sep else len(text)
         seg, plain = text[start:end], start <= plain_to
         start = sep.end() if sep else end
         moves = tuple(cds) if plain else None
+        had, seen = len(found), len(dirs)
         for m in _LOOSE_W.finditer(seg):
             w = _clean(m.group(1))
             if w:
@@ -1267,6 +1300,8 @@ def _loose(text: str) -> list:
         if name in ("cd", "pushd", "popd"):
             cds.append(args[0] if name != "popd" and len(args) == 1 else
                        "~" if name != "popd" and not args else None)
+            chain = "" if cds[-1] is None else os.path.join(chain, cds[-1])    # n176: `popd`
+            dirs.update(dict.fromkeys(filter(None, (cds[-1], chain))))    # starts it again
         elif name == "tee" or (name == "sed" and any(_SED_I.match(a) for a in args)) or \
                 (name == "perl" and any(_PERL_I.match(a) for a in args)):
             found += [("write", a, moves) for a in plain_args]
@@ -1288,12 +1323,25 @@ def _loose(text: str) -> list:
                 for d in reversed(chdirs):
                     p = os.path.join(d, p)
                 found.append(("remove", p, moves))
+        if moves is None and seen:
+            for k, w, _ in found[had:]:
+                tried[k, w] = max(tried.get((k, w), 0), seen)
     segs += [len(segs) and segs[-1] + 1] * (len(found) - len(segs))
-    return [(k, w, m, n) for (k, w, m), n in zip(found, segs)]
+    out = [(k, w, m, n) for (k, w, m), n in zip(found, segs)]
+    have, dirs, n = {(k, w) for k, w, _, _ in out}, list(dirs), 0
+    for (kind, word), seen in tried.items():    # n176, n181: each `cd` word and chain before it
+        for d in dirs[:seen] if not word.startswith(("/", "~")) else ():
+            if n >= _JOIN_BOUND:
+                return out
+            n += 1
+            if (kind, os.path.join(d, word)) not in have:
+                have.add((kind, os.path.join(d, word)))
+                out.append((kind, os.path.join(d, word), None, -1))
+    return out
 
 
 def loose_targets(text: str) -> list:
     """[(`write` or `remove`, word)]: every target a reading blind to quotes, comments and
     heredocs finds (g6 R1). Pure: no list, no folder, no file."""
-    return [(k, w) for k, w, _, _ in _loose(text)]
+    return [(k, w) for k, w, _, n in _loose(text) if n != -1]
 
