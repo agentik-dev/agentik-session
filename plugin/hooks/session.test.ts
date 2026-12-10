@@ -986,25 +986,23 @@ for (const [name, text] of SPEND_TORN) {
 
 // ---- Packet sd1-draft-hold: the box's draft (D1) and its restore at a successor's start (D3) ----
 const DRAFT_FILE = `${DIR}/draft.json`
-const DRAFT_HOLD = 4000                  // sw11b n635: session.ts's bound on one disk call
 const PREV_DRAFT = '/state/sessions/sess-0/draft.json'
 type Gate = { p: Promise<void>, go: () => void }
 const gate = (): Gate => { let go: () => void = () => {}; const p = new Promise<void>(r => { go = r }); return { p, go } }
 // The box's world: `log` is the disk's calls in the order they land; `clock` is the engine's
 // time, `nowGate` holds the next clock.now, `writeGate` the next write; `sleeps` are the
 // draft's own waits (a second or less), each let go by hand; `hangWrite` and `hangRemove`
-// stall the disk for good. sw11b: `holds` are the queue's bounds on one disk call (n635), let
-// go by hand as `sleeps`; `sid` and `dir` are what the next start reads (n636).
+// stall the disk for good. sw11b: `sid` and `dir` are what the next start reads (n636).
 type Box = { writes: any[], removes: string[], fills: any[], toasts: string[], log: string[],
              runs: string[][], clock: number, nowGate: Gate | null, writeGate: Gate | null,
              sleeps: Array<{ ms: number, go: () => void }>, hangWrite: boolean, hangRemove: boolean,
-             holds: Array<() => void>, sid: string, dir: string }
+             sid: string, dir: string }
 const draftWorld = async (t: any, on: any, opts: { draft?: string, files?: Record<string, string>,
                           failWrite?: boolean, failRemove?: boolean, box?: string, held?: string, there?: string[] } = {}): Promise<Box> => {
   mock.env(on, { AGENTIK_LEGACY_ABOVE_PROMPT: '1' })
   const w: Box = { writes: [], removes: [], fills: [], toasts: [], log: [], runs: [], clock: NOW,
                    nowGate: null, writeGate: null, sleeps: [], hangWrite: false, hangRemove: false,
-                   holds: [], sid: 'sess-1', dir: DIR }
+                   sid: 'sess-1', dir: DIR }
   const files = opts.files ?? {}
   on('session.start', ($: any, e: any) => e)
   on('session.id', () => ({ value: w.sid }))
@@ -1052,7 +1050,6 @@ const draftWorld = async (t: any, on: any, opts: { draft?: string, files?: Recor
     return { value: w.clock }
   })
   on('clock.sleep', ($: any, e: any) => new Promise<any>(r => {
-    if (e.ms === DRAFT_HOLD) { w.holds.push(() => r({ value: undefined })); return }
     if (!(e.ms <= 1000)) return          // the band's and admission's ticks: never
     w.sleeps.push({ ms: e.ms, go: () => r({ value: undefined }) })
   }))
@@ -1521,25 +1518,7 @@ test('AbovePrompt band stays silent when AGENTIK_LEGACY_ABOVE_PROMPT is not 1', 
   expect(JSON.stringify(tree)).not.toContain('session:')
 })
 
-// sw11b-session-lines: the queue's three wish-list rows (sd1's review 2, N1 to N3).
-test('sw11b n635: a write that never answers holds the queue for its bound, then the remove runs', async (t: any, on: any) => {
-  const w = await draftWorld(t, on)
-  w.hangWrite = true
-  await t.prompt.edit(type('', 'h'))
-  await settle()
-  await t.prompt.submit({ text: 'h', origin: { kind: 'composer' } })
-  await settle()
-  expect(w.removes).toEqual([])
-  w.holds.splice(0).forEach(go => go())  // the hung write's bound runs out
-  await settle()
-  expect(w.removes).toEqual([DRAFT_FILE])
-  w.hangWrite = false
-  w.clock = NOW + 5000
-  await t.prompt.edit(type('', 'n'))
-  await settle()
-  expect(w.log).toEqual([`remove ${DRAFT_FILE}`, 'write n'])
-})
-
+// sw11b-session-lines: the queue's wish-list rows n636 and n637 (sd1's review 2, N2 and N3).
 test("sw11b n636: a submit's remove queued before a new start lands in the old session's folder", async (t: any, on: any) => {
   const w = await draftWorld(t, on)
   const held = gate()
@@ -1616,39 +1595,6 @@ test("sw11b B1: an old session's trailing write after a new start: the new text 
   await settle()
   expect(w.writes.map((x: any) => [x.path, x.doc.text])).toEqual([
     [DRAFT_FILE, 'a1'], ['/state/sessions/sess-2/draft.json', 'b1'], ['/state/sessions/sess-2/draft.json', 'b12']])
-})
-
-// sw11b fix round, review 1's B2 (n635): a write that answers past its bound, after the remove
-// queued behind it has run, is removed again, so the sent text never stays on disk.
-test('sw11b B2: a write slower than the bound, then a submit: the sent text is removed after it lands', async (t: any, on: any) => {
-  const w = await draftWorld(t, on)
-  const slow = gate()
-  w.writeGate = slow                     // the disk answers this write late, but it answers
-  await t.prompt.edit(type('', 's'))
-  await settle()
-  await t.prompt.submit({ text: 's', origin: { kind: 'composer' } })
-  await settle()
-  w.holds.splice(0).forEach(go => go())  // the write's bound runs out: the remove runs
-  await settle()
-  expect(w.log).toEqual([`remove ${DRAFT_FILE}`])
-  slow.go()                              // the write lands after it
-  await settle()
-  w.holds.splice(0).forEach(go => go())
-  await settle()
-  expect(w.log).toEqual([`remove ${DRAFT_FILE}`, 'write s', `remove ${DRAFT_FILE}`])
-})
-
-test('sw11b B2: a late write with no remove behind it removes nothing', async (t: any, on: any) => {
-  const w = await draftWorld(t, on)
-  const slow = gate()
-  w.writeGate = slow
-  await t.prompt.edit(type('', 's'))
-  await settle()
-  w.holds.splice(0).forEach(go => go())
-  await settle()
-  slow.go()
-  await settle()
-  expect(w.log).toEqual(['write s'])
 })
 
 // sw11b fix round, review 1's B3 (n637): a clear overtaken while its own write waits on the

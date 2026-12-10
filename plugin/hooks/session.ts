@@ -686,10 +686,8 @@ const DRAFT = 'draft.json'
 const DRAFT_EVERY_MS = 1000
 const DRAFT_DAY_MS = 86400 * 1000
 export const DRAFT_RESTORED = 'session: your unsent prompt from the last sitting is back in the box'
-// sw11b: each disk call is raced against DRAFT_HOLD_MS, so one that never answers holds the
-// queue that long and no longer (n635); its folder is the one at the event, never the one at
-// its turn (n636); and a clear that a throttled keystroke superseded is written at once (n637).
-const DRAFT_HOLD_MS = 4000
+// sw11b: a disk call's folder is the one at the event, never the one at its turn (n636); and a
+// clear that a throttled keystroke superseded is written at once (n637).
 let draftAt = -Infinity  // the last write's time, ms
 let draftLen = 0         // and its length: an empty box writes only over text
 let draftSeq = 0         // the last box event's number; a disk call of an older one is a no-op
@@ -701,29 +699,10 @@ let draftMade = false    // the file this session wrote is private already (sinc
 let heldAt = ''          // the chain home's held.json, as `mod start` prints it in a chain
 let draftTries = 0
 let draftOwed = false    // a clear was superseded before its write: the next throttled edit writes it
-let draftRemoves = 0     // B2: the removes begun so far, and each folder's last one by that count
-const draftRemoved = new Map<string, number>()
 
-// One disk call on folder `at` after the ones before it; its fault is swallowed and never stops
-// the next, and one that has not answered in DRAFT_HOLD_MS no longer holds the next (n635).
-// Review 1's B2: such a call may still land later; when it settles after a remove of its folder
-// began behind it, that remove is queued again, so a late write never outlives a submit.
-function draftQueue($: EngineInterface, at: string, op: () => Promise<void>): void {
-  draftChain = draftChain.then(async () => {
-    const before = draftRemoves
-    const call = (async () => op())()
-    if (await within($, () => call, DRAFT_HOLD_MS) !== LATE) return
-    const again = (): void => {
-      if (at && (draftRemoved.get(at) ?? 0) > before) draftQueue($, at, () => draftRemove($, at))
-    }
-    void call.then(again, again)
-  }).then(() => {}, () => { /* the next event writes */ })
-}
-
-async function draftRemove($: EngineInterface, at: string): Promise<void> {
-  draftRemoves += 1
-  draftRemoved.set(at, draftRemoves)
-  await $.fs.remove(`${at}/${DRAFT}`)
+// One disk call after the ones before it; its fault is swallowed and never stops the next.
+function draftQueue(op: () => Promise<void>): void {
+  draftChain = draftChain.then(op).catch(() => { /* the next event writes */ })
 }
 
 async function draftWrite($: EngineInterface, seq: number, text: string, at: string): Promise<void> {
@@ -759,7 +738,7 @@ function draftSaw($: EngineInterface, text: unknown): void {
   const seq = ++draftSeq
   const at = dir
   draftNext = null
-  draftQueue($, at, async () => {
+  draftQueue(async () => {
     const owe = (): void => { if (text.length === 0 && draftLen > 0) draftOwed = true }
     if (seq !== draftSeq) return owe()
     if (text.length === 0 && draftLen === 0) return
@@ -776,7 +755,7 @@ function draftSaw($: EngineInterface, text: unknown): void {
       try { await $.clock.sleep(wait) } catch { /* the next edit writes */ } finally { draftFlushing = false }
       const last = draftNext
       draftNext = null
-      if (last !== null) draftQueue($, last.at, () => draftWrite($, last.seq, last.text, last.at))   // B1: its own folder
+      if (last !== null) draftQueue(() => draftWrite($, last.seq, last.text, last.at))   // B1: its own folder
     })()
   })
 }
@@ -786,14 +765,14 @@ function draftGone($: EngineInterface): void {
   draftSeq += 1
   draftNext = null
   const at = dir                            // n636: this session's file, whatever starts after
-  draftQueue($, at, async () => {
+  draftQueue(async () => {
     if (at === dir) {
       draftLen = 0
       draftAt = -Infinity
       draftMade = false
       draftOwed = false
     }
-    if (at) await draftRemove($, at)
+    if (at) await $.fs.remove(`${at}/${DRAFT}`)
   })
 }
 
