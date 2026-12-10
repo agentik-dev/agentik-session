@@ -1273,23 +1273,48 @@ def _run(text: str, i: int) -> int:
     return i - k
 
 
-_UNQUOTED = re.compile(r"(?:[^\\'\"#$]|\\[\s\S]|\$'(?:[^'\\]|\\[\s\S])*'?|'[^']*'?"
-                       r"|(?<![^\s;&|()<>])#[^\n]*|[#$])*")   # sw2b fix 1: up to a `"`
+_UNQUOTED = re.compile(r"(?:[^\\'\"#$]|\\[\s\S]|\$'(?:[^'\\]|\\[\s\S])*'?"
+                       r"|(?<![^\s;&|()<>])#[^\n]*|[#$])*")   # sw2b fix 2: up to a `"` or `'`
 _DQ_BODY = re.compile(r"(?:[^\"\\]|\\[\s\S])*")
+_TO_SHELL = re.compile(r"(?:^|[\s;&|(`'\"/$])(?:eval|trap|source|su|ssh|watch|xargs|parallel|"
+                       r"script|sh|bash|zsh|dash|ksh|fish|SHELL)(?=[\s;&|)`'\"]|\Z)")
 
 
-def _dq_spans(text: str) -> list:
-    r"""[(start, end)]: the double-quoted spans of the line's own layer (sw2b fix 1). A `\\`
-    escapes in and out of them; a single-quoted span, a `$'...'` and a comment hold no `"`;
-    a `$(` or a backtick inside one does not nest, so a span may be misread, and `_loose`
-    reads the text unsplit too wherever it splits after a run."""
-    spans, i = [], 0
+def _blank_bodies(text: str) -> str:
+    """The text with each heredoc body's characters blanked and its length kept (sw2b fix 2):
+    a quote in a body is no quoting of the line. The bodies are those `_heredocs` finds."""
+    if "<<" not in text:
+        return text
+    lines, i = text.split("\n"), 0
+    while i < len(lines):
+        pending = [(m.group(1) == "-", next(g for g in m.group(2, 3, 4) if g is not None))
+                   for m in _HEREDOC.finditer(lines[i])]
+        i += 1
+        for strip, delim in pending:
+            while i < len(lines):
+                line, i = lines[i], i + 1
+                if (line.lstrip("\t") if strip else line) == delim:
+                    break
+                lines[i - 1] = " " * len(line)
+    return "\n".join(lines)
+
+
+def _quote_spans(text: str) -> list:
+    r"""[(start, end, quote)]: the double- and single-quoted spans of the line's own layer
+    (sw2b fixes 1 and 2). A `\\` escapes in and out of a `"`; a `$'...'`, a comment and a
+    heredoc body hold no quote; a `$(` or a backtick inside one does not nest, so a span may
+    be misread, and `_loose` reads the text unsplit too wherever it splits after a run."""
+    text, spans, i = _blank_bodies(text), [], 0
     while True:
         i = _UNQUOTED.match(text, i).end()
-        if i >= len(text) or text[i] != '"':
+        if i >= len(text):
             return spans
-        e = _DQ_BODY.match(text, i + 1).end()
-        spans.append((i + 1, e))
+        if text[i] == "'":
+            e = text.find("'", i + 1)
+            e = len(text) if e < 0 else e
+        else:
+            e = _DQ_BODY.match(text, i + 1).end()
+        spans.append((i + 1, e, text[i]))
         i = e + 1
 
 
@@ -1307,10 +1332,10 @@ def _loose_seps(text: str) -> list:
         n = _run(text, i)
         if n > 1:                         # one backslash stays one in double quotes
             if spans is None:
-                spans = _dq_spans(text)
+                spans = _quote_spans(text)
             while k < len(spans) and spans[k][1] <= i:
                 k += 1
-            if k < len(spans) and spans[k][0] <= i:
+            if k < len(spans) and spans[k][0] <= i and spans[k][2] == '"':
                 n = n // 2 + n % 2
         if n % 2:
             continue

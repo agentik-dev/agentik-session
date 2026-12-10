@@ -261,3 +261,29 @@ def test_fix1_f3_an_option_that_takes_a_word_ends_the_group():
     assert _strict("cp -fSt a b") == ["/sw2b/r/b"]        # `-S t`: the suffix, no folder
     assert _strict("install -Dmt a b") == ["/sw2b/r/b"]     # `-m t`: the mode, no folder
     assert _strict("ln -sS .b a b") == ["/sw2b/r/b"]
+
+
+# ---- fix 2 (review 2): a heredoc body is no quoting; a single-quoted run splits for a shell ----
+
+def _nl(*lines):
+    return "\n".join(lines)
+
+
+R2_B1 = [_nl("cat <<E", 'say "hi', "E", r"eval 'echo \\; cp a CLAUDE.md'"),
+         _nl("cat <<E", '"', "E", r"eval 'echo \\| tee CLAUDE.md'"),
+         _nl("cat <<E", 'say "hi', "E", r"eval 'echo \\& cp a CLAUDE.md'")]
+R2_B2 = [_nl("cat <<'E' > /tmp/n", "it's", "E", r'grep "foo\\|tee" CLAUDE.md'),
+         _nl("cat <<E", "don't", "E", r'grep "a\\|tee" CLAUDE.md'),
+         _nl("cat <<E", 'say "hi', "E", r'grep "a\\|tee" CLAUDE.md')]
+
+
+@pytest.mark.parametrize("line", R2_B1, ids=[str(i) for i in range(len(R2_B1))])
+def test_fix2_b1_a_quote_in_a_heredoc_body_hides_no_split(line, gate):
+    assert "CLAUDE.md" in _loose(line)
+    assert (gate(line, "/sw2b/r", {C}) or (None,))[0] == C
+
+
+@pytest.mark.parametrize("line", R2_B2, ids=[str(i) for i in range(len(R2_B2))])
+def test_fix2_b2_a_quote_in_a_heredoc_body_opens_no_quoting(line, gate):
+    assert gate(line, "/sw2b/r", {C}) is None
+
