@@ -3251,11 +3251,12 @@ class _Parser(argparse.ArgumentParser):
     dropped and it reads as []: `_get_values` holds it.
     """
     _mixing = False
+    _given: list = []
 
     def error(self, message):
         _ux_term().refusal_card(
             label="usage",
-            state=_listed_choices(self, message.replace("\0", "")),
+            state=_listed_choices(self, _ambiguous_named(self._given, message.replace("\0", ""))),
         )
         raise SystemExit(2)
 
@@ -3278,6 +3279,8 @@ class _Parser(argparse.ArgumentParser):
         args = list(sys.argv[1:] if args is None else args)
         if self._subparsers is not None and args[:1] == ["--"]:
             args = args[1:]                 # before 3.12 the verb's choices refuse it
+        if not self._mixing:
+            self._given = list(args)        # n608: what `error` reads an abbreviation from
         loose = [a for a in self._get_positional_actions() if a.nargs in ("*", "?")]
         if self._mixing or not loose:
             return super().parse_known_args(args, namespace)
@@ -3290,6 +3293,24 @@ class _Parser(argparse.ArgumentParser):
         finally:
             self._mixing = False
         return namespace, [a.lstrip("\0") for a in extras]
+
+
+def _ambiguous_named(given, message):
+    """n608: 3.12.7's ambiguous-option error names the last argument (`true`) where the caller
+    gave an abbreviation (`--wa`); name the first word before `--` that is a prefix of every
+    option the message lists. Any other message is returned as it came."""
+    m = re.match(r"ambiguous option: (.*?) could match (--\S+(?:, --\S+)*)$", message)
+    if not m:
+        return message
+    cut = given.index("--") if "--" in given else len(given)
+    head = [w.split("=", 1)[0] for w in given[:cut]]
+    if m.group(1).split("=", 1)[0] in head:
+        return message                      # it names a word the caller gave
+    opts = m.group(2).split(", ")
+    for w in head:
+        if w.startswith("--") and len(w) > 2 and all(o.startswith(w) for o in opts):
+            return f"ambiguous option: {w} could match {m.group(2)}"
+    return message
 
 
 def _listed_choices(parser, message):
