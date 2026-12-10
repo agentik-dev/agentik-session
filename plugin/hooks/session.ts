@@ -701,11 +701,29 @@ let draftMade = false    // the file this session wrote is private already (sinc
 let heldAt = ''          // the chain home's held.json, as `mod start` prints it in a chain
 let draftTries = 0
 let draftOwed = false    // a clear was superseded before its write: the next throttled edit writes it
+let draftRemoves = 0     // B2: the removes begun so far, and each folder's last one by that count
+const draftRemoved = new Map<string, number>()
 
-// One disk call after the ones before it; its fault is swallowed and never stops the next, and
-// one that has not answered in DRAFT_HOLD_MS no longer holds the next (n635).
-function draftQueue($: EngineInterface, op: () => Promise<void>): void {
-  draftChain = draftChain.then(() => within($, op, DRAFT_HOLD_MS)).then(() => {}, () => { /* the next event writes */ })
+// One disk call on folder `at` after the ones before it; its fault is swallowed and never stops
+// the next, and one that has not answered in DRAFT_HOLD_MS no longer holds the next (n635).
+// Review 1's B2: such a call may still land later; when it settles after a remove of its folder
+// began behind it, that remove is queued again, so a late write never outlives a submit.
+function draftQueue($: EngineInterface, at: string, op: () => Promise<void>): void {
+  draftChain = draftChain.then(async () => {
+    const before = draftRemoves
+    const call = (async () => op())()
+    if (await within($, () => call, DRAFT_HOLD_MS) !== LATE) return
+    const again = (): void => {
+      if (at && (draftRemoved.get(at) ?? 0) > before) draftQueue($, at, () => draftRemove($, at))
+    }
+    void call.then(again, again)
+  }).then(() => {}, () => { /* the next event writes */ })
+}
+
+async function draftRemove($: EngineInterface, at: string): Promise<void> {
+  draftRemoves += 1
+  draftRemoved.set(at, draftRemoves)
+  await $.fs.remove(`${at}/${DRAFT}`)
 }
 
 async function draftWrite($: EngineInterface, seq: number, text: string, at: string): Promise<void> {
@@ -739,7 +757,7 @@ function draftSaw($: EngineInterface, text: unknown): void {
   const seq = ++draftSeq
   const at = dir
   draftNext = null
-  draftQueue($, async () => {
+  draftQueue($, at, async () => {
     const owe = (): void => { if (text.length === 0 && draftLen > 0) draftOwed = true }
     if (seq !== draftSeq) return owe()
     if (text.length === 0 && draftLen === 0) return
@@ -756,7 +774,7 @@ function draftSaw($: EngineInterface, text: unknown): void {
       try { await $.clock.sleep(wait) } catch { /* the next edit writes */ } finally { draftFlushing = false }
       const last = draftNext
       draftNext = null
-      if (last !== null) draftQueue($, () => draftWrite($, last.seq, last.text, last.at))   // B1: its own folder
+      if (last !== null) draftQueue($, last.at, () => draftWrite($, last.seq, last.text, last.at))   // B1: its own folder
     })()
   })
 }
@@ -766,14 +784,14 @@ function draftGone($: EngineInterface): void {
   draftSeq += 1
   draftNext = null
   const at = dir                            // n636: this session's file, whatever starts after
-  draftQueue($, async () => {
+  draftQueue($, at, async () => {
     if (at === dir) {
       draftLen = 0
       draftAt = -Infinity
       draftMade = false
       draftOwed = false
     }
-    if (at) await $.fs.remove(`${at}/${DRAFT}`)
+    if (at) await draftRemove($, at)
   })
 }
 

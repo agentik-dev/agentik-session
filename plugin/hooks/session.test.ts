@@ -1617,3 +1617,36 @@ test("sw11b B1: an old session's trailing write after a new start: the new text 
   expect(w.writes.map((x: any) => [x.path, x.doc.text])).toEqual([
     [DRAFT_FILE, 'a1'], ['/state/sessions/sess-2/draft.json', 'b1'], ['/state/sessions/sess-2/draft.json', 'b12']])
 })
+
+// sw11b fix round, review 1's B2 (n635): a write that answers past its bound, after the remove
+// queued behind it has run, is removed again, so the sent text never stays on disk.
+test('sw11b B2: a write slower than the bound, then a submit: the sent text is removed after it lands', async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  const slow = gate()
+  w.writeGate = slow                     // the disk answers this write late, but it answers
+  await t.prompt.edit(type('', 's'))
+  await settle()
+  await t.prompt.submit({ text: 's', origin: { kind: 'composer' } })
+  await settle()
+  w.holds.splice(0).forEach(go => go())  // the write's bound runs out: the remove runs
+  await settle()
+  expect(w.log).toEqual([`remove ${DRAFT_FILE}`])
+  slow.go()                              // the write lands after it
+  await settle()
+  w.holds.splice(0).forEach(go => go())
+  await settle()
+  expect(w.log).toEqual([`remove ${DRAFT_FILE}`, 'write s', `remove ${DRAFT_FILE}`])
+})
+
+test('sw11b B2: a late write with no remove behind it removes nothing', async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  const slow = gate()
+  w.writeGate = slow
+  await t.prompt.edit(type('', 's'))
+  await settle()
+  w.holds.splice(0).forEach(go => go())
+  await settle()
+  slow.go()
+  await settle()
+  expect(w.log).toEqual(['write s'])
+})
