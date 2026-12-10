@@ -8,6 +8,8 @@ from claude_session import doctor, models, resolver
 from claude_session.resolver import ResolveError, resolve
 
 SID = "test-session"
+# The one literal of the shipped `models:` table, kept on purpose: the expected values these
+# cases name, pinned to profiles.yaml by test_sw1_window_at_start's F2 test; other files read it.
 TABLE = {"fable": 1000000, "mythos": 1000000, "opus": 200000, "opus-1m": 1000000,
          "sonnet": 200000, "sonnet-1m": 1000000, "haiku": 200000, "haiku-1m": 1000000}
 K180 = {"context": 180000, "turns": 400}

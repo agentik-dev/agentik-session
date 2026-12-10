@@ -1094,6 +1094,8 @@ _SHELL_NAMES = frozenset({"sh", "bash", "zsh", "dash"})
 _PY_NAME = re.compile(r"python[0-9.]*\Z")
 _LAND_PUSH = frozenset({"--p", "--pu", "--pus", "--push"})    # what argparse takes, measured
 _LAND_TAKES = ("--session", "--wall", "--timeout")            # land's options with an operand
+# n607: land's and train's options with none, which a test holds as the parsers have them
+_LAND_FLAGS = ("--dry-run", "--fresh", "--help", "--in-job", "--install", "--push")
 _HOME = re.compile(r"\$(?:HOME(?![A-Za-z0-9_])|\{HOME\})")
 _BRACE_LIST = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
 # review 1 fix 1: a command word another command may run, by its base name (a python name too)
@@ -1259,7 +1261,10 @@ def _scan(text: str, i: int, stop: str, out: list) -> int:
 
 
 def _takes(w: str) -> bool:
-    return len(w) > 2 and "=" not in w and any(o.startswith(w) for o in _LAND_TAKES)
+    """Whether `w` is land's or train's option with an operand, or an abbreviation of one only
+    (n607: `_run_repo`'s rule; an abbreviation a flag shares is argparse's ambiguity)."""
+    named = [o for o in (*_LAND_TAKES, *_LAND_FLAGS) if o.startswith(w)]
+    return len(w) > 2 and "=" not in w and bool(named) and all(o in _LAND_TAKES for o in named)
 
 
 def _pushing_verb(words: list, veil: bool = True, split=None, seen=None, glob=None):
@@ -1358,6 +1363,39 @@ _GH_API_TAKES = ("-X", "--method", "-H", "--header", "-f", "--raw-field", "-F", 
                  "--cache")
 _GQL_MOVES = re.compile(r"(?<!\w)(?:mergePullRequest|mergeBranch|updateRefs?|createRef|deleteRef"
                         r"|createCommitOnBranch|enablePullRequestAutoMerge)(?!\w)")
+_GH_CUT = re.compile(r"[?#]")         # n614: Go's request drops a `#...` fragment as it sends
+_GQL_PATH = re.compile(r"(?:\A|/)graphql/?\Z")      # n612: `graphql`, `/graphql`, a URL
+# n611: the write verbs' options with a value, long and short, `-R`/`--repo` in both
+_GH_WRITE_TAKES = {
+    ("pr", "merge"): (("--body", "--subject", "--body-file", "--author-email",
+                       "--match-head-commit", "--repo"), "btFAR"),
+    ("repo", "sync"): (("--branch", "--source", "--repo"), "bsR")}
+# n613: a field flag glued to its value; a GraphQL variable a query declares (`$name:`)
+_GH_GLUED = ("--field=", "--raw-field=", "-F", "-f")
+_GQL_VAR = re.compile(r"\$([A-Za-z_]\w*)")
+# sw8 fix round B1: an operation's variable list, a declaration in it; what the shell fills
+_GQL_OP = re.compile(r"(?:query|mutation|subscription)(?:\s+[A-Za-z_]\w*)?\s*\(")
+_GQL_DECL = re.compile(r"\$([A-Za-z_]\w*)\s*:")
+_SH_KEEPS = re.compile(r"\s|\Z")        # hardening F1: any other `$` may be zsh's (`$=Q`, `$^Q`)
+
+
+def _gh_help(a: list, verb: list) -> bool:
+    """n611: whether a gh write verb asks for its help: a word `-h` or `--help` that is no
+    option's value (pflag takes `--body --help` as the body, and `-db -h` as `-d -b -h`)."""
+    longs, shorts = _GH_WRITE_TAKES[tuple(verb)]
+    i = 0
+    while i < len(a):
+        w = a[i]
+        if w in _HELP:
+            return True
+        if w in longs:
+            i += 1
+        elif w[:1] == "-" and w[1:2] not in ("-", ""):
+            k = next((j for j, ch in enumerate(w[1:], 1) if ch in shorts), None)
+            if k == len(w) - 1:
+                i += 1                      # the last letter takes the next word as its value
+        i += 1
+    return False
 
 
 def _gh_verb(a: list) -> list:
@@ -1373,22 +1411,23 @@ def _gh_verb(a: list) -> list:
     return out
 
 
-def _gh_push(c) -> bool:
+def _gh_push(c, ctx=None) -> bool:
     """n294: whether a command is gh writing a remote's branch: `gh pr merge`, `gh repo sync`,
     or `gh api` on a merge or ref path with a method other than GET, named (`-X`, `--method`)
     or implied by a field (`-f`, `--input`). Its folder is where it runs, as a push's."""
     if os.path.basename(c.name).lower() != "gh":
         return False
     a = c.args
-    if _gh_verb(a) in _GH_WRITES:
-        return not any(w in _HELP for w in a)   # fix 1 N1: a write verb's help is a read
+    verb = _gh_verb(a)
+    if verb in _GH_WRITES:
+        return not _gh_help(a, verb)            # fix 1 N1: a write verb's help is a read
     if a[:1] != ["api"]:
         return False
     end = next((w for i, w in enumerate(a[1:], 1)
                 if w[:1] != "-" and a[i - 1] not in _GH_API_TAKES), None)
-    if end == "graphql":
-        return _gql_moves(a)
-    paths = [w.split("?", 1)[0] for w in a[1:] if w[:1] != "-"]
+    if end is not None and _GQL_PATH.search(_GH_CUT.split(end, 1)[0]):
+        return _gql_moves(a, lambda: _gh_raw(c, ctx))       # n612: `/graphql`, a URL, as sent
+    paths = [_GH_CUT.split(w, 1)[0] for w in a[1:] if w[:1] != "-"]     # n614: `#` as `?`
     if not (any(_GH_API_PATH.search(w) for w in paths) or (end and _veiled(end))):
         return False                        # fix 1 F2: a veiled path is a write's unread target
     method = None
@@ -1404,12 +1443,140 @@ def _gh_push(c) -> bool:
     return any(w in _GH_FIELDS or w.startswith(_GH_FIELDS) for w in a[1:])
 
 
-def _gql_moves(a: list) -> bool:
+def _gql_moves(a: list, raw=lambda: None) -> bool:
     """Fix 1 F2: whether `gh api graphql` may merge or move a branch: a mutation that does, or a
-    query the guard cannot read (`--input`, `query=@file`, a value with no `{`); fails closed."""
-    if "--input" in a or any(_GQL_MOVES.search(w) for w in a):
+    query the guard cannot read (`--input`, `query=@file`, a value with no `{`); fails closed.
+    n613: `--input=`, a field flag glued to its value, and a `$` that is no variable the query
+    declares (the shell's, a substitution's) read as unread too. sw8 fix round B1: `raw` gives
+    the args as the line spells them (`_raw_args`), read only for a query with a `$`."""
+    if any(w == "--input" or w.startswith("--input=") or _GQL_MOVES.search(w) for w in a):
         return True
-    return any(w.startswith("query=") and (w[6:7] == "@" or "{" not in w) for w in a)
+    spelled = []
+    for i, w in enumerate(a):
+        v = next((w[len(p):] for p in _GH_GLUED if w.startswith(p)), w)
+        if not v.startswith("query="):
+            continue
+        if v[6:7] == "@" or "{" not in v or "`" in v:
+            return True
+        if "$" in v:
+            if not spelled:
+                spelled.append(raw())
+            if spelled[0] is None or _sh_fills(spelled[0][i]) or _gql_unread(v[6:]):
+                return True                 # fail closed: no spelling read, or the shell's `$`
+    return False
+
+
+def _gh_raw(c, ctx):
+    """sw8 fix round B1: `c`'s args as the line spells them, as `_raw_args` finds them, a value
+    compared with its backslashes dropped (the reader keeps `\\$` in double quotes, `_raw_word`
+    does not); None with no line, where none matches, or two spellings differ."""
+    tops = _raw_cmds(ctx.command or "") if ctx is not None else None
+    if tops is None or not c.args:
+        return None
+    cands = tops
+    if c.level:
+        cands = [d for cmd in tops for _r, v in cmd for d in (_raw_cmds(v) or [])]
+    n, got = len(c.args), set()
+    want = [w.replace("\\", "") for w in c.args]
+    for cmd in cands:
+        if (len(cmd) > n and [v.replace("\\", "") for _r, v in cmd[-n:]] == want
+                and posixpath.basename(cmd[-n - 1][1]) == c.name):
+            got.add(tuple(r for r, _v in cmd[-n:]))
+    return list(got.pop()) if len(got) == 1 else None
+
+
+def _sh_fills(raw: str) -> bool:
+    """sw8 fix round B1: whether a word as the line spells it holds a `$` or a backtick the shell
+    fills (bare or in double quotes, unescaped), or a `$'...'` or `$"..."` it reads. Hardening F1:
+    fails closed on zsh's forms (`$=Q`, `$~Q`, `$^Q`, `$+Q`, `$[...]`): only a `$` before a blank,
+    the word's end or, in double quotes, a quote stays a `$`."""
+    i, dq, n = 0, False, len(raw)
+    while i < n:
+        ch = raw[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "'" and not dq:
+            end = raw.find("'", i + 1)
+            if end < 0:
+                return True
+            i = end + 1
+            continue
+        if ch == '"':
+            dq = not dq
+        elif ch == "`" or (ch == "$" and not _SH_KEEPS.match(raw, i + 1)
+                           and not (dq and raw[i + 1] in "'\"")):
+            return True
+        i += 1
+    return False
+
+
+def _gql_unread(v: str) -> bool:
+    """n613: whether a query as gh gets it names a variable it does not declare. sw8 fix round
+    B1: strings and `#` comments are dropped first, a declaration counts only in an operation's
+    variable list (`query Q($n: Int)`), and a `$` before no name start is no variable; a string
+    left open reads as unread."""
+    s = _gql_strip(v)
+    if s is None:
+        return True
+    names = _gql_declared(s)
+    return names is None or any(n not in names for n in _GQL_VAR.findall(s))
+
+
+def _gql_strip(v: str):
+    """sw8 fix round B1: a query with each string (`"..."`, `\"\"\"...\"\"\"`) and `#` comment as a
+    blank; None for a string left open."""
+    out, i, n = [], 0, len(v)
+    while i < n:
+        ch = v[i]
+        if ch == "#":
+            end = v.find("\n", i)
+            i = n if end < 0 else end
+            out.append(" ")
+            continue
+        if ch == '"':
+            if v.startswith('"""', i):
+                end = v.find('"""', i + 3)
+                while end > 0 and v[end - 1] == "\\":
+                    end = v.find('"""', end + 1)
+                if end < 0:
+                    return None
+                i = end + 3
+            else:
+                j = i + 1
+                while j < n and v[j] not in '"\n':
+                    j += 2 if v[j] == "\\" else 1
+                if j >= n or v[j] != '"':
+                    return None
+                i = j + 1
+            out.append(" ")
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _gql_declared(s: str):
+    """sw8 fix round B1: the names an operation's variable list declares, at the document's top
+    level (no `{` open); None for a list left open."""
+    names, depth, i, n = set(), 0, 0, len(s)
+    while i < n:
+        ch = s[i]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+        elif depth == 0 and (i == 0 or not (s[i - 1].isalnum() or s[i - 1] in "_$")):
+            m = _GQL_OP.match(s, i)
+            if m:
+                end = s.find(")", m.end())
+                if end < 0:
+                    return None
+                names.update(_GQL_DECL.findall(s, m.end(), end))
+                i = end + 1
+                continue
+        i += 1
+    return names
 
 
 def _pathlike(w: str) -> bool:
@@ -1605,7 +1772,7 @@ def _pushes(c, k, ctx, cell, veil: bool = True, extra=()):
                 ctx.unread = seen[0]
             return got
         return None
-    if _gh_push(c):
+    if _gh_push(c, ctx):
         return _pushed(c, k, ctx, cell, [], extra)
     words = _tool_words(c, veil)
     ops = _pushing_verb(words, veil, lambda: c.level > 0 or _line_splits(ctx), seen,
@@ -1749,6 +1916,15 @@ _LOOSE_LAND = re.compile(r"(?<![\w-])gate\s+(?:-\S*\s+)*(?:land|train|batch-merg
 _GH_FLAG = r"(?:-\S*\s+(?:[^-\s]\S*\s+)?)*"         # fix 1 F1: gh's flags, a value each
 _LOOSE_GH = re.compile(_W + r"gh\s+" + _GH_FLAG + r"(?:pr\s+" + _GH_FLAG + r"merge|repo\s+"
                        + _GH_FLAG + r"sync)(?![\w-])")                            # n294
+# n615: `gh api` in unread text: a write (a method other than GET, or a field) on a merge, ref,
+# rename, contents or GraphQL path, each part found once after the tool's word; sw8 fix round
+# B2: a method the shell fills (`$m`, `${m}`, `"$m"`) is a write, as on the read path; hardening
+# F2: so is any method word not spelled `get` (`\$m`, a backtick, `$(...)`)
+_LOOSE_GH_API = re.compile(_W + r"gh\s+" + _GH_FLAG + r"api\s")
+_LOOSE_API_WRITE = re.compile(r"(?<![\w-])(?:(?:-X|--method)(?:\s+|=)?['\"]?"
+                              r"(?!(?i:get)(?!\w))[^\s'\"=]"
+                              r"|-[fF]|--(?:raw-)?field|--input)")
+_LOOSE_API_PATH = re.compile(r"merge|refs|rename|contents|graphql")
 _LOOSE_FLAG = re.compile(r"(?<=\s)--p(?:u(?:sh?)?)?(?=[\s'\"]|\Z)")
 _SEP = re.compile(r"[;&|\n]")
 
@@ -1765,6 +1941,9 @@ def _loose_push(text: str) -> bool:
         m = _LOOSE_GIT.search(seg)
         if (m and _LOOSE_GIT_PUSH.search(seg, m.end())) or _LOOSE_GH.search(seg):
             return True
+        m = _LOOSE_GH_API.search(seg)
+        if m and _LOOSE_API_WRITE.search(seg, m.end()) and _LOOSE_API_PATH.search(seg, m.end()):
+            return True                     # n615
         m = _LOOSE_TOOL.search(seg)
         if m is None:
             continue

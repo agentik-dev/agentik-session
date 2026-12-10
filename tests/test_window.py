@@ -20,6 +20,8 @@ from claude_session.yamlsubset import load as yaml_load
 ROOT = Path(__file__).resolve().parents[1]
 SID = "cli-sess-0000-1111-2222"
 OPUS = "claude-opus-5-5"
+# The shipped `models:` table, read, never copied (sw11d n642): a copy here would test another shape.
+SHIPPED = yaml_load((ROOT / "plugin" / "lib" / "claude_session" / "profiles.yaml").read_text())["models"]
 FOUR = ("window", "ceilings", "window_source", "limits_source")
 # sw1 W1: a role on 180k and 400k whose declared model has no marker, so a session that names
 # `claude-opus-5-5` starts on the table's 200k and the engine's measure moves it.
@@ -211,7 +213,7 @@ TORN = ['{"context": {"wind', "[1, 2]", '{"context": null}', '{"context": [1]}',
 def test_a4_garbage_reads_as_none(tmp_path, bad):
     (tmp_path / models.MEASURE).write_text(json.dumps({"context": {"window": bad}}))
     assert models.engine_window(tmp_path) is None
-    table = {"opus": 200000}
+    table = SHIPPED
     today = models.pick(table, None, OPUS)
     assert today == (200000, f"session:{OPUS}")
     assert models.pick(table, None, OPUS, engine=models.engine_window(tmp_path)) == today
@@ -233,7 +235,7 @@ def test_a4_no_file_reads_as_none(tmp_path):
 def test_a4_a_good_window_reads(tmp_path, v):
     (tmp_path / models.MEASURE).write_text(json.dumps({"context": {"window": v}}))
     assert models.engine_window(tmp_path) == v
-    assert models.pick({"opus": 200000}, OPUS, engine=v) == (v, f"engine:{v}")
+    assert models.pick(SHIPPED, OPUS, engine=v) == (v, f"engine:{v}")
 
 
 @pytest.mark.parametrize("bad", BAD, ids=repr)

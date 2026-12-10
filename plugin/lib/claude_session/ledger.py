@@ -132,6 +132,23 @@ def lines(state: Path) -> list[dict]:
     return out
 
 
+def _utc_day(v) -> str | None:
+    """The UTC day (YYYY-MM-DD) of an ISO time string, one with no offset read as UTC (the
+    writer stamps UTC); None for anything that does not parse (wish-list n595: a malformed
+    `ended` is outside every window, as a null one is; `--all` shows it)."""
+    if not isinstance(v, str):
+        return None
+    s = v.strip()
+    s = s[:-1] + "+00:00" if s[-1:] in ("Z", "z") else s
+    try:
+        t = datetime.fromisoformat(s)
+        if t.tzinfo is not None:
+            t = t.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        return None
+    return t.date().isoformat()
+
+
 def fold(rows: list[dict], since: str | None = None) -> tuple[list[dict], int]:
     """Packet S54 R4: (kept, folded). Each string `session`'s last row, in that row's place
     (a row without a string `session` is kept), then those ended on or after `since`
@@ -147,7 +164,7 @@ def fold(rows: list[dict], since: str | None = None) -> tuple[list[dict], int]:
         s = d.get("session")
         if isinstance(s, str) and last[s] != i:
             continue
-        if since and str(d.get("ended") or "")[:10] < since:
+        if since and (_utc_day(d.get("ended")) or "") < since:
             continue
         kept.append(d)
         if isinstance(s, str):

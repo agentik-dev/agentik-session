@@ -147,7 +147,37 @@ def dumps(d) -> str:
     return text
 
 
-# ---- describe --json (the contract's §3) ---------------------------------------------------
+def plain(text: str, stream=None) -> str:
+    """`text` for a plain print: as it is where the encoding of `stream` (stdout by default)
+    holds it; else (n512's plain forms, a non-UTF-8 locale and a path it cannot hold) each
+    character it cannot hold escaped (`\\u65e5`) and every other one kept, so the print ends
+    without a traceback."""
+    enc = getattr(sys.stdout if stream is None else stream, "encoding", None) or "utf-8"
+    try:
+        text.encode(enc)
+    except UnicodeEncodeError:
+        return text.encode(enc, "backslashreplace").decode(enc)
+    except LookupError:
+        return text.encode("ascii", "backslashreplace").decode("ascii")
+    return text
+
+
+class PlainOut:
+    """n512 (sw10a review 1 B1): a writer over `stream` that passes each text through `plain`,
+    for a callee that writes to a stream it is handed (`gates write`'s preview and its line)."""
+
+    def __init__(self, stream):
+        self._stream = stream
+
+    def write(self, text: str):
+        return self._stream.write(plain(text, self._stream))
+
+    def writelines(self, lines) -> None:
+        for line in lines:
+            self.write(line)
+
+
+# ---- describe --json (the contract's §3)---------------------------------------------------
 
 def describe(parser) -> dict:
     """R3: `parser` is the CLI's own; its first-level verbs in help's order. A verb help does
@@ -322,11 +352,13 @@ class _Files:
 
     def _house_rows(self, docs) -> list:
         """The shipped default, the user file's defaults, and a profile body (shipped or user)
-        stating keep; no repo, local, launch or overlay line sets it."""
+        stating keep; no repo, local, launch or overlay line sets it. A user line stating
+        nothing (null, `~`, bare) sets nothing, as the resolver reads it (wish-list n593)."""
         out = []
         for layer, doc, path, pre in docs:
             found, v = _get(doc, ("house_rules",))
-            if found and (layer in ("default", "user-defaults") or v == resolver.HOUSE_KEEP):
+            if found and (layer == "default" or v == resolver.HOUSE_KEEP
+                          or (layer == "user-defaults" and v in resolver.HOUSE_RULES)):
                 out.append(self._row(layer, v, path, pre + ("house_rules",)))
         return out
 

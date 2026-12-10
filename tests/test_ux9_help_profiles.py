@@ -13,9 +13,11 @@ from claude_session import cli
 
 HIDDEN = ("mod", "admission", "measure", "describe", "heavy")
 PACKET = re.compile(r"\bpacket [a-z0-9]")
-# Review 1 B2: an id with no word "packet", such as `(hw6 B1)`, inside parentheses; a
-# percentile such as `p50` is no id.
-BARE_ID = re.compile(r"\([^()]*?\b(?!p\d+\b)[A-Za-z]{1,4}\d+[a-z]?\b[^()]*\)")
+# Review 1 B2: an id with no word "packet", such as `hw6 B1`; n592 (review 2 N1, N2): read
+# anywhere in the text, not only inside parentheses, and a percentile such as `p50` or `P95`
+# and a known word with a digit (`sha256`, `utf8`, `ipv4`, ...) are no id.
+KNOWN_WORDS = r"(?i:sha\d+|utf\d+|ipv[46]|x86|md5|k8s|i18n|s3|h[23])"
+BARE_ID = re.compile(r"\b(?![pP]\d+[a-z]?\b)(?!" + KNOWN_WORDS + r"\b)[A-Za-z]{1,4}\d+[a-z]?\b")
 
 
 def _help(capsys, monkeypatch, *argv):
@@ -78,6 +80,18 @@ def test_r1_no_help_text_names_a_packet(capsys, monkeypatch):
 def test_r1_the_bare_id_pattern_reads_an_id_and_no_percentile():
     assert BARE_ID.search("the job's cores (hw6 B1); else") is not None
     assert BARE_ID.search("the waits (p50, p95) of the last day") is None
+
+
+@pytest.mark.parametrize("word", ["(sha256)", "(utf8)", "(UTF8)", "(ipv4)", "(x86)", "(md5)",
+                                  "(k8s)", "(i18n)", "(e.g. s3)", "(h2 and h3)", "(P95)",
+                                  "(p50s)"])
+def test_n592_the_bare_id_pattern_passes_a_known_word(word):
+    assert BARE_ID.search(word) is None, word
+
+
+@pytest.mark.parametrize("text", ["names hw6 B1 here", "a cut, hw6; then", "see sw3."])
+def test_n592_the_bare_id_pattern_reads_an_id_outside_parentheses(text):
+    assert BARE_ID.search(text) is not None, text
 
 
 def test_r1_describe_lists_no_hidden_verb_and_no_empty_summary(capsys):

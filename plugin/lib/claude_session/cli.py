@@ -466,9 +466,9 @@ def cmd_gates(args) -> int:
     """g2b: what the edit gates guard here; `gates write`, the lane's write of a gated file."""
     if getattr(args, "gates_verb", None) == "write":
         return instructionguard.gates_write(args.file, args.draft, args.expect, os.environ,
-                                            os.getcwd(), sys.stdout, sys.stderr)
+                                            os.getcwd(), plug.PlainOut(sys.stdout), sys.stderr)
     for line in instructionguard.listing(os.environ, os.getcwd()):
-        print(line)
+        print(plug.plain(line))          # n512: a path stdout cannot hold is escaped
     return 0
 
 
@@ -486,7 +486,8 @@ def cmd_guard(args) -> int:
             print(f"agentik-session: guard: {d['error']['message']}", file=sys.stderr)
         return 2
     d = guardread.read(folder, os.environ, sessionconfig.session_id())
-    print(plug.dumps(plug.envelope("guard", d)) if args.json else "\n".join(guardread.lines(d)))
+    print(plug.dumps(plug.envelope("guard", d)) if args.json
+          else plug.plain("\n".join(guardread.lines(d))))      # n512, the plain form
     return 0
 
 
@@ -1080,7 +1081,7 @@ def _charter_show(args) -> int:
     if args.json:
         print(plug.dumps(doc))
     else:
-        sys.stdout.write(charter.show_text(doc))
+        sys.stdout.write(plug.plain(charter.show_text(doc)))      # n512, the plain form
     return 0
 
 
@@ -2219,7 +2220,7 @@ def starter_lines(env) -> list:
             "written plan instead of compacting, run the first line below, or write the "
             "lines after it in the user file:",
             "  agentik session setup"]
-    if resolver.user_profile(env):                 # F1: a second `profile:` is a duplicate key
+    if resolver.user_profile_key(env):     # F1, n598: a second `profile:` is a duplicate key
         return head + [f"  {resolver._user_file(env)}: change the `profile:` line under its "
                        "`defaults:` to:",
                        f"    profile: {resolver.FULL_PROFILE}"]
@@ -3252,11 +3253,12 @@ class _Parser(argparse.ArgumentParser):
     dropped and it reads as []: `_get_values` holds it.
     """
     _mixing = False
+    _given: list = []
 
     def error(self, message):
         _ux_term().refusal_card(
             label="usage",
-            state=_listed_choices(self, message.replace("\0", "")),
+            state=_listed_choices(self, _ambiguous_named(self._given, message.replace("\0", ""))),
         )
         raise SystemExit(2)
 
@@ -3279,6 +3281,8 @@ class _Parser(argparse.ArgumentParser):
         args = list(sys.argv[1:] if args is None else args)
         if self._subparsers is not None and args[:1] == ["--"]:
             args = args[1:]                 # before 3.12 the verb's choices refuse it
+        if not self._mixing:
+            self._given = list(args)        # n608: what `error` reads an abbreviation from
         loose = [a for a in self._get_positional_actions() if a.nargs in ("*", "?")]
         if self._mixing or not loose:
             return super().parse_known_args(args, namespace)
@@ -3293,18 +3297,50 @@ class _Parser(argparse.ArgumentParser):
         return namespace, [a.lstrip("\0") for a in extras]
 
 
+def _ambiguous_named(given, message):
+    """n608: 3.12.7's ambiguous-option error names the last argument (`true`) where the caller
+    gave an abbreviation (`--wa`); name the first word before `--` that is a prefix of every
+    option the message lists. A message that names such a prefix before `--` already is
+    kept; one that names any other word, even a word the caller gave (`true` on a line with
+    no `--`, `--w` after `--`), is not. Any other message is returned as it came."""
+    m = re.match(r"ambiguous option: (.*?) could match (--\S+(?:, --\S+)*)$", message)
+    if not m:
+        return message
+    opts = m.group(2).split(", ")
+
+    def abbreviates(w):
+        return w.startswith("--") and len(w) > 2 and all(o.startswith(w) for o in opts)
+
+    cut = given.index("--") if "--" in given else len(given)
+    head = [w.split("=", 1)[0] for w in given[:cut]]
+    named = m.group(1).split("=", 1)[0]
+    if named in head and abbreviates(named):
+        return message                      # it names the abbreviation already
+    for w in head:
+        if abbreviates(w):
+            return f"ambiguous option: {w} could match {m.group(2)}"
+    return message
+
+
 def _listed_choices(parser, message):
     """ux9 review 1 N2: a verb typo's `choose from` names only the verbs help lists, so a
-    hidden one (`line wait`, `mod`) stays unnamed. Any other message is returned as it came."""
+    hidden one (`line wait`, `mod`) stays unnamed. Any other message is returned as it came.
+    n592: the list keeps the order of a `a|b|c` metavar, and 3.14's `suggest_on_error` (on by default
+    from 3.15) loses its `, maybe you meant '<w>'?` where `<w>` is not listed."""
     head, sep, tail = message.partition(" (choose from ")
     sub = parser._subparsers
     if not sep or "invalid choice" not in head or sub is None:
         return message
     act = sub._group_actions[0]
-    shown = [a.dest for a in act._choices_actions]
+    listed = {a.dest for a in act._choices_actions}
+    order = str(act.metavar or "").split("|")
+    shown = sorted((a.dest for a in act._choices_actions),
+                   key=lambda n: order.index(n) if n in order else len(order))
     named = re.findall(r"[\w-]+", tail)
     if not shown or not named or not set(named) <= set(act.choices):
         return message
+    head = re.sub(r", maybe you meant '([^']*)'\?",
+                  lambda m: m.group(0) if m.group(1) in listed else "", head)
     return f"{head}{sep}{', '.join(repr(n) for n in shown)})"
 
 
