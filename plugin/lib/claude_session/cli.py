@@ -18,13 +18,14 @@ import time
 from pathlib import Path
 
 from . import (admission, charter, doctor, gitinfo, harness, hooks, install, instructionguard,
-               launch, ledger, measure, meter, mod, plug, records, resolver, rules,
+               ledger, measure, meter, mod, plug, records, resolver, rules,
                sessionconfig, store, tiers)
 from . import state as statefile
 from . import SEMVER
 from .yamlsubset import dump
 from .sessionconfig import (IN_SESSION_EQUIVALENT, LAUNCH_ONLY, LIVE,
                             SETTABLE, SessionConfig)
+from agentik_runner import launch
 from agentik_term import term
 
 

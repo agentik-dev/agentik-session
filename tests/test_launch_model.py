@@ -150,7 +150,8 @@ def test_f_the_meter_keeps_the_1m_window_on_the_unmarked_transcript_model(world,
 def test_f1_a_nested_start_drops_the_inherited_model(monkeypatch, tmp_path):
     import io
     from contextlib import redirect_stderr, redirect_stdout
-    from claude_session import cli, launch
+    from agentik_runner import launch
+    from claude_session import cli
     calls = []
     monkeypatch.setattr(launch.shutil, "which", lambda n: str(tmp_path / n))
     monkeypatch.setattr(launch.os, "execvpe",
@@ -167,7 +168,7 @@ def test_f1_a_nested_start_drops_the_inherited_model(monkeypatch, tmp_path):
 
 
 def test_f1_a_config_cannot_set_the_model_variable(monkeypatch, tmp_path):
-    from claude_session import launch
+    from agentik_runner import launch
     from claude_session.sessionconfig import SessionConfig
     monkeypatch.setattr(launch.shutil, "which", lambda n: str(tmp_path / n))
     with pytest.raises(launch.LaunchError, match="CLAUDE_SESSION_MODEL"):
