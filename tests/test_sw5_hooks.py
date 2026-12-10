@@ -57,6 +57,48 @@ def call(command, agent=HELPER):
     return hooks.pre_tool_use(p, _env())
 
 
+# ---- n428: the frames of `_unquoted` -------------------------------------------------------
+
+N428 = [
+    # hw2 review 2 F1: a backtick in a `$(` frame, a `$(` in a backtick frame, in double quotes
+    'echo "$(echo `until agentik session gate status | grep -q done; do sleep 5; done`)"',
+    'out="`x=$(until agentik session gate status | grep -q done; do sleep 5; done)`"',
+    'x="`echo $(while :; do sleep 5; done)`"',
+    # hw2 review 2 F2: a `case` pattern's `)` in the frame
+    'x="$(case a in a) echo;; esac; while :; do sleep 5; done)"',
+    'out="$(case $x in a) echo a;; esac; until test -f /tmp/d; do sleep 5; done)"',
+    'x="$(case a in (a) echo;; esac; while :; do sleep 5; done)"',
+    # hw2 review 3 N1: a `#` glued to a nested substitution's end is no comment
+    'echo "$(echo $(x)#; while :; do sleep 5; done)"',
+    'echo "$(echo `x`#; while :; do sleep 5; done)"',
+]
+
+
+@pytest.mark.parametrize("command", N428)
+def test_n428_loop_in_quoted_frame_refused(command):
+    _session()
+    assert call(command) == denied(LOOP)
+
+
+N428_PASSED = [
+    # a comment in a substitution's text still reads as none (hw2 build 3, S1)
+    'msg="$(\n  # for the record\n  git log -1 --format=%s\n)"; sleep 2',
+    'x="$(echo x # while sleep\n)"; sleep 2',
+    'x="$(echo `echo a` # while\n)"; sleep 2',
+    # a case whose pattern's `)` sits before quoted text, with no loop
+    'x="$(case a in a) echo "while";; esac)"; sleep 2',
+    # the frame closes where the shell closes it
+    'x="$(echo a)" ; echo "for"; sleep 2',
+    'x="`echo a`"; echo "while"; sleep 2',
+]
+
+
+@pytest.mark.parametrize("command", N428_PASSED)
+def test_n428_no_loop_passes(command):
+    _session()
+    assert "permissionDecision" not in json.dumps(call(command))
+
+
 # ---- n506: a helper's Bash with no dict for its input -------------------------------------
 
 REVIEWER = "session:security-reviewer"

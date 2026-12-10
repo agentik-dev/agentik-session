@@ -1028,6 +1028,7 @@ _PAREN_OPEN = ("(", shellreader._MASK["("])     # a paren as written, and as the
 _PAREN_SHUT = (")", shellreader._MASK[")"])
 _TICKS = ("`", shellreader._MASK["`"])
 _BREAKS = " \t\n;&|<>" + "".join(_PAREN_OPEN + _PAREN_SHUT + _TICKS)    # a word starts after one
+_KEYWORD = re.compile("(?:[a-z]+|!|\\{)(?=[" + re.escape(_BREAKS) + "]|\\Z)")   # n428: as _KEY
 
 
 def _masked(text: str) -> str:
@@ -1040,13 +1041,18 @@ def _unquoted(text: str) -> str:
     into one `_`, so no word in quotes is read. Build 2, R1: the text of a `$(...)` or of
     backticks inside double quotes is kept and read afresh, its own quotes blanked in turn.
     Build 3, S1: in that text a comment, a `#` at a word's start, is dropped up to its newline,
-    in backticks up to a backtick, as the mask drops one outside quotes."""
+    in backticks up to a backtick, as the mask drops one outside quotes.
+    n428: in a substitution's text a `$(` opens a `$(` frame and, in a `$(` frame, a backtick
+    opens a backtick frame; a `$(` frame counts its `case`s at a command's start, as the mask
+    does, so a pattern's `)` closes nothing; a substitution's closing mark is no break, so a
+    `#` glued to it starts no comment."""
     masked = _masked(text)
-    out, i, n, start = [], 0, len(masked), False
-    stack = []      # the open frames: a quote, or inside double quotes "`" or [depth] for `$(`
-    while i < n:
+    out, i, n, start, cmd = [], 0, len(masked), False, False
+    stack = []      # the open frames: a quote, or inside double quotes "`" or [depth, cases]
+    while i < n:    # for `$(`; `cmd`: at a command's start, where `case` and `esac` count
         c = masked[i]
         top = stack[-1] if stack else None
+        sub = top == "`" or isinstance(top, list)
         if top == "'":
             if c == "'":
                 stack.pop()
@@ -1059,23 +1065,36 @@ def _unquoted(text: str) -> str:
             if c == '"':
                 stack.pop()
             elif c == "$" and masked[i + 1:i + 2] in _PAREN_OPEN:
-                stack.append([0])
+                stack.append([0, 0])
                 out.append(" ")
-                i, start = i + 1, True
+                i, start, cmd = i + 1, True, True
             elif c in _TICKS:
                 stack.append("`")
                 out.append(" ")
-                start = True
+                start = cmd = True
             i += 1
             continue
         if c == "\\":                   # a line's own text, or a substitution's in quotes
             out.append("_")
-            i, start = i + 2, False
+            i, cmd, start = i + 2, cmd and not start, False
             continue
-        if c == "#" and start and (top == "`" or isinstance(top, list)):
+        if c == "#" and start and sub:
             while i < n and masked[i] != "\n" and not (top == "`" and masked[i] in _TICKS):
                 i += 1
             continue
+        if sub and c == "$" and masked[i + 1:i + 2] in _PAREN_OPEN:     # n428: in any frame
+            stack.append([0, 0])
+            out.append("  ")
+            i, start, cmd = i + 2, True, True
+            continue
+        if start and c not in _BREAKS:              # a word starts
+            m = _KEYWORD.match(masked, i) if cmd else None
+            w = m.group() if m else ""
+            if isinstance(top, list):
+                top[1] += (w == "case") - (w == "esac" and top[1] > 0)
+            cmd = w in shellreader._LEAD
+        elif c in ";&|\n" or c in _PAREN_OPEN:
+            cmd = True
         start = c in _BREAKS
         if c in "'\"":
             stack.append(c)
@@ -1083,11 +1102,21 @@ def _unquoted(text: str) -> str:
         elif top == "`" and c in _TICKS:
             stack.pop()
             out.append(" ")
+            start = cmd = False                     # n428: a closing mark is no break
+        elif isinstance(top, list) and c in _TICKS:     # n428: a backtick in a `$(` frame
+            stack.append("`")
+            out.append(" ")
+            cmd = True
         elif isinstance(top, list) and (c in _PAREN_OPEN or c in _PAREN_SHUT):
-            if c in _PAREN_SHUT and not top[0]:
-                stack.pop()
+            if c in _PAREN_OPEN:
+                top[0] += 1
+            elif top[0]:
+                top[0] -= 1
+            elif top[1]:                            # n428: a `case` pattern's `)`
+                cmd = True
             else:
-                top[0] += 1 if c in _PAREN_OPEN else -1
+                stack.pop()
+                start = cmd = False                 # n428: a closing mark is no break
             out.append(" ")
         else:
             out.append(c)
