@@ -209,8 +209,11 @@ def _module_lines():
 
 # sd1-draft-hold: the module's one other write is draft.json, in the session's own folder
 # (`dir`, the folder `mod start` prints); a test file's `on('fs.write', ...)` is the harness's
-# stand-in for the engine, never a write.
-DRAFT_WRITE = "$.fs.write(`${dir}/${DRAFT}`,"
+# stand-in for the engine, never a write. sw11b n636: the write's folder is `at`, the `dir`
+# captured when its op is queued (`const at = dir` in draftSaw and draftGone, carried through
+# draftNext.at into draftWrite), so every `const at =` in a draft function reads `const at = dir`.
+DRAFT_WRITE = "$.fs.write(`${at}/${DRAFT}`,"
+DRAFT_FN = re.compile(r"^(?:async )?function draft\w+\(.*?^}$", re.M | re.S)
 
 
 def test_criterion_2_the_module_writes_nothing_but_a_pref_key_and_its_draft():
@@ -219,6 +222,11 @@ def test_criterion_2_the_module_writes_nothing_but_a_pref_key_and_its_draft():
                  if f.endswith(".test.ts") and ln.strip().startswith("on('fs.write',")]
     drafts = [(f, ln) for f, ln in hits if f == "session.ts" and DRAFT_WRITE in ln]
     assert len(drafts) == 1, drafts
+    fns = DRAFT_FN.findall((HOOKS_DIR / "session.ts").read_text())
+    assert any(DRAFT_WRITE in fn for fn in fns), "the draft write is outside a draft function"
+    ats = [ln.split("//")[0].strip() for fn in fns for ln in fn.splitlines()
+           if re.match(r"\s*const at\b", ln)]
+    assert len(ats) >= 2 and set(ats) == {"const at = dir"}, ats
     assert re.search(r"^const DRAFT = 'draft\.json'$", (HOOKS_DIR / "session.ts").read_text(), re.M)
     rest = [h for h in hits if h not in stand_ins and h not in drafts]
     assert all("pref." in ln for _, ln in rest), rest
