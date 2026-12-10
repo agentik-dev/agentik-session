@@ -44,32 +44,15 @@ import time
 import uuid
 from pathlib import Path
 
-try:
-    import termios
-except ImportError:                                     # pragma: no cover  (not POSIX)
-    termios = None
-
 from . import charter, gate, harness, hooks, ledger, meter, models, resolver, store
 from . import state as statefile
 from agentik_runner import launch
+from agentik_runner import process
+from agentik_runner.claude_args import (ALLOWED, FORBIDDEN, _BARE, _COMPACT, _EVERY,
+                                        _LISTS, _LOOP, _MINUTES, _PRINT, _scan,
+                                        long_loop, options, prints, prompt_gap)
+from agentik_runner.process import _lstart, _status, on_tty, termios
 
-# §3.1's allowlist; a refused flag is named, and adding one is a one-line change.
-ALLOWED = frozenset({
-    "--model", "--effort", "--fallback-model", "--permission-mode", "--tools",
-    "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools",
-    "--add-dir", "--plugin-dir", "--settings", "--setting-sources", "--mcp-config",
-    "--strict-mcp-config", "--append-system-prompt", "--system-prompt-snapshot", "--name",
-    "--verbose"})
-# The family that resumes, forks, detaches or prints: never on the allowlist.
-FORBIDDEN = ("-p", "--print", "-c", "--continue", "-r", "--resume", "--fork-session",
-             "--session-id", "--from-pr", "--teleport", "--bg", "--background", "--tmux",
-             "-w")
-# What claude reads after each allowlisted option (its 2.1.300 definitions): nothing
-# after a bare one; every following non-option argument after a list (`<x...>`)
-# written apart; one value after the rest (`--system-prompt-snapshot <on|off>` too).
-_BARE = frozenset({"--strict-mcp-config", "--verbose"})
-_LISTS = frozenset({"--tools", "--allowedTools", "--allowed-tools", "--disallowedTools",
-                    "--disallowed-tools", "--add-dir", "--mcp-config"})
 DEFAULTS = {"cap": 40, "floor": 600, "settle": 60}
 HOLD_MAX = "hold_max"                # nw6b H1: the held respawn's ceiling, run_guards' fourth key
 LAUNCHER_GUARDS = "guards.json"      # nw6b H4: the launcher's resolved settle and hold_max
@@ -95,9 +78,6 @@ STALE_CALL = 1200
 # stamp of the hooks', which write time.time(). Any other call file is aged from first sight.
 AT_FLOOR = 1e9
 _GUARD_SESSION = "respawn-chain"     # the id the guards resolve under; no overlay is read
-_LOOP = re.compile(r"^/loop\s+(\d+)\s*([smhd])(?![A-Za-z])")
-_EVERY = re.compile(r"\bevery\s+(\d+)\s*([smhd])[a-z]*\s*$", re.I)   # `/loop <p> every 2h`
-_MINUTES = {"s": 1 / 60, "m": 1, "h": 60, "d": 1440}
 # Packet R2: the reconciler's pass at a respawn close is cut at this many seconds, the
 # launcher's own `kill_grace`, so a successor never waits on it longer.
 RECONCILE_WAIT = 30
@@ -105,13 +85,6 @@ RECONCILE_WAIT = 30
 # Ctrl-C, SIGTERM or STOP file ends the pass's process within a second.
 RECONCILE_POLL = 0.2
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")    # C0, DEL and C1: never to the owner's tty
-_PRINT = re.compile(r"-c*p")
-_COMPACT = re.compile(r"(?:^|\s)/compact(?:\s|$)")     # the command, never a path's part
-
-
-def on_tty() -> bool:
-    """stdin and stdout are a terminal (§3.1's first refusal)."""
-    return os.isatty(0) and os.isatty(1)
 
 
 def refusal(args, env, where=True) -> str | None:
@@ -259,73 +232,6 @@ def carry(args, read, table) -> tuple[list, str | None, str | None]:
     return out, value, start
 
 
-def long_loop(args) -> float | None:
-    """The minutes of a last positional `/loop` of 60 minutes or more, else None
-    (packet S20 ruling 6: its question waits at every start)."""
-    if not args or str(args[-1]).startswith("-"):
-        return None
-    last = str(args[-1])
-    m = _LOOP.match(last) or (_EVERY.search(last) if last.startswith("/loop") else None)
-    if not m:
-        return None
-    minutes = int(m.group(1)) * _MINUTES[m.group(2).lower()]
-    return minutes if minutes >= 60 else None
-
-
-def _scan(args):
-    """The one scan of claude's arguments: each with its part and its option. An "option",
-    the "value" it takes, one "more" value of a list option written apart, or a positional
-    "word", which has no option. An option off the allowlist is read as taking a value."""
-    flag, takes, lst = None, False, False
-    for a in map(str, args):
-        if takes:
-            takes = False
-            yield a, "value", flag
-        elif a.startswith("-"):
-            flag, bare = a.split("=", 1)[0], "=" in a
-            takes = not bare and flag not in _BARE
-            lst = not bare and flag in _LISTS
-            yield a, "option", flag
-        elif lst:
-            yield a, "more", flag
-        else:
-            yield a, "word", None
-
-
-def prompt_gap(args) -> str | None:
-    """None when claude's arguments carry a positional first prompt (S31: a chain without
-    one restarts into an idle session); else "", or the list option that reads the would-be
-    prompt as one more of its values. An option's value is never a prompt: one argument
-    after a valued option, and every non-option argument after a list written apart."""
-    gap = ""
-    for _, part, flag in _scan(args):
-        if part == "word":
-            return None
-        if part == "more":
-            gap = flag
-    return gap
-
-
-def options(args) -> list:
-    """claude's arguments less their positional words: what a restart of `start` keeps of
-    the person's (packet rs2-start-launcher R2). No list option is open where a word
-    stands, so none reads more once the words are out."""
-    return [a for a, part, _ in _scan(args) if part != "word"]
-
-
-def prints(args) -> bool:
-    """claude's arguments ask for print mode: `--print`, or `-p`, alone or after `-c` in one
-    word (`-cp`). The value of an option on the allowlist is not read, nor is anything after
-    `--` (n520); any other option may take no value, so what follows it is."""
-    for a, part, flag in _scan(args):
-        if part == "option" or (part == "value" and flag not in ALLOWED):
-            if a == "--":
-                return False
-            if a == "--print" or _PRINT.match(a):
-                return True
-    return False
-
-
 def reconcile_argv() -> list:
     """The close's pass (packet R2): this interpreter and this tree's launcher, as
     `gate.spawn_serve` runs its runner, then the verb with no `--force`."""
@@ -379,18 +285,6 @@ def proc_started(pid) -> float | None:
     if pid not in memo:
         memo[pid] = _lstart(pid)
     return memo[pid]
-
-
-def _lstart(pid: int) -> float | None:
-    try:
-        r = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True,
-                           text=True, timeout=5, env={**os.environ, "LC_ALL": "C"})
-        text = " ".join(r.stdout.split())
-        if r.returncode != 0 or not text:
-            return None
-        return time.mktime(time.strptime(text, "%a %b %d %H:%M:%S %Y"))
-    except (OSError, ValueError, OverflowError, subprocess.SubprocessError):
-        return None
 
 
 def launcher_alive(pid, started) -> bool:
@@ -1095,69 +989,15 @@ def _opened(at, now: float) -> bool:
     return _num(at) and AT_FLOOR <= at <= now
 
 
-def _status(rc: int) -> int:
-    """A child's status as a shell reports it: a signal N is 128+N (ruling 8)."""
-    return 128 - rc if rc < 0 else rc
-
-
-class Effects:
-    """Everything the launcher does to the world, behind one seam (packet S20 ruling 1):
-    the clock, the child, the signals it sends, the terminal, its lines and the ledger."""
-
-    def now(self) -> float:
-        return time.time()
-
-    def monotonic(self) -> float:
-        """A clock that does not go back: a call file's first sight (u1's fold)."""
-        return time.monotonic()
-
-    def sleep(self, seconds: float) -> None:
-        time.sleep(seconds)
-
-    def uuid(self) -> str:
-        return str(uuid.uuid4())
-
-    def environ(self) -> dict:
-        return dict(os.environ)
-
-    def spawn(self, argv, env):
-        # §3.7: the launcher's own process group and fds 0 to 2; no setsid, no pty.
-        return subprocess.Popen(list(argv), env=env)
-
-    def wait(self, proc, timeout: float) -> int | None:
-        try:
-            return proc.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            return None
-
-    def send(self, proc, sig: int) -> None:
-        try:
-            os.kill(proc.pid, sig)
-        except ProcessLookupError:
-            pass
+class Effects(process.ProcessEffects):
+    """The launcher's seam (packet S20 ruling 1): `ProcessEffects`' clock, child,
+    signals, terminal and lines, and here the gate's runner and the ledger."""
 
     def gate_start(self, state: Path) -> None:
         """nw2 R4: the gate's runner, as `gate status` starts it, where the queue holds an
         entry, so a job whose runner died is run or closed with 125 between two sittings."""
         if gate.entries(state):
             gate.spawn_serve(state)
-
-    def say(self, line: str) -> None:
-        print(line, file=sys.stderr, flush=True)
-
-    def tty_save(self):
-        try:
-            return termios.tcgetattr(0) if termios else None
-        except (OSError, termios.error):
-            return None
-
-    def tty_restore(self, attrs) -> None:
-        if attrs is None:
-            return
-        try:
-            termios.tcsetattr(0, termios.TCSADRAIN, attrs)
-        except (OSError, termios.error):
-            pass
 
     def append(self, state: Path, entry: dict) -> Path:
         return ledger.append_chain(state, entry)
