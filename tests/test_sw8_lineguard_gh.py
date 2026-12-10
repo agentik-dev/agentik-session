@@ -232,3 +232,23 @@ def test_n613_a_dollar_before_a_blank_or_the_quote_stays_a_dollar(box):
     line = 'gh api graphql -f query="query { search(query: \\"cost $ 5\\", type: ISSUE) { a } }$"'
     assert _run(box, line)[0] is None
 
+
+# ---- hardening round F2 (n615): a method `eval` fills from `\$m`, a backtick or `$(...)` ----
+
+N615_EVAL_FILLED = ["eval 'gh api -X `echo PUT` repos/o/r/pulls/3/merge'",
+                    'eval "gh api -X \\$m repos/o/r/pulls/3/merge"',
+                    "eval 'gh api -X $(echo PUT) repos/o/r/pulls/3/merge'",
+                    "eval 'gh api --method=`echo PUT` repos/o/r/pulls/3/merge'",
+                    'eval "gh api -X \\"\\$m\\" repos/o/r/pulls/3/merge"']
+
+
+@pytest.mark.parametrize("line", N615_EVAL_FILLED)
+def test_n615_eval_with_a_method_eval_fills_is_refused(box, line):
+    _refused(box, line)
+
+
+@pytest.mark.parametrize("line", ["eval 'gh api -X GET repos/o/r/pulls/3/merge'",
+                                  "eval 'gh api -X \"GET\" repos/o/r/pulls/3/merge'",
+                                  "eval \"gh api --method='get' repos/o/r/pulls/3/merge\""])
+def test_n615_eval_with_get_still_passes(box, line):
+    assert _run(box, line)[0] is None, line
