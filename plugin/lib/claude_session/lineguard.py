@@ -1368,6 +1368,10 @@ _GH_WRITE_TAKES = {
 # n613: a field flag glued to its value; a GraphQL variable a query declares (`$name:`)
 _GH_GLUED = ("--field=", "--raw-field=", "-F", "-f")
 _GQL_VAR = re.compile(r"\$([A-Za-z_]\w*)")
+# sw8 fix round B1: an operation's variable list, a declaration in it; what the shell fills
+_GQL_OP = re.compile(r"(?:query|mutation|subscription)(?:\s+[A-Za-z_]\w*)?\s*\(")
+_GQL_DECL = re.compile(r"\$([A-Za-z_]\w*)\s*:")
+_SH_FILLS = re.compile(r"[A-Za-z_0-9{(@*#?$!'\"-]")
 
 
 def _gh_help(a: list, verb: list) -> bool:
@@ -1402,7 +1406,7 @@ def _gh_verb(a: list) -> list:
     return out
 
 
-def _gh_push(c) -> bool:
+def _gh_push(c, ctx=None) -> bool:
     """n294: whether a command is gh writing a remote's branch: `gh pr merge`, `gh repo sync`,
     or `gh api` on a merge or ref path with a method other than GET, named (`-X`, `--method`)
     or implied by a field (`-f`, `--input`). Its folder is where it runs, as a push's."""
@@ -1417,7 +1421,7 @@ def _gh_push(c) -> bool:
     end = next((w for i, w in enumerate(a[1:], 1)
                 if w[:1] != "-" and a[i - 1] not in _GH_API_TAKES), None)
     if end is not None and _GQL_PATH.search(_GH_CUT.split(end, 1)[0]):
-        return _gql_moves(a)                # n612: gh sends `/graphql` and a URL as they are
+        return _gql_moves(a, lambda: _gh_raw(c, ctx))       # n612: `/graphql`, a URL, as sent
     paths = [_GH_CUT.split(w, 1)[0] for w in a[1:] if w[:1] != "-"]     # n614: `#` as `?`
     if not (any(_GH_API_PATH.search(w) for w in paths) or (end and _veiled(end))):
         return False                        # fix 1 F2: a veiled path is a write's unread target
@@ -1434,28 +1438,139 @@ def _gh_push(c) -> bool:
     return any(w in _GH_FIELDS or w.startswith(_GH_FIELDS) for w in a[1:])
 
 
-def _gql_moves(a: list) -> bool:
+def _gql_moves(a: list, raw=lambda: None) -> bool:
     """Fix 1 F2: whether `gh api graphql` may merge or move a branch: a mutation that does, or a
     query the guard cannot read (`--input`, `query=@file`, a value with no `{`); fails closed.
     n613: `--input=`, a field flag glued to its value, and a `$` that is no variable the query
-    declares (the shell's, a substitution's) read as unread too."""
+    declares (the shell's, a substitution's) read as unread too. sw8 fix round B1: `raw` gives
+    the args as the line spells them (`_raw_args`), read only for a query with a `$`."""
     if any(w == "--input" or w.startswith("--input=") or _GQL_MOVES.search(w) for w in a):
         return True
-    for w in a:
+    spelled = []
+    for i, w in enumerate(a):
         v = next((w[len(p):] for p in _GH_GLUED if w.startswith(p)), w)
-        if v.startswith("query=") and (v[6:7] == "@" or "{" not in v or _gql_unread(v)):
+        if not v.startswith("query="):
+            continue
+        if v[6:7] == "@" or "{" not in v or "`" in v:
             return True
+        if "$" in v:
+            if not spelled:
+                spelled.append(raw())
+            if spelled[0] is None or _sh_fills(spelled[0][i]) or _gql_unread(v[6:]):
+                return True                 # fail closed: no spelling read, or the shell's `$`
+    return False
+
+
+def _gh_raw(c, ctx):
+    """sw8 fix round B1: `c`'s args as the line spells them, as `_raw_args` finds them, a value
+    compared with its backslashes dropped (the reader keeps `\\$` in double quotes, `_raw_word`
+    does not); None with no line, where none matches, or two spellings differ."""
+    tops = _raw_cmds(ctx.command or "") if ctx is not None else None
+    if tops is None or not c.args:
+        return None
+    cands = tops
+    if c.level:
+        cands = [d for cmd in tops for _r, v in cmd for d in (_raw_cmds(v) or [])]
+    n, got = len(c.args), set()
+    want = [w.replace("\\", "") for w in c.args]
+    for cmd in cands:
+        if (len(cmd) > n and [v.replace("\\", "") for _r, v in cmd[-n:]] == want
+                and posixpath.basename(cmd[-n - 1][1]) == c.name):
+            got.add(tuple(r for r, _v in cmd[-n:]))
+    return list(got.pop()) if len(got) == 1 else None
+
+
+def _sh_fills(raw: str) -> bool:
+    """sw8 fix round B1: whether a word as the line spells it holds a `$` or a backtick the shell
+    fills (bare or in double quotes, unescaped), or a `$'...'` or `$"..."` it reads; a `$` before
+    a blank, a `}` or the word's end stays a `$`."""
+    i, dq, n = 0, False, len(raw)
+    while i < n:
+        ch = raw[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "'" and not dq:
+            end = raw.find("'", i + 1)
+            if end < 0:
+                return True
+            i = end + 1
+            continue
+        if ch == '"':
+            dq = not dq
+        elif ch == "`" or (ch == "$" and _SH_FILLS.match(raw, i + 1)
+                           and not (dq and raw[i + 1] in "'\"")):
+            return True
+        i += 1
     return False
 
 
 def _gql_unread(v: str) -> bool:
-    """n613: whether a query holds a `$` or a backtick the shell may have filled: any but a
-    `$name` the query declares as `$name:`."""
-    if "`" in v:
+    """n613: whether a query as gh gets it names a variable it does not declare. sw8 fix round
+    B1: strings and `#` comments are dropped first, a declaration counts only in an operation's
+    variable list (`query Q($n: Int)`), and a `$` before no name start is no variable; a string
+    left open reads as unread."""
+    s = _gql_strip(v)
+    if s is None:
         return True
-    found = _GQL_VAR.findall(v)
-    return v.count("$") != len(found) or any(
-        not re.search(r"\$" + n + r"\s*:", v) for n in set(found))
+    names = _gql_declared(s)
+    return names is None or any(n not in names for n in _GQL_VAR.findall(s))
+
+
+def _gql_strip(v: str):
+    """sw8 fix round B1: a query with each string (`"..."`, `\"\"\"...\"\"\"`) and `#` comment as a
+    blank; None for a string left open."""
+    out, i, n = [], 0, len(v)
+    while i < n:
+        ch = v[i]
+        if ch == "#":
+            end = v.find("\n", i)
+            i = n if end < 0 else end
+            out.append(" ")
+            continue
+        if ch == '"':
+            if v.startswith('"""', i):
+                end = v.find('"""', i + 3)
+                while end > 0 and v[end - 1] == "\\":
+                    end = v.find('"""', end + 1)
+                if end < 0:
+                    return None
+                i = end + 3
+            else:
+                j = i + 1
+                while j < n and v[j] not in '"\n':
+                    j += 2 if v[j] == "\\" else 1
+                if j >= n or v[j] != '"':
+                    return None
+                i = j + 1
+            out.append(" ")
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _gql_declared(s: str):
+    """sw8 fix round B1: the names an operation's variable list declares, at the document's top
+    level (no `{` open); None for a list left open."""
+    names, depth, i, n = set(), 0, 0, len(s)
+    while i < n:
+        ch = s[i]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+        elif depth == 0 and (i == 0 or not (s[i - 1].isalnum() or s[i - 1] in "_$")):
+            m = _GQL_OP.match(s, i)
+            if m:
+                end = s.find(")", m.end())
+                if end < 0:
+                    return None
+                names.update(_GQL_DECL.findall(s, m.end(), end))
+                i = end + 1
+                continue
+        i += 1
+    return names
 
 
 def _pathlike(w: str) -> bool:
@@ -1651,7 +1766,7 @@ def _pushes(c, k, ctx, cell, veil: bool = True, extra=()):
                 ctx.unread = seen[0]
             return got
         return None
-    if _gh_push(c):
+    if _gh_push(c, ctx):
         return _pushed(c, k, ctx, cell, [], extra)
     words = _tool_words(c, veil)
     ops = _pushing_verb(words, veil, lambda: c.level > 0 or _line_splits(ctx), seen,

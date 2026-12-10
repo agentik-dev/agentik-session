@@ -160,3 +160,38 @@ def test_n615_eval_of_a_gh_api_merge_write_is_refused(box, line):
 @pytest.mark.parametrize("line", N615_PASSES)
 def test_n615_eval_of_a_gh_api_read_or_other_write_passes(box, line):
     assert _run(box, line)[0] is None, line
+
+
+# ---- fix round B1 (n613): a `$` the shell fills is unread, whatever the query declares ------
+
+N613_FILLED = ['gh api graphql -f query="mutation { $Q } # \\$Q:"',
+               'gh api graphql -f query="mutation { $Q } # "\'$Q:\'',
+               'gh api /graphql -f query="mutation { $Q } # \\$Q:"',
+               'bash -c \'gh api graphql -f query="mutation { $Q } # \\$Q:"\'',
+               'gh api graphql -f query="mutation(\\$Q: String) { $Q }"',
+               'gh api graphql -f query="mutation($Q: String) { $Q }"',
+               'gh api graphql -f "query=mutation { $Q } # \\$Q:"',
+               'gh api graphql -f query="mutation { $1 }"',
+               "gh api graphql -f query='mutation { x(a: $Q) } # $Q:'",
+               "gh api graphql -f query='mutation { x(a: $Q) { y(b: \"$Q:\") } }'"]
+N613_READ = ['gh api graphql -f query="query(\\$n: String!) { repository(owner: \\"o\\", '
+             'name: \\$n) { id } }" -f n=r',
+             "gh api graphql -f query='query { search(query: \"cost $5\", type: ISSUE, "
+             "first: 1) { issueCount } }'",
+             "gh api graphql -f query='query { search(query: \"a $b\", type: ISSUE, "
+             "first: 1) { issueCount } }'",
+             "gh api graphql --paginate -f query='query($endCursor: String) { viewer { "
+             "repositories(first: 1, after: $endCursor) { nodes { name } } } }'",
+             "gh api graphql -f query='query Q($n: Int = 5) { viewer { login } } # $n'",
+             "gh api graphql -f query='query { viewer { login } }' -f x=\"$X\""]
+
+
+@pytest.mark.parametrize("line", N613_FILLED)
+def test_n613_a_query_the_shell_fills_or_declares_falsely_is_refused(box, line):
+    _refused(box, line)
+
+
+@pytest.mark.parametrize("line", N613_READ)
+def test_n613_a_read_query_spelled_literally_passes(box, line):
+    assert _run(box, line)[0] is None, line
+
