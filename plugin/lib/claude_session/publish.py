@@ -385,15 +385,18 @@ def _job_of(command, repo, s):
 
 
 # Review 1, F1: a job's exit that says make never ran or did not finish: the wall's cut, a
-# runner that died, a lock held past the wall, a command that could not start, a caller's cut.
-UNRUN = frozenset((124, 125, 126, 127, 130))
+# runner that died, a lock held past the wall, a command that could not start, a caller's cut;
+# n561: and make itself killed by SIGKILL or SIGTERM (`land.run`'s 128 + n), as an OOM kill or a
+# hand's `kill` leaves it, with no cut.
+UNRUN = frozenset((124, 125, 126, 127, 130, 137, 143))
 
 
 def ran_red(root, gid, doc):
     """Review 1, F1: whether publish's job `gid`, its result `doc`, is a check that ran and
     failed: the result's `cut` null and its exit an int, not 0 and none of `UNRUN`; its
-    `check.json` there, its `exit` an int, not 0 and not the cut's, its `cut` null. A job
-    dropped, cut, cancelled, or with no record (no `make` run) is no verdict."""
+    `check.json` there, its `exit` an int, not 0, not the cut's and none of `UNRUN`, its `cut`
+    null. A job dropped, cut, cancelled, killed (n561), or with no record (no `make` run) is
+    no verdict."""
     code = doc.get("exit")
     if doc.get("cut") is not None or not isinstance(code, int) or isinstance(code, bool) \
             or code == 0 or code in UNRUN:
@@ -402,7 +405,7 @@ def ran_red(root, gid, doc):
     rec = land._regular_record(path) if path is not None else None
     got = rec.get("exit") if isinstance(rec, dict) else None
     return (isinstance(got, int) and not isinstance(got, bool) and got != 0
-            and got != land.CUT and rec.get("cut") is None)
+            and got != land.CUT and got not in UNRUN and rec.get("cut") is None)
 
 
 def queue_check(repo, name, s, root):
