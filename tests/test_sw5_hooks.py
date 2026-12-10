@@ -71,7 +71,21 @@ N428 = [
     # hw2 review 3 N1: a `#` glued to a nested substitution's end is no comment
     'echo "$(echo $(x)#; while :; do sleep 5; done)"',
     'echo "$(echo `x`#; while :; do sleep 5; done)"',
+    # review 1 F1: a `case` in a paren group inside the frame
+    'x="$( (case a in a) echo;; esac); while :; do sleep 5; done)"',
+    'x="$(f() (case a in a) echo;; esac); while :; do sleep 5; done)"',
+    'x="$( ( (case a in a) echo;; esac) ); while :; do sleep 5; done)"',
+    'x="$( (case a in (a) echo;; esac); while :; do sleep 5; done)"',
 ]
+
+
+def test_n428_sleep_in_a_cased_group_is_read():
+    """Review 1 F1: the reader ends such a frame early in quotes; the frame is read again,
+    its sleeps judged alone and kept out of the line's sum."""
+    _session()
+    assert call('x="$( (case a in a) echo;; esac); sleep 90)"') == denied("a sleep of 90 s")
+    assert "permissionDecision" not in json.dumps(
+        call('x="$(case a in a) sleep 35;; esac)"; echo a'))
 
 
 @pytest.mark.parametrize("command", N428)
@@ -90,6 +104,9 @@ N428_PASSED = [
     # the frame closes where the shell closes it
     'x="$(echo a)" ; echo "for"; sleep 2',
     'x="`echo a`"; echo "while"; sleep 2',
+    # review 1 F1: a group's `)` after its `case` closes the group, then the frame
+    'x="$( (case a in a) echo;; esac) )"; echo "while"; sleep 2',
+    'x="$( (case a in a) (echo);; esac); echo a)" "for"; sleep 2',
 ]
 
 

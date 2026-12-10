@@ -1039,7 +1039,7 @@ def _masked(text: str) -> str:
     return shellreader._mask(shellreader._here_scan(text)[0])
 
 
-def _unquoted(text: str) -> str:
+def _unquoted(text: str, frames: list | None = None) -> str:
     """The reader's masked text with each quoted span and each backslashed character turned
     into one `_`, so no word in quotes is read. Build 2, R1: the text of a `$(...)` or of
     backticks inside double quotes is kept and read afresh, its own quotes blanked in turn.
@@ -1048,11 +1048,16 @@ def _unquoted(text: str) -> str:
     n428: in a substitution's text a `$(` opens a `$(` frame and, in a `$(` frame, a backtick
     opens a backtick frame; a `$(` frame counts its `case`s at a command's start, as the mask
     does, so a pattern's `)` closes nothing; a substitution's closing mark is no break, so a
-    `#` glued to it starts no comment."""
+    `#` glued to it starts no comment. sw5 fix 1, F1: the cases are counted per paren depth,
+    so a pattern's `)` in a group is read against the group's cases before it closes one;
+    the text of each `$(` frame that counted a `case` is added to `frames`, where the reader's
+    own read of such a frame in quotes can end it early."""
     masked = _masked(text)
+    starts = {}     # id of an open `$(` frame: [where its text starts, whether it held a case]
     out, i, n, start, cmd = [], 0, len(masked), False, False
-    stack = []      # the open frames: a quote, or inside double quotes "`" or [depth, cases]
-    while i < n:    # for `$(`; `cmd`: at a command's start, where `case` and `esac` count
+    stack = []      # the open frames: a quote, or inside double quotes "`" or, for `$(`, the
+    while i < n:    # cases open at each paren depth; `cmd`: at a command's start, where `case`
+                    # and `esac` count
         c = masked[i]
         top = stack[-1] if stack else None
         sub = top == "`" or isinstance(top, list)
@@ -1068,7 +1073,8 @@ def _unquoted(text: str) -> str:
             if c == '"':
                 stack.pop()
             elif c == "$" and masked[i + 1:i + 2] in _PAREN_OPEN:
-                stack.append([0, 0])
+                stack.append([0])
+                starts[id(stack[-1])] = [i + 2, False]
                 out.append(" ")
                 i, start, cmd = i + 1, True, True
             elif c in _TICKS:
@@ -1086,7 +1092,8 @@ def _unquoted(text: str) -> str:
                 i += 1
             continue
         if sub and c == "$" and masked[i + 1:i + 2] in _PAREN_OPEN:     # n428: in any frame
-            stack.append([0, 0])
+            stack.append([0])
+            starts[id(stack[-1])] = [i + 2, False]
             out.append("  ")
             i, start, cmd = i + 2, True, True
             continue
@@ -1094,7 +1101,8 @@ def _unquoted(text: str) -> str:
             m = _KEYWORD.match(masked, i) if cmd else None
             w = m.group() if m else ""
             if isinstance(top, list):
-                top[1] += (w == "case") - (w == "esac" and top[1] > 0)
+                top[-1] += (w == "case") - (w == "esac" and top[-1] > 0)
+                starts[id(top)][1] = starts[id(top)][1] or w == "case"
             cmd = w in shellreader._LEAD
         elif c in ";&|\n" or c in _PAREN_OPEN:
             cmd = True
@@ -1112,12 +1120,15 @@ def _unquoted(text: str) -> str:
             cmd = True
         elif isinstance(top, list) and (c in _PAREN_OPEN or c in _PAREN_SHUT):
             if c in _PAREN_OPEN:
-                top[0] += 1
-            elif top[0]:
-                top[0] -= 1
-            elif top[1]:                            # n428: a `case` pattern's `)`
+                top.append(0)                       # sw5 fix 1, F1: a depth's own cases
+            elif top[-1]:                           # n428: a `case` pattern's `)`
                 cmd = True
+            elif len(top) > 1:
+                top.pop()
             else:
+                at, cased = starts.pop(id(top))
+                if cased and frames is not None:
+                    frames.append(masked[at:i].translate(shellreader._UNMASK))
                 stack.pop()
                 start = cmd = False                 # n428: a closing mark is no break
             out.append(" ")
@@ -1342,12 +1353,15 @@ def _helper_wait(payload: dict, env) -> dict | None:
             seen.add((aid, j))
             new.append([aid, j])
         inner, scripts = _inner(cmds, here, env)
-        for c in inner:                                      # n429: a sleep's judgement alone
+        frames = []                                          # sw5 fix 1, F1: read again
+        _unquoted(command, frames)
+        again = [c for f in frames for c in shellreader.commands(f, here, env)[0]]
+        for k, c in enumerate(inner + again):                # n429: a sleep's judgement alone
             sa = _sleep_args(c)
             if sa is not None:
                 sleeps = True
                 n = _sleep_seconds(sa)
-                slept += n or 0.0
+                slept += (n or 0.0) if k < len(inner) else 0.0      # F1: the reader's, once
                 if clause is None and n is not None and n >= LONG_SLEEP:
                     clause = f"a sleep of {_seconds_word(n)} s"
         clause = (clause or (ti.get("run_in_background") is True and "a background shell")
