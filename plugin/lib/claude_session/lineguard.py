@@ -1067,7 +1067,7 @@ _TOOLS = frozenset({"agentik-session", "claude-session"})
 _SHELL_NAMES = frozenset({"sh", "bash", "zsh", "dash"})
 _PY_NAME = re.compile(r"python[0-9.]*\Z")
 _LAND_PUSH = frozenset({"--p", "--pu", "--pus", "--push"})    # what argparse takes, measured
-_LAND_TAKES = ("--session", "--wall")                         # land's options with an operand
+_LAND_TAKES = ("--session", "--wall", "--timeout")            # land's options with an operand
 _HOME = re.compile(r"\$(?:HOME(?![A-Za-z0-9_])|\{HOME\})")
 _BRACE_LIST = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
 # review 1 fix 1: a command word another command may run, by its base name (a python name too)
@@ -1419,7 +1419,8 @@ def _push(c, k, ctx, cell):
     return None
 
 
-_RUN_TAKES = ("--session", "--lock", "--wall", "--label")     # gate run's options with an operand
+# gate run's options with an operand; mh1c R2: --timeout is --wall
+_RUN_TAKES = ("--session", "--lock", "--wall", "--timeout", "--label")
 
 
 def _run_repo(words: list):

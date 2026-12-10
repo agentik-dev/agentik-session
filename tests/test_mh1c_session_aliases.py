@@ -48,3 +48,36 @@ def test_r1_guard_reads_batch_merge_as_train():
     assert lineguard._pushing_verb(["gate", "batch-merge", *CARS]) is None
     assert lineguard._loose_push("agentik session gate batch-merge %s --push" % " ".join(CARS))
     assert not lineguard._loose_push("agentik session gate batch-merge %s" % " ".join(CARS))
+
+
+# ---- R2: --timeout is --wall on gate run, land and train ----------------------------------
+
+WALLED = (["gate", "run", "/tmp/crate", "--label", "x"],
+          ["gate", "land", "crate", "b1", "s1", "m1"],
+          ["gate", "train", *CARS],
+          ["gate", "batch-merge", *CARS])
+
+
+@pytest.mark.parametrize("head", WALLED, ids=lambda h: h[1])
+def test_r2_timeout_parses_as_wall(head):
+    tail = ["--", "make", "check"] if head[1] == "run" else []
+    old = _parse(*head, "--wall", "600", *tail)
+    new = _parse(*head, "--timeout", "600", *tail)
+    assert new == old
+    assert new["wall"] == 600 and "timeout" not in new
+    assert _parse(*head, *tail)["wall"] is None
+
+
+@pytest.mark.parametrize("head", WALLED, ids=lambda h: h[1])
+def test_r2_both_given_exit_2(capsys, head):
+    code, err = _refused(capsys, *head, "--wall", "600", "--timeout", "600")
+    assert code == 2 and "--timeout" in err and "--wall" in err
+    code, _ = _refused(capsys, *head, "--timeout", "0")
+    assert code == 2                        # the same type as --wall: a positive integer
+
+
+def test_r2_guard_takes_timeouts_operand():
+    """A `gate run`'s repo is the word after --timeout's value, as after --wall's."""
+    for flag in ("--wall", "--timeout"):
+        words = ["gate", "run", flag, "9", "/tmp/crate", "--", "git", "push"]
+        assert lineguard._run_repo(words) == "/tmp/crate"

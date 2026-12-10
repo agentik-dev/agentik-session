@@ -3329,6 +3329,14 @@ class _PublishParser(_Parser):
 HIDDEN_VERBS = ("mod", "admission", "measure", "describe", "heavy", "hook")
 
 
+def _wall_or_timeout(parser, text: str) -> None:
+    """mh1c R2 (design/48 1.1): --timeout is --wall, the same dest and type; both given exit 2."""
+    one = parser.add_mutually_exclusive_group()
+    one.add_argument("--wall", dest="wall", type=_positive_int, metavar="SECONDS", help=text)
+    one.add_argument("--timeout", dest="wall", type=_positive_int, metavar="SECONDS",
+                     help="the same as --wall")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = _Parser(
         prog="agentik session",
@@ -3593,8 +3601,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help="the session told of the result (default: $CLAUDE_CODE_SESSION_ID)")
     gr.add_argument("--lock", action="append", metavar="PATH",
                     help="wait while PATH exists (repeatable)")
-    gr.add_argument("--wall", type=_positive_int, metavar="SECONDS",
-                    help="cut the command after SECONDS (default: gate.wall, 5400)")
+    _wall_or_timeout(gr, "cut the command after SECONDS (default: gate.wall, 5400)")
     gr.add_argument("--label", metavar="TEXT", help="a label for status")
     gr.add_argument("--wait", action="store_true", help="then wait for the result")
     gr.add_argument("--within", metavar="SECONDS",
@@ -3648,8 +3655,7 @@ def build_parser() -> argparse.ArgumentParser:
                          "a folder below), the branch, its head's sha, the merge message's file")
     gl.add_argument("--session", metavar="SID",
                     help="the session told of the result (default: $CLAUDE_CODE_SESSION_ID)")
-    gl.add_argument("--wall", type=_positive_int, metavar="SECONDS",
-                    help="cut the landing after SECONDS (default: gate.wall, 5400)")
+    _wall_or_timeout(gl, "cut the landing after SECONDS (default: gate.wall, 5400)")
     gl.add_argument("--dry-run", action="store_true",
                     help="queue nothing and write nothing: make the reads up to the merge of "
                          "main, print what the ready step would do, and exit 0 (a read that "
@@ -3675,8 +3681,7 @@ def build_parser() -> argparse.ArgumentParser:
                          "for each car, in order; one car is `gate land` of it")
     gn.add_argument("--session", metavar="SID",
                     help="the session told of the result (default: $CLAUDE_CODE_SESSION_ID)")
-    gn.add_argument("--wall", type=_positive_int, metavar="SECONDS",
-                    help="cut the train after SECONDS (default: gate.wall, 5400)")
+    _wall_or_timeout(gn, "cut the train after SECONDS (default: gate.wall, 5400)")
     gn.add_argument("--push", action="store_true",
                     help="after an ok train line, push main's head as gate publish does; a "
                          "main sitting alone")
