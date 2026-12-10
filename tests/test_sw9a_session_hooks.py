@@ -87,3 +87,28 @@ def test_n593_a_user_off_is_still_the_source(tmp_path):
     row = _row(cwd, dict(os.environ))
     assert row["value"] == "off"
     assert row["source"]["layer"] == "user-defaults" and row["source"]["line"] == 2
+
+
+# ---- n591 (ux-answers-hooks review 2, N4) -------------------------------------------------
+
+def test_n591_the_block_merged_into_a_user_files_own_defaults_resolves(tmp_path):
+    """The printed block, merged by hand into a user file that already has a `defaults:`
+    block (ux3's setup writes `profile:`), resolves to it and keeps the other key."""
+    from pathlib import Path
+    from claude_session import resolver
+    from test_ux_answers_hooks import SID as UXAH, _house_row
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    user = Path(os.environ["HOME"]) / ".claude" / "agentik" / "profiles.yaml"
+    user.parent.mkdir(parents=True, exist_ok=True)
+    user.write_text("defaults:\n  profile: frontier\n")
+    block = _house_row(cwd)["change"]["block"]
+    assert block.splitlines()[0] == "defaults:"
+    merged = block.splitlines()[1].replace('"on"', '"off"')
+    user.write_text("defaults:\n  profile: frontier\n" + merged + "\n")   # what the user does
+    r = resolver.resolve(cwd, UXAH, dict(os.environ))
+    assert r.sections["session"]["house_rules"] == "off"
+    assert r.sections["session"]["profile"] == "frontier"
+    row = _house_row(cwd)
+    assert row["value"] == "off"
+    assert row["source"]["layer"] == "user-defaults" and row["source"]["line"] == 3
