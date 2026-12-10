@@ -22,9 +22,7 @@ MANIFEST = ROOT / "plugin" / ".claude-plugin" / "plugin.json"
 ICON = ROOT / "assets" / "icon.svg"
 ICON_LINE = '<img src="assets/icon.svg" alt="" width="56" align="left">'
 # The record tool reads the source by section, so it may grow past a screen (S11).
-# 17 KiB since sw7a-session-docs: three wish-list rows' words (n95, n511, n524) and no
-# room left under 16 KiB.
-SOURCE_CEILING = 17408
+SOURCE_CEILING = 16384
 SEMVER = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$")
 STATUS = re.compile(r"^Status: version `v([^`]+)`, rendered `(\d{4}-\d{2}-\d{2})`, "
                     r"`(\d+)` tests in the suite\.$", re.M)
