@@ -53,9 +53,9 @@ def test_n189_as_worded_is_denied(box, here):  # noqa: F811
 
 
 def test_n189_a_word_read_in_another_folder_does_not_cancel(box, here):  # noqa: F811
-    line = (f"if cd sub; then :; fi; : > ../CLAUDE.md; cd {box.repo}; "
+    line = (f"if cd sub; then :; fi; : > ../CLAUDE.md; cd {box.wt}; "
             "cat <(echo a)#c; cp a CLAUDE.md")
-    _denied(box, line, here, box.repo / "CLAUDE.md")
+    _denied(box, line, here, box.wt / "CLAUDE.md")
 
 
 # ---- n190: a run stands for a word only in the word's folder -------------------------------

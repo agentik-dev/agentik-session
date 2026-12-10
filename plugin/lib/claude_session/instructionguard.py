@@ -399,15 +399,16 @@ def _loose_gated(command: str, cwd, env, cache: dict, found: list, stood: set):
             owns.append(_resolve(c, owns[-1], env) if c is not None and owns[-1] else None)
         at.append(owns[len(moves)] if moves is not None else cwd)
     spent = _spent(loose, at, found, cwd, env)
-    for kind, path, word, _ in found:
+    for kind, path, word, f in found:
         if kind in ("write", "remove") and path is not None and word and len(word.split()) < 2:
-            judged[kind, path] = judged.get((kind, path), 0) + 1
+            k = (kind, path, _where(word, f))
+            judged[k] = judged.get(k, 0) + 1
     left = []
     for i, (kind, word, moves, _) in enumerate(loose):
         if i in spent:
             continue
         own = at[i]
-        key = (kind, _resolve(word, own or cwd, env))
+        key = (kind, _resolve(word, own or cwd, env), _where(word, own or cwd))
         if key[1] is not None and judged.get(key):
             judged[key] -= 1
             continue
@@ -437,18 +438,28 @@ _RUN_CAP = 16                             # r1 R3: a word of more pieces stands 
 _LOOSE_BOUND = 4096                       # r1 R4: loose targets left times folders, at most
 
 
+def _where(word: str, folder) -> str | None:
+    """The folder a one-piece word's credit holds in (sw3, n179 and n189): None for an absolute
+    word, which names one file in every folder; else the folder it was read in."""
+    if word.startswith(("/", "~")):
+        return None
+    return os.path.normpath(folder) if folder else ""
+
+
 def _spent(loose: list, at: list, found: list, cwd, env) -> set:
     """The loose targets a strict word with a blank stands for (r1 R3): only whole, every piece
     in order, one command's targets of its kind, each loose target once; a word whose pieces
     the loose reading did not list together stands for none, so no piece is left to spend.
     A run stands for it only where the run's folder (`at`) resolves the run to the path the
-    strict reading judged, as db19d51's credit was keyed by the path (r2 R5)."""
+    strict reading judged, as db19d51's credit was keyed by the path (r2 R5), and only in the
+    strict word's folder: an absolute first piece leaves the next pieces relative (sw3, n190)."""
     want: dict = {}
     shapes: set = set()
-    for kind, path, word, _ in found:
+    for kind, path, word, f in found:
         pieces = tuple(word.split()) if path is not None and word else ()
         if 1 < len(pieces) < _RUN_CAP and kind in ("write", "remove"):
-            want[kind, pieces, path] = want.get((kind, pieces, path), 0) + 1
+            k = (kind, pieces, path, os.path.normpath(f) if f else "")
+            want[k] = want.get(k, 0) + 1
             shapes.add((kind, pieces))
     spent: set = set()
     for k in sorted({len(p) for _, p in shapes}):
@@ -458,7 +469,8 @@ def _spent(loose: list, at: list, found: list, cwd, env) -> set:
             if shape not in shapes or run[0][3] != run[-1][3] or \
                     any(r[0] != shape[0] for r in run) or spent.intersection(range(i, i + k)):
                 continue
-            key = shape + (_resolve(" ".join(shape[1]), at[i] or cwd, env),)
+            f = at[i] or cwd
+            key = shape + (_resolve(" ".join(shape[1]), f, env), os.path.normpath(f) if f else "")
             if want.get(key):
                 want[key] -= 1
                 spent.update(range(i, i + k))
