@@ -108,6 +108,13 @@ def test_the_default_is_session_checks(monkeypatch):
     with pytest.raises(land.Red):
         train.scratch_add("/nowhere", "/nowhere/s", "m0", [])
     assert len(made) == 3
+    # M6-R11 (M5-N4): session's two mains, given checks=None, hand the core's a SessionChecks
+    seen = []
+    monkeypatch.setattr(runner_land, "main", lambda *a, checks: seen.append(checks))
+    monkeypatch.setattr(runner_train, "main", lambda *a, checks: seen.append(checks))
+    land.main(["/nowhere", "b", "s", "/nowhere/msg"], checks=None)
+    train.main(["/nowhere", "crate"], checks=None)
+    assert len(made) == 5 and seen == made[3:]
 
 
 # 2. land.land: the calls today's functions see.
