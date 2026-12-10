@@ -398,7 +398,7 @@ def _loose_gated(command: str, cwd, env, cache: dict, found: list, stood: set):
         for c in (moves or ())[len(owns) - 1:]:
             owns.append(_resolve(c, owns[-1], env) if c is not None and owns[-1] else None)
         at.append(owns[len(moves)] if moves is not None else cwd)
-    spent = _spent(loose, at, found, cwd, env, command)
+    spent = _spent(loose, at, found, cwd, env)
     for kind, path, word, f in found:
         if kind in ("write", "remove") and path is not None and word and len(word.split()) < 2:
             k = (kind, path, _where(word, f))
@@ -446,27 +446,19 @@ def _where(word: str, folder) -> str | None:
     return os.path.normpath(folder) if folder else ""
 
 
-def _spent(loose: list, at: list, found: list, cwd, env, command: str = "") -> set:
+def _spent(loose: list, at: list, found: list, cwd, env) -> set:
     """The loose targets a strict word with a blank stands for (r1 R3): only whole, every piece
     in order, one command's targets of its kind, each loose target once; a word whose pieces
     the loose reading did not list together stands for none, so no piece is left to spend.
     A run stands for it only where the run's folder (`at`) resolves the run to the path the
-    strict reading judged, as db19d51's credit was keyed by the path (r2 R5). A word the loose
-    reading lists more often than the strict reading judged it, counting a quoted redirection
-    target's lone first piece, stands for no run: the strict reading missed one, and an
-    absolute first piece names one path in every folder (sw3, n190)."""
+    strict reading judged, as db19d51's credit was keyed by the path (r2 R5)."""
     want: dict = {}
     shapes: set = set()
-    judged: dict = {}
     for kind, path, word, _ in found:
         pieces = tuple(word.split()) if path is not None and word else ()
         if 1 < len(pieces) < _RUN_CAP and kind in ("write", "remove"):
             want[kind, pieces, path] = want.get((kind, pieces, path), 0) + 1
             shapes.add((kind, pieces))
-            judged[kind, pieces] = judged.get((kind, pieces), 0) + 1
-    for shape in list(shapes):
-        if _listed(loose, shape, command) > judged[shape]:
-            shapes.discard(shape)
     spent: set = set()
     for k in sorted({len(p) for _, p in shapes}):
         for i in range(len(loose) - k + 1):
@@ -480,26 +472,6 @@ def _spent(loose: list, at: list, found: list, cwd, env, command: str = "") -> s
                 want[key] -= 1
                 spent.update(range(i, i + k))
     return spent
-
-
-def _listed(loose: list, shape: tuple, command: str) -> int:
-    """How often the loose reading lists a word of pieces (sw3, n190): its runs, one command's
-    targets of its kind, plus its lone first piece where a redirection names the word quoted
-    (the loose reading lists such a target only to its first blank)."""
-    kind, pieces = shape
-    k, runs, starts, i = len(pieces), 0, set(), 0
-    while i <= len(loose) - k:
-        run = loose[i:i + k]
-        if all(r[0] == kind for r in run) and tuple(r[1] for r in run) == pieces and \
-                run[0][3] == run[-1][3]:
-            runs, i = runs + 1, i + k
-            starts.add(i - k)
-            continue
-        i += 1
-    lone = sum(1 for j, r in enumerate(loose)
-               if j not in starts and r[0] == kind and r[1] == pieces[0])
-    quoted = len(re.findall(r">[ \t]*([\"'])" + re.escape(" ".join(pieces)) + r"\1", command))
-    return runs + min(lone, quoted)
 
 
 def _bash_gated(payload: dict, env):

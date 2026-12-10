@@ -58,18 +58,27 @@ def test_n189_a_word_read_in_another_folder_does_not_cancel(box, here):  # noqa:
     _denied(box, line, here, box.wt / "CLAUDE.md")
 
 
-# ---- n190: a run stands for a word only in the word's folder -------------------------------
+# ---- review 2, F1: n190's root through five redirection spellings --------------------------
+# The strict reading misses the `tee` (`<(echo a)#c`), so the bare piece `CLAUDE.md` is the
+# loose reading's to see in the checkout; bash writes `<repo>/CLAUDE.md` for each line. Each
+# passes the guard at main and here: `_spent` keys a run by its path alone, which is n190's
+# open root, left to its own row. Strict, so n190's fix turns this red until the mark goes.
 
-def test_n190_as_worded_is_denied(box, here):  # noqa: F811
-    line = (f"cd docs; echo x > \"{box.repo}/docs/a CLAUDE.md\"; cd ..; "
-            f"bash -lc 'tee {box.repo}/docs/a CLAUDE.md'")
-    _denied(box, line, box.repo, box.repo / "docs" / "a CLAUDE.md")
+F1_HEADS = ["cd notes; echo x >| \"{x}\"",
+            "cd notes; echo x > \"{repo}/notes/a\"\" CLAUDE.md\"",
+            "cd notes; echo x > \"{repo}/notes/a \"CLAUDE.md",
+            "cd notes; echo x > {repo}/notes/a\\ CLAUDE.md",
+            "cd notes; echo x >& \"{x}\"",
+            "cd notes; bash -c \"echo x > \\\"{x}\\\"\""]
 
 
-def test_n190_an_absolute_run_in_another_folder_does_not_spend(box, here):  # noqa: F811
-    line = (f"cd notes; echo x > \"{box.repo}/notes/a CLAUDE.md\"; cd {box.repo}; "
-            f"cat <(echo a)#c; tee {box.repo}/notes/a CLAUDE.md")
-    _denied(box, line, here, box.repo / "CLAUDE.md")
+@pytest.mark.xfail(strict=True, reason="n190: a run of pieces is spent in any folder")
+@pytest.mark.parametrize("head", F1_HEADS)
+def test_review_2_f1_a_redirection_spelling_with_a_hidden_tee_is_denied(box, here, head):  # noqa: F811
+    x = f"{box.repo}/notes/a CLAUDE.md"
+    line = (head.format(repo=box.repo, x=x) +
+            f"; cd {box.repo}; cat <(echo a)#c; tee {box.repo}/notes/a CLAUDE.md")
+    _denied(box, line, box.repo, box.repo / "CLAUDE.md")
 
 
 # ---- what the credit still passes ----------------------------------------------------------
@@ -91,6 +100,12 @@ PASS += ["(cd notes; tee \"{repo}/notes/x CLAUDE.md\" < a)",
          "while cd notes; do tee \"{repo}/notes/x CLAUDE.md\" < a; break; done",
          "{{ cd notes; tee \"{repo}/notes/x CLAUDE.md\" < a; }}",
          "(cd notes; echo x > \"{repo}/notes/x CLAUDE.md\"; tee \"{repo}/notes/x CLAUDE.md\" < a)"]
+
+# review 2, F2: text like a redirection inside a quoted argument; each passed at the pin
+PASS += ["git commit -m 'redirect > \"notes/x CLAUDE.md\"'; touch notes/x; tee \"notes/x CLAUDE.md\" < a",
+         "echo 'a > \"notes/x CLAUDE.md\"'; cp a notes/x; tee \"notes/x CLAUDE.md\" < a",
+         "echo x > notes/x; tee \"notes/x CLAUDE.md\" < a; echo '> \"notes/x CLAUDE.md\"'",
+         "tee \"notes/x CLAUDE.md\" notes/x < a; echo '> \"notes/x CLAUDE.md\"'"]
 
 
 @pytest.mark.parametrize("line", PASS)
