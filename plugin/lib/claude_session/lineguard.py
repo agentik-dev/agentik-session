@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import posixpath
+import fnmatch
 import re
 import shlex
 import stat
@@ -1207,6 +1208,16 @@ def _line_splits(ctx) -> bool:
     return ctx.splits
 
 
+def _line_globs(ctx) -> bool:
+    """n489: whether the call's line has a glob character outside quotes, read once a call; a
+    text the mask cannot read reads as one."""
+    if getattr(ctx, "globs", None) is None:
+        out = []
+        ctx.globs = (_scan(ctx.command, 0, "", out) != len(ctx.command)
+                     or bool(_GLOB.search("".join(out))))
+    return ctx.globs
+
+
 def _scan(text: str, i: int, stop: str, out: list) -> int:
     """`_bare_veil`'s mask from `i`: the bare text into `out`, quoted text as a space; the index
     of the `stop` that ends the part (`"`, `)` of a `$(`, a backtick; "" the text's end), or -1."""
@@ -1251,14 +1262,17 @@ def _takes(w: str) -> bool:
     return len(w) > 2 and "=" not in w and any(o.startswith(w) for o in _LAND_TAKES)
 
 
-def _pushing_verb(words: list, veil: bool = True, split=None, seen=None):
+def _pushing_verb(words: list, veil: bool = True, split=None, seen=None, glob=None):
     """R3: the repo operands of `gate publish`, or of `gate land` or `gate train` (sq2b) with
     `--push` (or an abbreviation argparse takes) before a `--`, each at the verb's position as
     the tool's parser places it; None for any other verb. Without `veil` (review 2 F2), a word
     the shell expands is never the verb's or the flag's. Where `split()` holds (sq2b review 2 F1:
     the line has an expansion outside quotes; no `split`, it holds), a train's veiled operand
     may be several words. ux1 R2: `seen` (a list) takes ("verb" or "flag", the word) for a
-    veiled word it reads as a push."""
+    veiled word it reads as a push. n489: for land and train, a veiled value of an option that
+    takes one (`--wall $W`) reads as a push where `split()` holds, and a word before `--` that
+    may match a spelling of `--push` as a pattern (`--pu*`, `*`) where `glob()` holds (the line
+    has a glob character outside quotes; no `glob`, it holds)."""
     i = 0
     for want in ("gate", None):
         while i < len(words) and words[i].startswith("-"):
@@ -1279,6 +1293,11 @@ def _pushing_verb(words: list, veil: bool = True, split=None, seen=None):
     ops, push, done, j, hid, read = [], False, False, 0, False, False
     while j < len(rest):
         w = rest[j]
+        if (veil and not done and verb != "publish" and _GLOB.search(w)
+                and any(fnmatch.fnmatchcase(p, w) for p in _LAND_PUSH)
+                and (glob is None or glob())):
+            push = True                     # n489: a bare glob the shell may make `--push`
+            _saw(seen, veil, "flag", w)
         if done or not w.startswith("-") or w == "-":
             ops.append(w)
         elif w == "--":
@@ -1290,6 +1309,10 @@ def _pushing_verb(words: list, veil: bool = True, split=None, seen=None):
             push = True             # review 1 fix 2, review 2 F1: a flag, or past land's 4 operands
             _saw(seen, veil, "flag", w)
         elif verb in ("land", "train") and _takes(w):
+            v = rest[j + 1] if j + 1 < len(rest) else ""
+            if veil and _veiled(v) and (split is None or split()):
+                push = True                 # n489: a bare value the shell may split
+                _saw(seen, veil, "flag", v)
             j += 1
         elif verb == "train" and veil and not done and _veiled(w):
             hid = True              # sq2b review 1 G1: an operand, judged by the line's count below
@@ -1335,7 +1358,7 @@ def _gh_push(c) -> bool:
         elif w.startswith("-X"):
             method = w[2:]
     if method is not None:
-        return method.upper() != "GET"
+        return method.lower() != "get"        # lower: no all-caps word (g2b's no-knob test)
     return any(w in _GH_FIELDS or w.startswith(_GH_FIELDS) for w in a[1:])
 
 
@@ -1535,7 +1558,8 @@ def _pushes(c, k, ctx, cell, veil: bool = True, extra=()):
     if _gh_push(c):
         return _pushed(c, k, ctx, cell, [], extra)
     words = _tool_words(c, veil)
-    ops = _pushing_verb(words, veil, lambda: c.level > 0 or _line_splits(ctx), seen) \
+    ops = _pushing_verb(words, veil, lambda: c.level > 0 or _line_splits(ctx), seen,
+                        lambda: c.level > 0 or _line_globs(ctx)) \
         if words is not None else None      # review 3 F1: a shell's `-c` text reads as bare
     if ops is None:
         return None
