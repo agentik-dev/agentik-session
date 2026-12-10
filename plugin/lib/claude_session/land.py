@@ -1834,9 +1834,30 @@ def dry_check(root, repo, tree, branch, given, head, fresh, stamp):
     return "check: would run its own (%s)" % why
 
 
-def land(repo, branch, sha, message, log=None, dry=False, root=None, gid=None, fresh=False):
+class SessionChecks:
+    """The landing's check seam (r1-m4-check-seam): `land` and `train` reach the check only
+    through an object with these four methods, each one call of session's check proof above
+    with the caller's arguments. `check_main` and `kept_for_run` call the functions directly."""
+
+    def links(self):
+        return check_config()[1]
+
+    def kept(self, root, repo, tree, branch, given, head, ours):
+        return kept_check(root, repo, tree, branch, given, head, ours)
+
+    def run(self, tree, root=None, gid=None, log=None):
+        return run_check(tree, root, gid, log)
+
+    def dry(self, root, repo, tree, branch, given, head, fresh, stamp):
+        return dry_check(root, repo, tree, branch, given, head, fresh, stamp)
+
+
+def land(repo, branch, sha, message, log=None, dry=False, root=None, gid=None, fresh=False,
+         checks=None):
     """The steps; True when a dry run stopped after its reads (land4 R11)."""
     global UNSCANNED
+    if checks is None:
+        checks = SessionChecks()
     at("repo")
     blocks = worktrees(repo)
     at("merge-file")
@@ -1853,7 +1874,7 @@ def land(repo, branch, sha, message, log=None, dry=False, root=None, gid=None, f
         given, head = taken_head(repo, tree, branch, sha, dry)
         head = ready(repo, tree, branch, given, head, dry)
         if dry:
-            print(dry_check(root, repo, tree, branch, given, head, fresh, True), flush=True)
+            print(checks.dry(root, repo, tree, branch, given, head, fresh, True), flush=True)
             return True
         sha = head
     elif dry:
@@ -1863,7 +1884,7 @@ def land(repo, branch, sha, message, log=None, dry=False, root=None, gid=None, f
         except Red:
             print("check: would run its own (sha)", flush=True)
             return True
-        print(dry_check(root, repo, tree, branch, head, head, fresh, False), flush=True)
+        print(checks.dry(root, repo, tree, branch, head, head, fresh, False), flush=True)
         return True
     at("sha")
     full = require_sha(repo, branch, sha)
@@ -1876,7 +1897,7 @@ def land(repo, branch, sha, message, log=None, dry=False, root=None, gid=None, f
     at("check")
     global KEPT
     kept, why = (None, "--fresh") if fresh else (None, "") if root is None \
-        else kept_check(root, repo, tree, branch, given, full, ours)
+        else checks.kept(root, repo, tree, branch, given, full, ours)
     if kept:
         KEPT = kept
         note("check: kept %s, make check exit 0 on this tree in %s with main at %s"
@@ -1884,7 +1905,7 @@ def land(repo, branch, sha, message, log=None, dry=False, root=None, gid=None, f
     else:
         if why:
             note("check: runs its own (%s)" % why)
-        code, begin = run_check(tree, root, gid, log)
+        code, begin = checks.run(tree, root, gid, log)
         if code != 0:
             raise Red("check", code, unrun=refused(log, begin) if begin is not None else "")
     at("hygiene")
@@ -1939,7 +1960,7 @@ def land(repo, branch, sha, message, log=None, dry=False, root=None, gid=None, f
         raise Red("branch", code, branch + " stays")
 
 
-def main(argv, log=None, dry=False, root=None, gid=None, fresh=None):
+def main(argv, log=None, dry=False, root=None, gid=None, fresh=None, checks=None):
     sys.stdout.reconfigure(errors="backslashreplace")
     sys.stderr.reconfigure(errors="backslashreplace")
     signal.signal(signal.SIGTERM, on_cut)
@@ -1957,7 +1978,8 @@ def main(argv, log=None, dry=False, root=None, gid=None, fresh=None):
         name = os.path.basename(repo)
         if fresh is None:
             fresh = os.environ.get(FRESH) == "1"
-        if land(repo, argv[1], argv[2], os.path.abspath(argv[3]), log, dry, root, gid, fresh):
+        if land(repo, argv[1], argv[2], os.path.abspath(argv[3]), log, dry, root, gid, fresh,
+                checks=checks):
             print("land %s: dry run, nothing queued" % name, flush=True)
             return 0
     except Exception as err:
