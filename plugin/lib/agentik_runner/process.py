@@ -37,9 +37,14 @@ def _lstart(pid: int) -> float | None:
         return None
 
 
-def _status(rc: int) -> int:
-    """A child's status as a shell reports it: a signal N is 128+N (ruling 8)."""
-    return 128 - rc if rc < 0 else rc
+def exit_status(rc: int | None) -> int | None:
+    """A child's status as a shell reports it: a signal N is 128+N (ruling 8); None, a child
+    not yet reaped, stays None. The one copy (F9): land calls it by this name, chain as
+    `_status`, the name session's tests may patch on chain and the core never calls."""
+    return None if rc is None else 128 - rc if rc < 0 else rc
+
+
+_status = exit_status
 
 
 class ProcessEffects:
