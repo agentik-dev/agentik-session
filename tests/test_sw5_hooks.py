@@ -22,6 +22,7 @@ RULE = ("Queue the run with agentik session gate run <dir> --label <row> -- <com
         "turn; the result reaches the coordinator.")
 DENY_NOTE = "agentik-session: denied a helper's wait."
 LOOP = "a sleep in a loop"
+DEEP = "a sleep or loop nested past the reader's reach"
 
 
 def denied(clause):
@@ -145,6 +146,14 @@ N429_INNER = [
     ('echo "$(eval "while :; do sleep 5; done")"', LOOP),
     ("eval 'sleep 30'; sleep 30", "sleeps of 60 s"),
     ("eval \"eval 'sleep 70'\"", "a sleep of 70 s"),
+    # review 1 F2: a loop in a shell's script that a fresh read yields at its level 0
+    ("eval \"bash -c 'while :; do sleep 5; done'\"", LOOP),
+    ("eval \"sh -c 'until test -f d; do sleep 5; done'\"", LOOP),
+    ("x=$(eval \"bash -c 'while :; do sleep 5; done'\")", LOOP),
+    ("sh -c \"eval \\\"sh -c 'while :; do sleep 5; done'\\\"\"", LOOP),
+    ("bash -c \"bash -c \\\"sh -c 'while :; do sleep 5; done'\\\"\"", LOOP),
+    # review 1 F2: a nesting past the reader's reach is refused where it holds a sleep or loop
+    ("eval \"eval \\\"eval \\\\\\\"eval 'sleep 5'\\\\\\\"\\\"\"", DEEP),
 ]
 
 

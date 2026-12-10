@@ -716,6 +716,7 @@ _DURATION = re.compile(r"((?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"      # n429:
                        r"|0[xX](?:[0-9a-fA-F]+(?:\.[0-9a-fA-F]*)?|\.[0-9a-fA-F]+)"
                        r"(?:[pP][+-]?\d+)?)([smhd]?)\Z")
 INNER_DEPTH = 3                         # n429: an `eval`'s or nested shell's script, read so deep
+_UNREAD = re.compile(r"\b(?:sleep|while|until|for)\b")     # sw5 fix 1, F2: in a script unread
 _UNIT = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
 
 
@@ -1213,10 +1214,12 @@ def _sleep_args(c) -> list | None:
 
 
 def _inner(cmds, here, env) -> tuple:
-    """n429: (the commands, the scripts) of each `eval`'s words joined and each nested
-    shell's `-c` script (one the reader yields past level 0, whose script it does not read),
-    read again by the reader down to INNER_DEPTH."""
-    found, texts, todo = [], [], [(c, 0) for c in cmds]
+    """n429: (the commands, the scripts, whether a script went unread) of each `eval`'s words
+    joined and each nested shell's `-c` script (one the reader yields past level 0, whose
+    script it does not read), read again by the reader down to INNER_DEPTH. sw5 fix 1, F2: the
+    `-c` script of a shell a fresh read yields at its level 0 joins the scripts, for the loop
+    words; a script past INNER_DEPTH that holds a sleep or a loop word goes unread."""
+    found, texts, todo, deep = [], [], [(c, 0) for c in cmds], False
     while todo:
         c, depth = todo.pop(0)
         text = None
@@ -1225,13 +1228,21 @@ def _inner(cmds, here, env) -> tuple:
         elif c.name in shellreader._SHELLS5 and c.level > 0:     # level 0's: the reader's
             kind, k = shellreader._script(c.args)
             text = c.args[k] if kind == "c" and k is not None else None
-        if text is None or depth >= INNER_DEPTH:
+        if text is None:
+            continue
+        if depth >= INNER_DEPTH:
+            deep = deep or _UNREAD.search(text) is not None
             continue
         got, _ = shellreader.commands(text, here, env)
         texts.append(text)
+        for g in got:
+            if g.level == 0 and g.name in shellreader._SHELLS5:     # F2: the reader's own
+                kind, k = shellreader._script(g.args)
+                if kind == "c" and k is not None:
+                    texts.append(g.args[k])
         found += got
         todo += [(g, depth + 1) for g in got]
-    return found, texts
+    return found, texts, deep
 
 
 def _seconds_word(n: float) -> str:
@@ -1352,7 +1363,7 @@ def _helper_wait(payload: dict, env) -> dict | None:
                 continue
             seen.add((aid, j))
             new.append([aid, j])
-        inner, scripts = _inner(cmds, here, env)
+        inner, scripts, deep = _inner(cmds, here, env)
         frames = []                                          # sw5 fix 1, F1: read again
         _unquoted(command, frames)
         again = [c for f in frames for c in shellreader.commands(f, here, env)[0]]
@@ -1369,6 +1380,7 @@ def _helper_wait(payload: dict, env) -> dict | None:
                   or (unbounded and f"a wait with no bound of {WAIT_BOUND} s or less")
                   or (slept >= LONG_SLEEP and f"sleeps of {_seconds_word(slept)} s")
                   or (sleeps and _loops(command, cmds, scripts) and "a sleep in a loop")
+                  or (deep and "a sleep or loop nested past the reader's reach")
                   or None)
         if clause and value == "refuse":
             return _deny(f"agentik-session: an agent is never the wait ({clause}). "
