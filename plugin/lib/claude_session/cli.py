@@ -3294,16 +3294,23 @@ class _Parser(argparse.ArgumentParser):
 
 def _listed_choices(parser, message):
     """ux9 review 1 N2: a verb typo's `choose from` names only the verbs help lists, so a
-    hidden one (`line wait`, `mod`) stays unnamed. Any other message is returned as it came."""
+    hidden one (`line wait`, `mod`) stays unnamed. Any other message is returned as it came.
+    n592: the list keeps the order of a `a|b|c` metavar, and 3.14's `suggest_on_error` (on by default
+    from 3.15) loses its `, maybe you meant '<w>'?` where `<w>` is not listed."""
     head, sep, tail = message.partition(" (choose from ")
     sub = parser._subparsers
     if not sep or "invalid choice" not in head or sub is None:
         return message
     act = sub._group_actions[0]
-    shown = [a.dest for a in act._choices_actions]
+    listed = {a.dest for a in act._choices_actions}
+    order = str(act.metavar or "").split("|")
+    shown = sorted((a.dest for a in act._choices_actions),
+                   key=lambda n: order.index(n) if n in order else len(order))
     named = re.findall(r"[\w-]+", tail)
     if not shown or not named or not set(named) <= set(act.choices):
         return message
+    head = re.sub(r", maybe you meant '([^']*)'\?",
+                  lambda m: m.group(0) if m.group(1) in listed else "", head)
     return f"{head}{sep}{', '.join(repr(n) for n in shown)})"
 
 
