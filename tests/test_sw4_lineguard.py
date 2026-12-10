@@ -209,3 +209,77 @@ def test_n599_here_word_reads_lexically():
     assert lineguard._here_word("../a", "/x/a") and lineguard._here_word("~+/s/..", None)
     assert not lineguard._here_word("../b", "/x/a") and not lineguard._here_word("../a", None)
     assert lineguard._here_word("${PWD:?}/s/../.", "/x/a") and not lineguard._here_word("$D/..", "/x/a")
+
+
+# ---- fix 1 (review 1 F1-F4) -------------------------------------------------------------------
+
+F1_PUSHES = ["gh pr -R o/armed merge 3 --squash", "gh pr --repo=o/armed merge 3",
+             "gh pr -R o/other merge 3", "gh pr --repo o/r merge 3", "gh pr -Ro/r merge 3",
+             "gh repo -R o/r sync", "timeout 9 gh pr -R o/r merge 3"]
+
+
+@pytest.mark.parametrize("line", F1_PUSHES)
+def test_f1_gh_repo_flag_before_the_verb_is_still_a_merge(box, line):
+    got, why = _run(box, line, box.a, **HELPER)
+    assert got == "deny" and "the push rule" in why, line
+
+
+def test_f1_unread_text_with_a_repo_flag_reads_loosely(box):
+    got, why = _run(box, 'eval "$Q"; gh pr -R o/r merge 3', box.a, **HELPER)
+    assert got == "deny" and "the push rule" in why
+
+
+@pytest.mark.parametrize("line", ["gh pr -R o/r view 3", "gh pr --repo o/r list", "gh pr -R merge view 3",
+                                  "gh pr merge --help", "gh repo sync -h", "gh pr -R o/r merge -h"])
+def test_f1_reads_and_help_pass(box, line):
+    assert _run(box, line, box.a, **HELPER)[0] is None, line
+
+
+F2_PUSHES = ["gh api -X PUT repos/o/r/pulls/3/merge?merge_method=squash",
+             "gh api -X POST repos/o/r/branches/main/rename -f new_name=old",
+             "gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'",
+             "gh api graphql -f query='mutation { updateRef(input: {}) { clientMutationId } }'",
+             "gh api graphql -f query='mutation { createCommitOnBranch(input: {}) { commit { oid } } }'",
+             "gh api graphql -F query=@m.graphql", "gh api graphql --input m.json",
+             'gh api graphql -f query="$Q"',
+             "gh api -X PUT repos/o/r/contents/README.md -f message=m -f content=eA== -f branch=main",
+             "gh api -X DELETE repos/o/r/contents/a.txt -f sha=1 -f message=m",
+             'gh api -X PUT "$U"', "gh api -X POST repos/o/r/merges?x=1 -f base=main"]
+
+
+@pytest.mark.parametrize("line", F2_PUSHES)
+def test_f2_gh_api_writes_that_merge_or_move_a_branch(box, line):
+    got, why = _run(box, line, box.a, **HELPER)
+    assert got == "deny" and "the push rule" in why, line
+
+
+@pytest.mark.parametrize("line", ["gh api repos/o/r/pulls/3/merge?x=1", "gh api repos/o/r/contents/README.md",
+                                  "gh api repos/o/r/branches/main", 'gh api "$U"',
+                                  "gh api -X POST repos/o/r/issues/3/comments -f body=x",
+                                  "gh api graphql -f query='query { viewer { login } }'",
+                                  "gh api graphql -f query='mutation { addComment(input: {}) { clientMutationId } }'"])
+def test_f2_gh_api_reads_and_other_writes_pass(box, line):
+    assert _run(box, line, box.a, **HELPER)[0] is None, line
+
+
+@pytest.mark.parametrize("script", ["'git push'", "'make check && git push origin main'"])
+def test_f3_a_runs_script_is_judged_in_the_runs_folder(box, script):
+    got, why = _run(box, RUN + script, box.p, **HELPER)
+    assert got == "deny" and "the push rule" in why, script
+    assert _run(box, RUN.replace("<A>", str(box.p)) + script, box.a, **HELPER)[0] is None
+
+
+def test_f3_a_runs_script_from_the_plain_folder_otherwise_passes(box):
+    assert _run(box, RUN + "'make check'", box.p, **HELPER)[0] is None
+
+
+@pytest.mark.parametrize("tail", ["land <A> {--push,}", "land <A> {-,}-push", "land <A> $X",
+                                  "land <A> ${X}", "land <A> {a,b}", "land $X <A>"])
+def test_f4_a_brace_list_or_bare_variable_in_land_is_push(box, tail):
+    got, why = _run(box, LAND + tail, box.p, **HELPER)
+    assert got == "deny" and "the push rule" in why, tail
+
+
+@pytest.mark.parametrize("tail", ['land <A> "$X"', "land <A>", "land <A> -- $X", "land <A> '{--push,}'"])
+def test_f4_a_quoted_or_plain_land_passes(box, tail):
+    assert _run(box, LAND + tail, box.p, **HELPER)[0] is None, tail
