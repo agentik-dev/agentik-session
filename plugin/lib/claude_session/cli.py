@@ -3449,8 +3449,11 @@ def build_parser() -> argparse.ArgumentParser:
     cp.add_argument("--respawn", action="store_true",
                     help="mark a RESPAWN close, the sitting's last act: the charter's "
                          "Next act must open on RESPAWN (needs --charter)")
-    cp.add_argument("--charter", metavar="FILE",
-                    help="the sitting's charter, read for --respawn")
+    one = cp.add_mutually_exclusive_group()     # mh1c R3 (design/48 1.1): --handoff is --charter
+    one.add_argument("--charter", dest="charter", metavar="FILE",
+                     help="the sitting's charter, read for --respawn")
+    one.add_argument("--handoff", dest="charter", metavar="FILE",
+                     help="the same as --charter: the handoff note, read for --respawn")
     cp.add_argument("--state", metavar="FILE",
                     help="with --respawn, optional: the sitting's state for its successor "
                          "(a title line, then ## Helpers, ## Gates, ## Last acts and ## Read "

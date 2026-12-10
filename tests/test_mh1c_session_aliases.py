@@ -81,3 +81,20 @@ def test_r2_guard_takes_timeouts_operand():
     for flag in ("--wall", "--timeout"):
         words = ["gate", "run", flag, "9", "/tmp/crate", "--", "git", "push"]
         assert lineguard._run_repo(words) == "/tmp/crate"
+
+
+# ---- R3: --handoff is --charter on checkpoint ----------------------------------------------
+
+@pytest.mark.parametrize("extra", [[], ["--state", "s.md"], ["-m", "act 2"]])
+def test_r3_handoff_parses_as_charter(extra):
+    old = _parse("checkpoint", "--respawn", "--charter", "next.md", *extra)
+    new = _parse("checkpoint", "--respawn", "--handoff", "next.md", *extra)
+    assert new == old
+    assert new["charter"] == "next.md" and "handoff" not in new
+    assert _parse("checkpoint", *extra)["charter"] is None
+
+
+def test_r3_both_given_exit_2(capsys):
+    code, err = _refused(capsys, "checkpoint", "--respawn", "--charter", "a.md",
+                         "--handoff", "b.md")
+    assert code == 2 and "--handoff" in err and "--charter" in err
