@@ -20,16 +20,45 @@ import os
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Protocol
 
-from .sessionconfig import SessionConfig
+
+class LaunchConfig(Protocol):
+    """What `build` and `_system_note` read of a config: a consumer's own config type
+    (session's SessionConfig) supplies these names."""
+    name: str
+    description: str
+    notes: str
+    lane: str
+    model: str | None
+    effort: str | None
+    tools: str | None
+    permission_mode: str | None
+    fallback_model: str | None
+    setting_sources: str | None
+    add_dirs: list[str]
+    plugins: list[str]
+    settings: dict
+    env: dict
+    subagent_model: str | None
+    posture: str
+    checkpoint: dict
+
+    def validate(self) -> None: ...
 
 # Where a plugin name is looked up when the config names one. Checked in order; then, when
 # nothing is found, a checkout one level below the first, since a repo may sit in a folder
-# under ~/code.
-PLUGIN_SEARCH = [
-    Path.home() / "code",
-    Path.home() / ".claude" / "plugins",
-]
+# under ~/code. None means ~/code then ~/.claude/plugins, read from Path.home() at each call,
+# never bound at import (findings F12); a list set here (a test's) is used as it stands.
+PLUGIN_SEARCH = None
+
+
+def plugin_search() -> list[Path]:
+    """The folders resolve_plugin searches, in order."""
+    if PLUGIN_SEARCH is not None:
+        return list(PLUGIN_SEARCH)
+    home = Path.home()
+    return [home / "code", home / ".claude" / "plugins"]
 # agentik-r1 §6.3 c13: a plugin's checkout folder, the agentik-* name first, then the
 # pre-rename one (r2 drops it).
 PLUGIN_ALIASES = {
@@ -46,8 +75,8 @@ class LaunchError(RuntimeError):
 
 # Env keys a config may never set. Each would redirect the seat's credential,
 # swap the interpreter under every hook, or replace the auth entirely.
+# A name a prefix below already refuses is not listed here (findings F11).
 _ENV_DENY_EXACT = {"PATH", "PYTHONPATH", "PYTHONHOME", "AGENTIK_PYTHON", "HOME", "USER", "LOGNAME",
-                   "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
                    "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK",
                    "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CONFIG_DIR",
                    # the launcher's own: a config that set them could reset the depth
@@ -97,12 +126,13 @@ def resolve_plugin(name: str) -> Path | None:
     # Names first (the plain name, the agentik-* name, then the old), each searched in every
     # folder, so an old checkout never beats a new one in a later folder (ruling 8).
     candidates = [name, *PLUGIN_ALIASES.get(name, ())]
+    search = plugin_search()
     for cand in candidates:
-        for base in PLUGIN_SEARCH:
+        for base in search:
             p = base / cand
             if p.is_dir():
                 return p
-    for base in PLUGIN_SEARCH[:1]:
+    for base in search[:1]:
         for cand in (c for c in candidates if os.sep not in c):
             # a checkout, by its real path: one reached by two paths counts once
             found = sorted({os.path.realpath(f) for f in glob.glob(os.path.join(
@@ -113,11 +143,15 @@ def resolve_plugin(name: str) -> Path | None:
                                   f"{base / '*' / cand}: {', '.join(found)}; name one by its path")
             if found:
                 return Path(found[0])
+    # A path only when the name is one (a slash, or `~` first): the folder a session starts
+    # in never supplies a plugin, as it never decides the repo (findings F1).
+    if os.sep not in name and not name.startswith("~"):
+        return None
     p = Path(name).expanduser()
     return p if p.is_dir() else None
 
 
-def build(cfg: SessionConfig, extra: list[str] | None = None,
+def build(cfg: LaunchConfig, extra: list[str] | None = None,
           cwd: str | None = None) -> Launch:
     cfg.validate()
     warnings: list[str] = []
@@ -219,7 +253,7 @@ def build(cfg: SessionConfig, extra: list[str] | None = None,
     return Launch(program, argv + list(extra or []), env, warnings)
 
 
-def _system_note(cfg: SessionConfig) -> str:
+def _system_note(cfg: LaunchConfig) -> str:
     bits = [f"This session was started with the '{cfg.name}' configuration"
             + (f": {cfg.description}" if cfg.description else ".")]
     if cfg.notes:
