@@ -1276,8 +1276,8 @@ def _run(text: str, i: int) -> int:
 _UNQUOTED = re.compile(r"(?:[^\\'\"#$]|\\[\s\S]|\$'(?:[^'\\]|\\[\s\S])*'?"
                        r"|(?<![^\s;&|()<>])#[^\n]*|[#$])*")   # sw2b fix 2: up to a `"` or `'`
 _DQ_BODY = re.compile(r"(?:[^\"\\]|\\[\s\S])*")
-_TO_SHELL = re.compile(r"(?:^|[\s;&|(`'\"/$])(?:eval|trap|source|su|ssh|watch|xargs|parallel|"
-                       r"script|sh|bash|zsh|dash|ksh|fish|SHELL)(?=[\s;&|)`'\"]|\Z)")
+_TO_SHELL = re.compile(r"(?:^|[\s;&|(`'\"/${])(?:eval|trap|source|su|ssh|watch|xargs|parallel|"
+                       r"script|sh|bash|zsh|dash|ksh|fish|SHELL)(?=[\s;&|)}`'\"]|\Z)")
 
 
 def _blank_bodies(text: str) -> str:
@@ -1322,7 +1322,10 @@ def _loose_seps(text: str) -> list:
     r"""The separators the loose reading splits at: none after an odd run of backslashes (n186:
     an even run escapes nothing), the run counted as the shell this text is passed to sees it
     (sw2b fix 1: in double quotes `\\` is one backslash, so `"\\;"` is `\;` to an `eval` or a
-    `-c` shell, and a `\\|` in a quoted `grep` pattern is no pipe); r1 R5: no split in `>&`;
+    `-c` shell, and a `\\|` in a quoted `grep` pattern is no pipe); sw2b fix 2: in single
+    quotes the run splits only where the line names a command that hands text to a shell
+    (`_TO_SHELL`: `eval`, a shell, `trap`, `xargs`, ...), else none splits, as before n186,
+    so `grep 'a\\|tee' f` passes and `eval 'echo \\; cp a f'` splits; r1 R5: no split in `>&`;
     r2 R3: but where a backslash stands before the `>`, since `&` then runs a command where the
     `>` is escaped. After an even run the `>&` is a redirect read unquoted and an escape read
     in double quotes: it splits there and `_loose` reads the redirect's word too."""
@@ -1332,11 +1335,11 @@ def _loose_seps(text: str) -> list:
         n = _run(text, i)
         if n > 1:                         # one backslash stays one in double quotes
             if spans is None:
-                spans = _quote_spans(text)
+                spans, shell = _quote_spans(text), _TO_SHELL.search(text)
             while k < len(spans) and spans[k][1] <= i:
                 k += 1
-            if k < len(spans) and spans[k][0] <= i and spans[k][2] == '"':
-                n = n // 2 + n % 2
+            if k < len(spans) and spans[k][0] <= i:
+                n = n // 2 + n % 2 if spans[k][2] == '"' else n if shell else 1
         if n % 2:
             continue
         if m.group() == "&" and i and text[i - 1] in "<>" and not _run(text, i - 1):

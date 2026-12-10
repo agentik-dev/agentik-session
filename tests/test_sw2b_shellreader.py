@@ -287,3 +287,21 @@ def test_fix2_b1_a_quote_in_a_heredoc_body_hides_no_split(line, gate):
 def test_fix2_b2_a_quote_in_a_heredoc_body_opens_no_quoting(line, gate):
     assert gate(line, "/sw2b/r", {C}) is None
 
+
+R2_SQ_PASS = [r"grep 'foo\\|tee' CLAUDE.md", r"grep -E 'a\\|ln' CLAUDE.md",
+              r"git grep -n 'x\\|tee' -- CLAUDE.md", r"sed -n '/a\\|tee/p' CLAUDE.md"]
+R2_SQ_SHELL = [r"eval 'echo \\; cp a CLAUDE.md'", r"bash -c 'echo \\; cp a CLAUDE.md'",
+               r"sh -c 'tee x \\| CLAUDE.md'", r"/bin/sh -c 'echo \\& cp a CLAUDE.md'",
+               r"trap 'echo \\; tee CLAUDE.md' EXIT", r"xargs sh -c 'echo \\; cp a CLAUDE.md'",
+               r"grep 'a\\|b' x; eval 'echo \\; cp a CLAUDE.md'",
+               r"sudo bash -lc 'echo \\; tee CLAUDE.md'"]
+
+
+@pytest.mark.parametrize("line", R2_SQ_PASS, ids=[str(i) for i in range(len(R2_SQ_PASS))])
+def test_fix2_note1_a_single_quoted_run_for_no_shell_splits_nothing(line, gate):
+    assert gate(line, "/sw2b/r", {C}) is None
+
+
+@pytest.mark.parametrize("line", R2_SQ_SHELL, ids=[str(i) for i in range(len(R2_SQ_SHELL))])
+def test_fix2_note1_a_single_quoted_run_for_a_shell_still_splits(line, gate):
+    assert (gate(line, "/sw2b/r", {C}) or (None,))[0] == C
