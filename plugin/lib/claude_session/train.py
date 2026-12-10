@@ -204,7 +204,8 @@ def ready_car(scratch, car, ours, stamped):
     if plan is not None:
         note("ready: merge %s into a copy of %s in %s" % (ours, car.branch, scratch))
         land.do_merge(scratch, car.branch, car.full, ours, plan)
-    land.do_stamp(scratch, car.branch, car.full, ours)
+    land.do_stamp(scratch, car.branch, car.full, ours,
+                  land.branch_floor(scratch, car.full, ours, plan))
     car.copy = head_of(scratch)
     if car.copy != car.full:
         car.plugin = land.version_in(scratch)

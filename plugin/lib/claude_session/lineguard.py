@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import posixpath
+import fnmatch
 import re
 import shlex
 import stat
@@ -25,6 +26,9 @@ PLUGIN = "entry 11 of agentik-session's DECISIONS.md, in every session"   # g10 
 PLUGIN_RULE = "a rule of the agentik-session plugin, in every session"
 STRICT, LOOSE = instructionguard.STRICT, instructionguard.LOOSE
 ARM_BYTES = 262144                        # R7: the first bytes of each file read for a title
+# n276: the longest line read, in characters; past it the reader's cost (a quoted word's length
+# squared, 1.8 s at 300 KB on 2026-12-09) nears the hook's 5 s, after which the line would pass
+LINE_BYTES = 262144
 _ID = re.compile(r"^[A-Za-z0-9_-]{1,128}\Z")
 
 # ---- R5: the first look ---------------------------------------------------------------------
@@ -42,7 +46,8 @@ def looks(command: str, helper: bool = False) -> bool:
     if not helper:
         return False
     t = t.replace("'", "").replace('"', "").replace("\\", "")
-    return "git" in t or "rm" in t or "gate" in t or _product_words(t)
+    return ("git" in t or "rm" in t or "gate" in t or _product_words(t)
+            or ("gh" in t and ("merge" in t or "sync" in t or "api" in t)))   # n294, fix 1 F2
 
 
 def _product_words(t: str) -> bool:
@@ -670,12 +675,22 @@ def _git(c):
 
 def _elsewhere(c, globs, here=None) -> bool:
     """Whether git is aimed away from where the shell stands. With `here` (lg-rewrite-edges'
-    review 1 N3, for `git init`), a `-C` whose word names the shell's folder (`_here_word`) is
-    no elsewhere: `git -C . init` is a bare `git init` there."""
-    return (any(o.split("=", 1)[0] in _ELSEWHERE
-                and not (here and o == "-C" and v is not None and _here_word(v, here))
-                for o, v in globs)
-            or any(p.startswith(_ENV_ELSEWHERE) for p in c.pre))
+    review 1 N3, for `git init`), `-C` words that lead back to the shell's folder are no
+    elsewhere: `git -C . init` is a bare `git init` there; n599: each `-C` read from the folder
+    the one before it names (`git -C sub -C .. init`), lexically, as `_here_word` reads one."""
+    if any(p.startswith(_ENV_ELSEWHERE) for p in c.pre):
+        return True
+    h = posixpath.normpath(here) if here else None
+    at = h
+    for o, v in globs:
+        if o.split("=", 1)[0] not in _ELSEWHERE:
+            continue
+        if not (h and o == "-C" and v is not None):
+            return True
+        at = _named_path(v, at, h)
+        if at is None:
+            return True
+    return at != h
 
 
 def _last_move(c, k: int, ctx):
@@ -706,18 +721,29 @@ def _norm(w: str):
 _HERE_HEAD = re.compile(r"(?:~\+|\$PWD|\$\{PWD(?::\?[^}]*)?\})(?=/|\Z)")
 
 
+def _named_path(w: str, base: str, here: str):
+    """n599: the folder a word names, read from `base` lexically, no filesystem: `~+`, `$PWD`,
+    `${PWD}` or `${PWD:?...}` at its head stand for `here`, the shell's folder; None for a word
+    with any other expansion or tilde."""
+    m = _HERE_HEAD.match(w)
+    if m:
+        return posixpath.normpath(here + "/" + w[m.end():])
+    if _EXPANDS.search(w) or w.startswith("~"):
+        return None
+    return posixpath.normpath(posixpath.join(base, w))
+
+
+_NOWHERE = "/" + _NEVER                 # n599: the shell's folder where the call names none
+
+
 def _here_word(w: str, here=None) -> bool:
     """lg-rewrite-edges R2 (n578): whether a cd word names the folder the shell stands in, read
     lexically, no filesystem: no expansion, and its path normalises to `.` (`.`, `./`, `./.`).
-    Review 1 F1: or it is `~+`, `$PWD`, `${PWD}` or `${PWD:?...}` then only `.` segments, or an
-    absolute literal that normalises to `here`, the shell's folder."""
-    m = _HERE_HEAD.match(w)
-    if m:
-        return all(p in ("", ".") for p in w[m.end():].split("/"))
-    if _EXPANDS.search(w) or w.startswith("~"):
-        return False
-    n = posixpath.normpath(w)
-    return n == "." or (bool(here) and w.startswith("/") and n == posixpath.normpath(here))
+    Review 1 F1: or it is `~+`, `$PWD`, `${PWD}` or `${PWD:?...}` then a rest that normalises
+    to it, or an absolute literal that normalises to `here`, the shell's folder. n599: or a
+    relative literal that leads back to `here` through `..` (`../a` in `.../a`, `~+/sub/..`)."""
+    h = posixpath.normpath(here) if here else _NOWHERE
+    return _named_path(w, h, h) == h
 
 
 _INIT_TAKES = frozenset({"-b", "--initial-branch", "--template", "--separate-git-dir",
@@ -1071,7 +1097,7 @@ _LAND_TAKES = ("--session", "--wall", "--timeout")            # land's options w
 _HOME = re.compile(r"\$(?:HOME(?![A-Za-z0-9_])|\{HOME\})")
 _BRACE_LIST = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
 # review 1 fix 1: a command word another command may run, by its base name (a python name too)
-_STARTS = frozenset({"git", "agentik", *_TOOLS, *_SHELL_NAMES})
+_STARTS = frozenset({"git", "gh", "agentik", *_TOOLS, *_SHELL_NAMES})
 # the commands whose words are data, never a command they run; any other command's are read
 _PRINTERS = frozenset({"echo", "printf", "print", "grep", "egrep", "fgrep", "rg", "ag", "ack",
                        "sed", "awk", "cat", "head", "tail", "less", "more", "wc", "sort", "uniq",
@@ -1182,6 +1208,16 @@ def _line_splits(ctx) -> bool:
     return ctx.splits
 
 
+def _line_globs(ctx) -> bool:
+    """n489: whether the call's line has a glob character outside quotes, read once a call; a
+    text the mask cannot read reads as one."""
+    if getattr(ctx, "globs", None) is None:
+        out = []
+        ctx.globs = (_scan(ctx.command, 0, "", out) != len(ctx.command)
+                     or bool(_GLOB.search("".join(out))))
+    return ctx.globs
+
+
 def _scan(text: str, i: int, stop: str, out: list) -> int:
     """`_bare_veil`'s mask from `i`: the bare text into `out`, quoted text as a space; the index
     of the `stop` that ends the part (`"`, `)` of a `$(`, a backtick; "" the text's end), or -1."""
@@ -1226,14 +1262,20 @@ def _takes(w: str) -> bool:
     return len(w) > 2 and "=" not in w and any(o.startswith(w) for o in _LAND_TAKES)
 
 
-def _pushing_verb(words: list, veil: bool = True, split=None, seen=None):
+def _pushing_verb(words: list, veil: bool = True, split=None, seen=None, glob=None):
     """R3: the repo operands of `gate publish`, or of `gate land` or `gate train` (sq2b) with
     `--push` (or an abbreviation argparse takes) before a `--`, each at the verb's position as
     the tool's parser places it; None for any other verb. Without `veil` (review 2 F2), a word
     the shell expands is never the verb's or the flag's. Where `split()` holds (sq2b review 2 F1:
     the line has an expansion outside quotes; no `split`, it holds), a train's veiled operand
     may be several words. ux1 R2: `seen` (a list) takes ("verb" or "flag", the word) for a
-    veiled word it reads as a push."""
+    veiled word it reads as a push. n489: for land and train, a veiled value of an option that
+    takes one (`--wall $W`) reads as a push where `split()` holds, and a word before `--` that
+    may match a spelling of `--push` as a pattern (`--pu*`, `*`) where `glob()` holds (the line
+    has a glob character outside quotes; no `glob`, it holds). Fix 1 F4: so does a land's operand
+    before `--` with a variable or a brace list (`$X`, `{--push,}`; a command's output, as g10
+    reads it, is no flag) where `split()` holds; such a first operand gives every operand as a
+    repo."""
     i = 0
     for want in ("gate", None):
         while i < len(words) and words[i].startswith("-"):
@@ -1254,6 +1296,11 @@ def _pushing_verb(words: list, veil: bool = True, split=None, seen=None):
     ops, push, done, j, hid, read = [], False, False, 0, False, False
     while j < len(rest):
         w = rest[j]
+        if (veil and not done and verb != "publish" and _GLOB.search(w)
+                and any(fnmatch.fnmatchcase(p, w) for p in _LAND_PUSH)
+                and (glob is None or glob())):
+            push = True                     # n489: a bare glob the shell may make `--push`
+            _saw(seen, veil, "flag", w)
         if done or not w.startswith("-") or w == "-":
             ops.append(w)
         elif w == "--":
@@ -1261,10 +1308,15 @@ def _pushing_verb(words: list, veil: bool = True, split=None, seen=None):
         elif w in _LAND_PUSH:
             push = read = True
         if veil and not done and _veiled(w) and (
-                w.startswith("-") or (verb != "train" and len(ops) > 4)):
-            push = True             # review 1 fix 2, review 2 F1: a flag, or past land's 4 operands
-            _saw(seen, veil, "flag", w)
+                w.startswith("-") or (verb != "train" and len(ops) > 4)
+                or (verb == "land" and _var_or_brace(w) and (split is None or split()))):
+            push = True             # review 1 fix 2, review 2 F1: a flag, or past land's 4 operands;
+            _saw(seen, veil, "flag", w)     # fix 1 F4: land's operand the shell may split or brace
         elif verb in ("land", "train") and _takes(w):
+            v = rest[j + 1] if j + 1 < len(rest) else ""
+            if veil and _veiled(v) and (split is None or split()):
+                push = True                 # n489: a bare value the shell may split
+                _saw(seen, veil, "flag", v)
             j += 1
         elif verb == "train" and veil and not done and _veiled(w):
             hid = True              # sq2b review 1 G1: an operand, judged by the line's count below
@@ -1275,13 +1327,89 @@ def _pushing_verb(words: list, veil: bool = True, split=None, seen=None):
         push = True                 # split, or not one repo and whole triples: it may hide one
     if read and seen:               # ux1 fix F3: a `--push` it read decides; no word is named
         seen.clear()
+    if push and ops and veil and _var_or_brace(ops[0]):
+        return ops                  # fix 1 F4: a veiled first operand; the repo may be any after it
     return ops[:1] if push else None
+
+
+def _var_or_brace(w: str) -> bool:
+    """Fix 1 F4: whether a word holds a variable or a brace list, a substitution's output aside."""
+    w = _SUB_TEXT.sub("", w.replace(shellreader._SUB_OUT, ""))
+    return bool(_EXPANDS.search(w) or _BRACE_LIST.search(w))
+
+
+_SUB_TEXT = re.compile(r"\$\((?:[^()]|\([^()]*\))*\)|`[^`]*`")    # fix 1 F4: a substitution's text
 
 
 def _saw(seen, veil: bool, kind: str, w: str) -> None:
     """ux1 R2: keep the first veiled word a push was read from, as the shell's line spells it."""
     if veil and seen is not None and not seen:
         seen.append((kind, w.replace(shellreader._SUB_OUT, "$(...)")))
+
+
+# n294: gh's verbs that write a remote's branch, and a `gh api` path that merges or moves a ref
+_GH_WRITES = (["pr", "merge"], ["repo", "sync"])
+_GH_API_PATH = re.compile(r"(?:\A|/)(?:merges|merge|merge-upstream|git/refs(?:/.*)?"
+                          r"|branches/.+/rename|contents(?:/.*)?)/?\Z")      # fix 1 F2: rename, contents
+_GH_FIELDS = ("-f", "-F", "--field", "--raw-field", "--input")
+# fix 1 F2: gh api's options with a value; GraphQL mutations that merge or move a branch
+_GH_API_TAKES = ("-X", "--method", "-H", "--header", "-f", "--raw-field", "-F", "--field",
+                 "--input", "-q", "--jq", "-t", "--template", "--hostname", "-p", "--preview",
+                 "--cache")
+_GQL_MOVES = re.compile(r"(?<!\w)(?:mergePullRequest|mergeBranch|updateRefs?|createRef|deleteRef"
+                        r"|createCommitOnBranch|enablePullRequestAutoMerge)(?!\w)")
+
+
+def _gh_verb(a: list) -> list:
+    """Fix 1 F1: gh's first two words that are no flag, past `-R`/`--repo` and its value wherever
+    it stands (`gh pr -R o/r merge`); any other flag is read as taking no value."""
+    out, i = [], 0
+    while i < len(a) and len(out) < 2:
+        if a[i] in ("-R", "--repo"):
+            i += 1
+        elif not a[i].startswith("-"):
+            out.append(a[i])
+        i += 1
+    return out
+
+
+def _gh_push(c) -> bool:
+    """n294: whether a command is gh writing a remote's branch: `gh pr merge`, `gh repo sync`,
+    or `gh api` on a merge or ref path with a method other than GET, named (`-X`, `--method`)
+    or implied by a field (`-f`, `--input`). Its folder is where it runs, as a push's."""
+    if os.path.basename(c.name).lower() != "gh":
+        return False
+    a = c.args
+    if _gh_verb(a) in _GH_WRITES:
+        return not any(w in _HELP for w in a)   # fix 1 N1: a write verb's help is a read
+    if a[:1] != ["api"]:
+        return False
+    end = next((w for i, w in enumerate(a[1:], 1)
+                if w[:1] != "-" and a[i - 1] not in _GH_API_TAKES), None)
+    if end == "graphql":
+        return _gql_moves(a)
+    paths = [w.split("?", 1)[0] for w in a[1:] if w[:1] != "-"]
+    if not (any(_GH_API_PATH.search(w) for w in paths) or (end and _veiled(end))):
+        return False                        # fix 1 F2: a veiled path is a write's unread target
+    method = None
+    for i, w in enumerate(a[1:], 1):
+        if w in ("-X", "--method"):
+            method = a[i + 1] if i + 1 < len(a) else ""
+        elif w.startswith("--method="):
+            method = w[9:]
+        elif w.startswith("-X"):
+            method = w[2:]
+    if method is not None:
+        return method.lower() != "get"        # lower: no all-caps word (g2b's no-knob test)
+    return any(w in _GH_FIELDS or w.startswith(_GH_FIELDS) for w in a[1:])
+
+
+def _gql_moves(a: list) -> bool:
+    """Fix 1 F2: whether `gh api graphql` may merge or move a branch: a mutation that does, or a
+    query the guard cannot read (`--input`, `query=@file`, a value with no `{`); fails closed."""
+    if "--input" in a or any(_GQL_MOVES.search(w) for w in a):
+        return True
+    return any(w.startswith("query=") and (w[6:7] == "@" or "{" not in w) for w in a)
 
 
 def _pathlike(w: str) -> bool:
@@ -1477,8 +1605,11 @@ def _pushes(c, k, ctx, cell, veil: bool = True, extra=()):
                 ctx.unread = seen[0]
             return got
         return None
+    if _gh_push(c):
+        return _pushed(c, k, ctx, cell, [], extra)
     words = _tool_words(c, veil)
-    ops = _pushing_verb(words, veil, lambda: c.level > 0 or _line_splits(ctx), seen) \
+    ops = _pushing_verb(words, veil, lambda: c.level > 0 or _line_splits(ctx), seen,
+                        lambda: c.level > 0 or _line_globs(ctx)) \
         if words is not None else None      # review 3 F1: a shell's `-c` text reads as bare
     if ops is None:
         return None
@@ -1510,7 +1641,23 @@ _HELP = frozenset({"-h", "--help"})
 def _issue(c, k, ctx, cell):
     """rp7 R1, R2, R9: the door, past its leading flags, or the suite's launcher, then `issue`,
     then `send` as the next word that does not open with `-`; `-h` or `--help` anywhere after
-    `issue` passes. A word the shell expands is no verb's (g10's door, its veil off)."""
+    `issue` passes. A word the shell expands is no verb's (g10's door, its veil off). n308: then,
+    unless the command prints its words, each of its words that may start the door or the
+    launcher, judged with the words after it, as the push rule reads them (`timeout 60 agentik
+    issue send`, `uvx agentik-suite issue send`)."""
+    got = _issue_at(c)
+    if got or c.name.lower() in _PRINTERS:
+        return got
+    for i, w in enumerate(c.args):
+        if _starts(w) or os.path.basename(w).lower() == _SUITE:
+            got = _issue_at(c._replace(name=os.path.basename(w), args=c.args[i + 1:]))
+            if got:
+                return got
+    return None
+
+
+def _issue_at(c):
+    """rp7 R1, R2, R9: the issue rule's reading of one command as it stands."""
     got = _launched(c)
     if got is None:
         return None
@@ -1599,6 +1746,9 @@ _LOOSE_TOOL = re.compile(_W + r"(?i:agentik(?:-|\s+)session|claude[-_]session(?:
 _LOOSE_PUBLISH = re.compile(r"(?<![\w-])gate\s+(?:-\S*\s+)*publish(?![\w-])")
 # sq2b R3; mh1c R1: batch-merge is train
 _LOOSE_LAND = re.compile(r"(?<![\w-])gate\s+(?:-\S*\s+)*(?:land|train|batch-merge)\s")
+_GH_FLAG = r"(?:-\S*\s+(?:[^-\s]\S*\s+)?)*"         # fix 1 F1: gh's flags, a value each
+_LOOSE_GH = re.compile(_W + r"gh\s+" + _GH_FLAG + r"(?:pr\s+" + _GH_FLAG + r"merge|repo\s+"
+                       + _GH_FLAG + r"sync)(?![\w-])")                            # n294
 _LOOSE_FLAG = re.compile(r"(?<=\s)--p(?:u(?:sh?)?)?(?=[\s'\"]|\Z)")
 _SEP = re.compile(r"[;&|\n]")
 
@@ -1613,7 +1763,7 @@ def _loose_push(text: str) -> bool:
     """g10 R4: whether unread text may hold a push, linear in the text (review 1 fix 7)."""
     for seg in _SEP.split(text):
         m = _LOOSE_GIT.search(seg)
-        if m and _LOOSE_GIT_PUSH.search(seg, m.end()):
+        if (m and _LOOSE_GIT_PUSH.search(seg, m.end())) or _LOOSE_GH.search(seg):
             return True
         m = _LOOSE_TOOL.search(seg)
         if m is None:
@@ -1752,11 +1902,110 @@ def failed(payload: dict, env, exc: BaseException) -> dict:
                      "write the command more simply and report this line.")
 
 
+def _runs_shell(c):
+    """n305, n308, n509: for a first-level command that is no shell and prints no words, (the
+    shell's `-c` text or None, whether it reads its script from its input) of the first shell
+    word among its words (`timeout 9 sh -c '...'`, a `gate run`'s `-- /bin/sh -c '...'`,
+    `timeout 9 bash <<'EOF'`), as the reader finds it; None for any other command."""
+    name = os.path.basename(c.name).lower()
+    if c.level or name in shellreader._SHELLS5 or name in _PRINTERS:
+        return None
+    j = next((j for j, a in enumerate(c.args) if os.path.basename(a).lower()
+              in shellreader._SHELLS5), None)
+    if j is None:
+        return None
+    how, k = shellreader._script(c.args[j + 1:])
+    if how == "c":
+        return (c.args[j + 1 + k] if k is not None else None), False
+    return None, how == "in"
+
+
+def _runs(cmds: list, unread: list, here, env):
+    """n305, n308, n509: (cmds, unread) with the text the reader leaves unread behind a runner
+    read as the commands of the shell that runs it, one level below that command and placed
+    after it, as the reader reads a shell's own `-c` text or heredoc: a shell's `-c` text (the
+    reader's `runner`), and each body (`data`) of a line where a shell behind a runner reads its
+    input. A text of no such command stays unread; a text read once is not read again."""
+    shells = {i: _runs_shell(c) for i, c in enumerate(cmds)}
+    shells = {i: v for i, v in shells.items() if v is not None}
+    if not shells:
+        return cmds, unread
+    fed = next((i for i, v in shells.items() if v[1]), None)
+    below, left = {}, []
+    for u in unread:
+        at = None
+        if u.why == "runner":
+            at = next((i for i, v in shells.items() if v[0] is not None
+                       and _runner_text(cmds[i]) == u.text), None)
+        elif u.why == "data":
+            at = fed
+        if at is None:
+            left.append(u)
+            continue
+        c = cmds[at]
+        text = shells[at][0] if u.why == "runner" else u.text
+        cwd = c.heres[0] if len(c.heres) == 1 else here
+        cwd = _run_cwd(c, cwd, env) or cwd        # fix 1 F3: a gate run's script runs in its repo
+        got, more = shellreader.commands(text, cwd, env)
+        below.setdefault(at, []).extend(d._replace(level=d.level + 1) for d in got)
+        left.extend(m for m in more if m not in left)
+    out = []
+    for i, c in enumerate(cmds):
+        out.append(c)
+        out.extend(below.get(i, ()))
+    return out, left
+
+
+def _run_cwd(c, base, env):
+    """Fix 1 F3: the folder a `gate run`'s command runs in, its repo operand read from `base`
+    (`~` and `$HOME` from the environment, a bare name as the verbs resolve it); None for any
+    other command or an operand it cannot read."""
+    words = _tool_words(c)
+    w = _run_repo(words) if words is not None else None
+    if not w:
+        return None
+    home = env.get("HOME")
+    if home and _HOME.search(w):
+        w = _HOME.sub(lambda m: home, w)
+    if home and (w == "~" or w.startswith("~/")):
+        w = home + w[1:]
+    if _veiled(w) or any(ch in w for ch in "*?[{~"):
+        return None
+    if os.path.isabs(w):
+        return os.path.normpath(w)
+    if _pathlike(w):
+        return os.path.normpath(os.path.join(base, w)) if base else None
+    return _bare(w)
+
+
+def _runner_text(c) -> str:
+    """The reader's `runner` text of a command: its words after the shell's `-c` cluster."""
+    j = next(j for j, a in enumerate(c.args) if os.path.basename(a).lower()
+             in shellreader._SHELLS5)
+    k = next((k for k in range(j + 1, len(c.args)) if shellreader._C_FLAG.match(c.args[k])),
+             None)
+    return "" if k is None else " ".join(c.args[k + 1:])
+
+
+def _too_long(payload: dict, env, size: int) -> dict:
+    """n276: a line R5's look passes, longer than `LINE_BYTES`, refused unread with the mark
+    `error`, before the hook's time runs out and the line passes. Never raises."""
+    try:
+        _mark(payload, env, ["error"])
+        instructionguard.log(payload, env, "deny", None, why=f"bound: {size} characters",
+                             rule=["error"])
+    except Exception:                                   # noqa: BLE001 - it still refuses
+        pass
+    return _deny(f"{HEAD} its own bound: this line is {size} characters, past the {LINE_BYTES} "
+                 "it reads inside the hook's time. Write the long part to a file first, then "
+                 "run a short line that reads it.")
+
+
 def _judge(payload: dict, env, command: str) -> list:
     """[(rule, cell, top, arming, how)] of the rules a line breaks, in the table's order."""
     cwd = payload.get("cwd")
     here = cwd if isinstance(cwd, str) and os.path.isabs(cwd) and "\0" not in cwd else None
-    cmds, unread = shellreader.commands(command, here, env)
+    cmds, unread = _runs(*shellreader.commands(command, here, env), here, env)
     ctx = _Ctx(payload, env, command, here, cmds)
     if here is None and "git" in command.lower():
         ctx.passes.append("no absolute cwd: the git rules judge nothing")
@@ -1807,6 +2056,8 @@ def check(payload: dict, env) -> dict:
     command = _command(payload)
     if command is None or not looks(command, bool(payload.get("agent_id"))):
         return {}
+    if len(command) > LINE_BYTES:
+        return _too_long(payload, env, len(command))
     try:
         hits = _judge(payload, env, command)
     except Exception as e:                              # noqa: BLE001 - R14: an error refuses

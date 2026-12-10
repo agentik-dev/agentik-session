@@ -402,8 +402,8 @@ def _loose_gated(command: str, cwd, env, cache: dict, found: list, stood: set):
     for kind, path, word, _ in found:
         if kind in ("write", "remove") and path is not None and word and len(word.split()) < 2:
             judged[kind, path] = judged.get((kind, path), 0) + 1
-    left = []
-    for i, (kind, word, moves, _) in enumerate(loose):
+    left, joins = [], []
+    for i, (kind, word, moves, seg) in enumerate(loose):
         if i in spent:
             continue
         own = at[i]
@@ -411,15 +411,16 @@ def _loose_gated(command: str, cwd, env, cache: dict, found: list, stood: set):
         if key[1] is not None and judged.get(key):
             judged[key] -= 1
             continue
-        left.append((kind, word, own))
+        (joins if seg == -1 else left).append((kind, word, own))
     left = list(dict.fromkeys(left))
     folders = list(dict.fromkeys([cwd] + sorted(f for f in stood if f)))
     if len(left) * (len(folders) + 1) > _LOOSE_BOUND:   # a write it cannot afford to read
         kind, word, own = left[0]
         return _resolve(word, own or cwd, env) or word
     tried: set = set()
-    for kind, word, own in left:
-        for f in dict.fromkeys([cwd, own] + folders):
+    for kind, word, own, fs in [t + (folders,) for t in left] + [    # sw2a fix 1 F3: a
+            t + ([],) for t in dict.fromkeys(joins)]:     # joined target (n176) is tried in
+        for f in dict.fromkeys([cwd, own] + fs):          # its own folder, out of the bound
             p = _resolve(word, f, env) if f else None
             if p is None or (kind, p) in tried:
                 continue
