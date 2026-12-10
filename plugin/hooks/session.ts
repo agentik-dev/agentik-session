@@ -727,9 +727,11 @@ async function draftRemove($: EngineInterface, at: string): Promise<void> {
 }
 
 async function draftWrite($: EngineInterface, seq: number, text: string, at: string): Promise<void> {
-  if (!at || seq !== draftSeq) return
+  // Review 1's B3: a clear overtaken here is owed, as one overtaken before its write (n637).
+  const owe = (): void => { if (text === '' && draftLen > 0) draftOwed = true }
+  if (!at || seq !== draftSeq) return owe()
   const now = Number(await $.clock.now())
-  if (seq !== draftSeq) return              // a later event spoke while the clock answered
+  if (seq !== draftSeq) return owe()        // a later event spoke while the clock answered
   draftAt = now
   draftLen = text.length
   draftOwed = false

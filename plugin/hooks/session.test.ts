@@ -1650,3 +1650,25 @@ test('sw11b B2: a late write with no remove behind it removes nothing', async (t
   await settle()
   expect(w.log).toEqual(['write s'])
 })
+
+// sw11b fix round, review 1's B3 (n637): a clear overtaken while its own write waits on the
+// clock is owed, and the throttled keystroke behind it writes it at once.
+test('sw11b B3: a keystroke while the clear waits on its own write clock: the clear lands at once', async (t: any, on: any) => {
+  const w = await draftWorld(t, on)
+  await t.prompt.change({ text: 'a secret pasted by mistake' })
+  await settle()
+  w.clock = NOW + 400
+  const held = gate()
+  let reads = 0
+  let used = false
+  Object.defineProperty(w, 'nowGate', { configurable: true,   // holds the clear's second clock.now
+    get: () => { if (used) return null; reads += 1; return reads >= 2 ? held : null },
+    set: (v: any) => { if (v === null && reads >= 2) used = true } })
+  await t.prompt.change({ text: '' })    // the clear's first clock.now answers, its write's waits
+  await settle()
+  await t.prompt.edit(type('', 'k'))
+  held.go()
+  await settle()
+  expect(reads).toBe(3)
+  expect(w.log).toEqual(['write a secret pasted by mistake', 'write '])
+})
