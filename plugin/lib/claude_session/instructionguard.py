@@ -33,7 +33,7 @@ strict reading stood in, and a gated one is denied with its own reason. So a lin
 reading cannot split, a `cd` it cannot resolve, and text that holds a write (a heredoc body, a
 quoted line, a commit message naming the file after a write word) are refused when the loose
 reading's word is gated; what passes is a target neither reading resolves, a gated file a
-command neither knows writes (`dd`, `ln`, `truncate`, a script, a name in a variable), and a
+command neither knows writes (`dd`, `truncate`, a script, a name in a variable), and a
 `cd` the strict reading wrongly follows on a plain line (`false && cd /tmp; ...`).
 
 R4: an exception lets the call through with one `open` line in the session's `guard.jsonl`;
@@ -417,7 +417,7 @@ def _folder_list_removed(p: str, env, fold: bool) -> str | None:
 
 # ---- R3, g3: the Bash line --------------------------------------------------------------
 
-_WRITE_WORD = re.compile(r">|\b(?:tee|sed|perl|cp|mv|install|python[0-9.]*|rm|unlink|git)\b")
+_WRITE_WORD = re.compile(r">|\b(?:tee|sed|perl|cp|mv|install|ln|python[0-9.]*|rm|unlink|git)\b")
 
 
 def _loose_gated(command: str, cwd, env, cache: dict, found: list, stood: set):

@@ -74,7 +74,8 @@ _PERL_I = re.compile(r"-[pnlaws0]*i")
 _LITERAL = re.compile(r"""(['"])((?:\\.|(?!\1)[^\\\n])*)\1""")
 _TAKES = {"install": frozenset({"-m", "-o", "-g", "-S", "--mode", "--owner", "--group",
                                 "--suffix"}),
-          "cp": frozenset({"-S", "--suffix"}), "mv": frozenset({"-S", "--suffix"})}
+          "cp": frozenset({"-S", "--suffix"}), "mv": frozenset({"-S", "--suffix"}),
+          "ln": frozenset({"-S", "--suffix"})}     # n187: `ln` writes its link as `cp` its copy
 
 
 def _heredocs(text: str):
@@ -314,12 +315,13 @@ def _copy_args(name: str, args: list):
 
 
 def _copy_like(name: str, args: list, cwd, env):
-    """(sources, destinations) of `cp`, `mv` or `install`."""
+    """(sources, destinations) of `cp`, `mv`, `install` or `ln` (n187: `ln` with one source
+    links it into the folder by its name)."""
     srcs, tdir = _copy_args(name, args)
     if tdir is not None:
         return srcs, [os.path.join(tdir, os.path.basename(s.rstrip("/"))) for s in srcs]
     if len(srcs) < 2:
-        return srcs, []
+        return srcs, [os.path.basename(s.rstrip("/")) for s in srcs if name == "ln"]
     dst, srcs = srcs[-1], srcs[:-1]
     r = _resolve(dst, cwd, env)
     if r is not None and os.path.isdir(r):
@@ -1341,6 +1343,8 @@ def _loose(text: str) -> list:
             elif len(srcs) > 1:
                 found.append(("write", srcs[-1], moves))
                 srcs = srcs[:-1]
+            elif name == "ln" and srcs:           # n187: one source, linked by its name
+                found.append(("write", os.path.basename(srcs[0].rstrip("/")), moves))
             if name == "mv":
                 found += [("remove", s, moves) for s in srcs]
         elif name in ("rm", "unlink"):

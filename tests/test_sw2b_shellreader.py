@@ -124,3 +124,29 @@ def test_n186_an_escaped_redirect_still_runs_the_next_command(gate):
         assert gate(line, "/sw2b/r", {C}) == (C, instructionguard.LOOSE)
     assert _loose("echo x >&2; echo y >& CLAUDE.md") == {"CLAUDE.md"}
     assert _loose("cat a 2>&1 | tee b") == {"b"}
+
+
+# ---- n187: `ln` writes its link --------------------------------------------------------
+
+N187 = ["ln -f a CLAUDE.md", "ln -sf /x/CLAUDE.md", "ln -s ../a CLAUDE.md",
+        "ln -sfn a CLAUDE.md", "ln -t . /x/CLAUDE.md", "ln --target-directory=. /x/CLAUDE.md",
+        r"cp a \>& ln -f a CLAUDE.md", r"tee \<& ln -f a CLAUDE.md",
+        r"bash -lc 'cp a \>& ln -f a CLAUDE.md'", "cd /sw2b/r && ln -S .b -f a CLAUDE.md"]
+
+
+@pytest.mark.parametrize("line", N187, ids=[str(i) for i in range(len(N187))])
+def test_n187_ln_is_a_writer(line, gate):
+    assert C in _strict(line)
+    assert gate(line, "/sw2b/r", {C}) == (C, instructionguard.STRICT)
+
+
+def test_n187_ln_in_a_line_no_reading_splits(gate):
+    line = "eval 'ln -f a CLAUDE.md'"
+    assert _loose(line) == {"CLAUDE.md"}
+    assert gate(line, "/sw2b/r", {C}) == (C, instructionguard.LOOSE)
+
+
+def test_n187_ln_elsewhere_passes(gate):
+    for line in ("ln -s a b", "ln -sf /x/CLAUDE.md sub/", "ln a sub/CLAUDE.md"):
+        assert gate(line, "/sw2b/r", {C}) is None, line
+    assert _strict("ln -s a b c") == ["/sw2b/r/c"]
