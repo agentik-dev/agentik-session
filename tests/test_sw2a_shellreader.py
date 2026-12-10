@@ -143,3 +143,25 @@ def test_n183_the_8kb_line_is_read_at_once():
     found = shellreader._strict(line, "/sw2a/r", E, 0, False, True, set())
     assert time.monotonic() - began < 1.0
     assert found and all(f[1].endswith("/out") for f in found)
+
+
+# ---- fix 1 F3: joins never deny a line that names no gated file ------------------------
+
+@pytest.mark.parametrize("shape", ["cd p%d && make 2>&1 | tee log%d; cd ..; ",
+                                   "(cd p%d && make > ../log%d); ",
+                                   "pushd d%d; ls | tee o%d; popd; ",
+                                   "echo | cat; cd d%d; echo x > o%d; "])
+def test_f3_ordinary_lines_with_joins_pass(gate, shape):
+    line = "".join(shape % (k, k) for k in range(40))
+    assert gate(line, "/sw2a/r", set()) is None
+
+
+def test_f3_the_12kb_line_passes(gate):
+    line = "echo | cat; " + "cd a; " * 2000 + "echo x > out"
+    assert gate(line, "/sw2a/r", set()) is None
+
+
+def test_f3_a_join_still_finds_the_gated_file(gate):
+    line = "".join("cd p%d && make 2>&1 | tee log%d; cd ..; " % (k, k) for k in range(40))
+    gated = "/sw2a/r/p7/CLAUDE" + ".md"
+    assert gate(line + "cd p7; cp a CLAUDE" + ".md", "/sw2a/r", {gated}) is not None
