@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import stat
 
 
 def _pin() -> str:
@@ -11,9 +12,11 @@ def _pin() -> str:
     lib = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
     for path in (os.path.join(os.path.dirname(lib), ".claude-plugin", "plugin.json"),
                  os.path.join(lib, "plugin.json")):
-        try:
-            with open(path, encoding="utf-8") as fh:
-                version = json.load(fh)["version"]
+        try:     # n539: opened without waiting, read only as a regular file (a pipe holds none)
+            with open(path, "rb", opener=lambda p, n: os.open(p, n | os.O_NONBLOCK)) as fh:
+                if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                    continue
+                version = json.loads(fh.read().decode("utf-8"))["version"]
         except (OSError, ValueError, KeyError, TypeError):
             continue
         if isinstance(version, str) and version:
