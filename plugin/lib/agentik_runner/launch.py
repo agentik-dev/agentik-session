@@ -58,6 +58,9 @@ def plugin_search() -> list[Path]:
     if PLUGIN_SEARCH is not None:
         return list(PLUGIN_SEARCH)
     home = Path.home()
+    if not home.is_absolute():
+        # a relative HOME would search under the current folder: no default folder then
+        return []
     return [home / "code", home / ".claude" / "plugins"]
 # agentik-r1 §6.3 c13: a plugin's checkout folder, the agentik-* name first, then the
 # pre-rename one (r2 drops it).
@@ -125,6 +128,10 @@ class Launch:
 def resolve_plugin(name: str) -> Path | None:
     # Names first (the plain name, the agentik-* name, then the old), each searched in every
     # folder, so an old checkout never beats a new one in a later folder (ruling 8).
+    # No name, `.` or `..` (alone or as the last part) names a plugin: each would give a
+    # search folder or its parent.
+    if name.rstrip(os.sep).rsplit(os.sep, 1)[-1] in ("", ".", ".."):
+        raise LaunchError(f"plugin {name!r}: not a plugin's name (empty, '.' or '..')")
     candidates = [name, *PLUGIN_ALIASES.get(name, ())]
     search = plugin_search()
     for cand in candidates:
@@ -147,7 +154,10 @@ def resolve_plugin(name: str) -> Path | None:
     # in never supplies a plugin, as it never decides the repo (findings F1).
     if os.sep not in name and not name.startswith("~"):
         return None
-    p = Path(name).expanduser()
+    try:
+        p = Path(name).expanduser()
+    except RuntimeError as e:  # `~user` for a user with no home
+        raise LaunchError(f"plugin {name!r}: {e}") from None
     return p if p.is_dir() else None
 
 
