@@ -1214,27 +1214,33 @@ def next_version(version):
 def branch_floor(cwd, head, ours, plan):
     """Row n610: the branch's version where the merge's plan took main's side of plugin.json's
     version line and the branch's is above main's (semver precedence), the version the stamp is
-    then given. Row n621: where the branch's version equals main's, the next above main's, so
-    two mains never share a version (the stamp keeps a version where no plugin path changed).
-    Else "", the stamp's own next above main's."""
+    then given. Row n621: where the branch's version is not above main's, equal or below, the
+    next above main's, so two mains never share a version (the stamp keeps a version where no
+    plugin path changed, and a branch below main's is at main's once main is merged into it:
+    review 1 of M5f, F1). Else "", the stamp's own next above main's."""
     mine, theirs = (version_of(lines_of(blob_at(cwd, rev, MANIFEST))) for rev in (head, ours))
     a, b = precedence(mine), precedence(theirs)
     if a is None or b is None:
         return ""
-    if a == b:
+    if a <= b:
         new = next_version(theirs)
         return new if precedence(new) is not None and precedence(new) > b else ""
     if not plan or MANIFEST not in plan["files"]:
         return ""
-    return mine if a > b else ""
+    return mine
 
 
 def do_stamp(tree, branch, given, base, floor=""):
     """R5: `make stamp` against main's commit as read; its lines as one commit, or none. With
     `floor` (rows n610 and n621, branch_floor's) the stamp is given that version as
-    STAMP_VERSION."""
+    STAMP_VERSION; the note says the branch's version is kept where `floor` is the branch's own
+    (row n610, above main's), and says the version given where the landing gives a new one."""
     at("stamp")
-    note("stamp: make stamp in " + tree + (", STAMP_VERSION %s given" % floor if floor else ""))
+    if floor and floor == version_of(lines_of(blob_at(tree, given, MANIFEST))):
+        said = ", the branch's version %s kept" % floor
+    else:
+        said = ", STAMP_VERSION %s given" % floor if floor else ""
+    note("stamp: make stamp in " + tree + said)
     before = read(tree, "rev-parse", "-q", "--verify", "HEAD")[1]
     try:
         code = run(tree, "make", "stamp", "STAMP_BASE=" + base,
