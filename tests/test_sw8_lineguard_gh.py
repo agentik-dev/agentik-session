@@ -1,0 +1,89 @@
+"""sw8-lineguard-gh: wish-list rows n611 to n615, the push rule's reading of gh.
+
+Every case is a payload through `hooks.pre_tool_use` under a temp home H, as in
+`test_sw4_lineguard.py`: `H/tree/CLAUDE.md` arms `Pushes`; A is `H/tree/armed`, a checkout. The
+repos and paths are made up and no line is run.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugin" / "lib"))
+
+from claude_session import hooks, resolver  # noqa: E402
+
+SID, TUID = "s1", "toolu_1"
+HELPER = {"agent_id": "agent-1"}
+
+
+@pytest.fixture
+def box(tmp_path, monkeypatch):
+    class B:
+        pass
+    b = B()
+    h = Path(os.path.realpath(tmp_path)) / "h"
+    (h / ".claude").mkdir(parents=True)
+    b.env = {"HOME": str(h), "XDG_STATE_HOME": str(tmp_path / "state"), "PATH": "/usr/bin:/bin"}
+    monkeypatch.setenv("HOME", str(h))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    b.state = resolver.state_dir(b.env)
+    (h / "tree").mkdir()
+    (h / "tree" / "CLAUDE.md").write_text("# The tree\n\n5. **Pushes.** The sitting pushes.\n")
+    b.a = h / "tree" / "armed"
+    (b.a / ".git").mkdir(parents=True)
+    return b
+
+
+def _run(b, command, **more):
+    shutil.rmtree(resolver.session_dir(b.state, SID) / "refused", ignore_errors=True)
+    p = {"session_id": SID, "transcript_path": "/t.jsonl", "hook_event_name": "PreToolUse",
+         "tool_name": "Bash", "tool_input": {"command": command}, "tool_use_id": TUID,
+         "cwd": str(b.a), **HELPER, **more}
+    out = hooks.pre_tool_use(p, b.env)
+    assert '"ask"' not in json.dumps(out)
+    h = out.get("hookSpecificOutput") or {}
+    return h.get("permissionDecision"), h.get("permissionDecisionReason") or ""
+
+
+def _refused(b, line):
+    got, why = _run(b, line)
+    assert got == "deny" and "the push rule" in why, line
+
+
+MUTATION = "'mutation { mergePullRequest(input:{pullRequestId:\"x\"}) { clientMutationId } }'"
+
+# ---- n611: `-h` or `--help` as a flag's value is no help -------------------------------------
+
+N611_PUSHES = ["gh pr merge 3 --squash --body --help", "gh pr merge 3 --squash -b -h",
+               "gh pr merge 3 --squash --subject --help", "gh pr merge 3 --squash -t -h",
+               "gh pr merge 3 -db --help", "gh pr merge 3 --body-file -h",
+               "gh pr merge 3 --match-head-commit --help", "gh repo sync -b --help",
+               "gh repo sync --source -h"]
+N611_PASSES = ["gh pr merge --help", "gh pr merge 3 -s --help", "gh pr merge 3 --body x --help",
+               "gh pr merge 3 -bx -h", "gh pr merge 3 --body=x --help", "gh repo sync -h",
+               "gh pr -R o/r merge -h", "gh repo sync -s o/r --help"]
+
+
+@pytest.mark.parametrize("line", N611_PUSHES)
+def test_n611_help_as_a_flags_value_is_a_merge(box, line):
+    _refused(box, line)
+
+
+@pytest.mark.parametrize("line", N611_PASSES)
+def test_n611_a_help_word_that_is_no_value_passes(box, line):
+    assert _run(box, line)[0] is None, line
+
+
+def test_n611_the_main_thread_passes(box):
+    p = {"session_id": SID, "transcript_path": "/t.jsonl", "hook_event_name": "PreToolUse",
+         "tool_name": "Bash", "tool_input": {"command": "gh pr merge 3 --body --help"},
+         "tool_use_id": TUID, "cwd": str(box.a)}
+    assert not (hooks.pre_tool_use(p, box.env).get("hookSpecificOutput") or {})

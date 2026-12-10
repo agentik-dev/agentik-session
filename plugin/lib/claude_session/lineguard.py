@@ -1358,6 +1358,30 @@ _GH_API_TAKES = ("-X", "--method", "-H", "--header", "-f", "--raw-field", "-F", 
                  "--cache")
 _GQL_MOVES = re.compile(r"(?<!\w)(?:mergePullRequest|mergeBranch|updateRefs?|createRef|deleteRef"
                         r"|createCommitOnBranch|enablePullRequestAutoMerge)(?!\w)")
+# n611: the write verbs' options with a value, long and short, `-R`/`--repo` in both
+_GH_WRITE_TAKES = {
+    ("pr", "merge"): (("--body", "--subject", "--body-file", "--author-email",
+                       "--match-head-commit", "--repo"), "btFAR"),
+    ("repo", "sync"): (("--branch", "--source", "--repo"), "bsR")}
+
+
+def _gh_help(a: list, verb: list) -> bool:
+    """n611: whether a gh write verb asks for its help: a word `-h` or `--help` that is no
+    option's value (pflag takes `--body --help` as the body, and `-db -h` as `-d -b -h`)."""
+    longs, shorts = _GH_WRITE_TAKES[tuple(verb)]
+    i = 0
+    while i < len(a):
+        w = a[i]
+        if w in _HELP:
+            return True
+        if w in longs:
+            i += 1
+        elif w[:1] == "-" and w[1:2] not in ("-", ""):
+            k = next((j for j, ch in enumerate(w[1:], 1) if ch in shorts), None)
+            if k == len(w) - 1:
+                i += 1                      # the last letter takes the next word as its value
+        i += 1
+    return False
 
 
 def _gh_verb(a: list) -> list:
@@ -1380,8 +1404,9 @@ def _gh_push(c) -> bool:
     if os.path.basename(c.name).lower() != "gh":
         return False
     a = c.args
-    if _gh_verb(a) in _GH_WRITES:
-        return not any(w in _HELP for w in a)   # fix 1 N1: a write verb's help is a read
+    verb = _gh_verb(a)
+    if verb in _GH_WRITES:
+        return not _gh_help(a, verb)            # fix 1 N1: a write verb's help is a read
     if a[:1] != ["api"]:
         return False
     end = next((w for i, w in enumerate(a[1:], 1)
