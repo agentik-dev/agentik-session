@@ -9,6 +9,7 @@ dict is denied by the reviewer rule, as the rule alone denies it.
 Every state is under the per-test temp roots (conftest); no test starts a `claude` or a `make`.
 """
 import json
+import math
 import os
 
 import pytest
@@ -190,6 +191,17 @@ def test_n429_sleep_seconds_reads_both_forms():
     assert hooks._sleep_seconds(["1e"]) is None
     assert hooks._sleep_seconds(["0x"]) is None
     assert hooks._sleep_seconds(["5"]) == 5.0
+    assert hooks._sleep_seconds(["+90"]) == 90.0
+    assert hooks._sleep_seconds(["INF"]) == hooks._sleep_seconds(["Infinity"]) == math.inf
+    assert hooks._sleep_seconds(["++9"]) is None
+
+
+@pytest.mark.parametrize("command,clause", [("sleep +90", "a sleep of 90 s"),
+                                            ("sleep INF", "a sleep of infinity s"),
+                                            ("sleep Infinity", "a sleep of infinity s")])
+def test_n429_strtod_sign_and_case(command, clause):
+    _session()
+    assert call(command) == denied(clause)
 
 
 # ---- n506: a helper's Bash with no dict for its input -------------------------------------

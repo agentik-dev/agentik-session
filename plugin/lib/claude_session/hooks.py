@@ -1181,7 +1181,9 @@ def _sleep_seconds(args: list) -> float | None:
     number is read as strtod reads it, an exponent and a hex number included."""
     total = 0.0
     for a in args or [None]:
-        if a in ("inf", "infinity"):
+        if isinstance(a, str) and a[:1] == "+":         # sw5 fix 1: strtod takes a sign
+            a = a[1:]
+        if isinstance(a, str) and a.lower() in ("inf", "infinity"):     # and is case-blind
             return math.inf
         m = _DURATION.match(a) if isinstance(a, str) else None
         if m is None:
