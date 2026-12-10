@@ -18,8 +18,9 @@ The map is no session setting: it changes no session's posture, only the box a p
 written in (`lines._route`). Packet lr6-live-takes: it applies only while the repo has no live
 session (`standing.live`); a live session in a mapped repo takes its own lines, and at its take
 moves into its own box those waiting for it in its answerer's (`lines._carry`). The profiles
-file and the resolver never read it. Each path is compared by its real path, folded
-as a line box's key; nothing here writes.
+file and the resolver never read it. Each path is compared by its real path, folded as a line
+box's key (`answerer` also by the map's own spelling of a `for`, sw11b n644); nothing here
+writes.
 """
 from __future__ import annotations
 
@@ -87,6 +88,8 @@ def _rows(doc, env, spelt=None) -> dict:
         answerers[lines._fold(h)] = h
         for i, f in enumerate(fors):
             t = _place(f, env, f"row {name}'s for item {i + 1}")
+            if t == os.sep:                 # sw11b n644: no row answers for every path
+                raise ValueError(f"row {name}'s for item {i + 1} is the root, /")
             key = lines._fold(t)
             if key in whom and not lines.same(whom[key], h):
                 raise ValueError(f"{t} has two answerers, {whom[key]} and {h}")
@@ -141,9 +144,19 @@ def read(env=None, spelt=None) -> tuple[dict, str | None]:
 
 
 def answerer(t: str, env=None) -> tuple[str | None, str | None]:
-    """(the checkout that answers for the real path `t`, or None; the map's fault, or None)."""
-    whom, fault = read(env)
-    return whom.get(lines._fold(t)) if whom else None, fault
+    """(the checkout that answers for `t`, or None; the map's fault, or None). `t` is matched
+    by both spellings of a row's `for` (sw11b n644): its real path, and the path as the map
+    names it, so a checkout moved with a link left at its old path keeps the answers stored
+    for that path. A spelling the map does not name is matched by its real path alone."""
+    spelt: dict = {}
+    whom, fault = read(env, spelt)
+    if not whom:
+        return None, fault
+    h = whom.get(lines._fold(t))
+    if h is None:
+        h = next((whom[key] for key, names in spelt.items()
+                  if any(lines.same(n, t) for n in names)), None)
+    return h, fault
 
 
 def answered(t: str, env=None) -> bool:
