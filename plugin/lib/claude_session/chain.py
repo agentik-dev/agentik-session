@@ -49,8 +49,9 @@ try:
 except ImportError:                                     # pragma: no cover  (not POSIX)
     termios = None
 
-from . import charter, gate, harness, hooks, launch, ledger, meter, models, resolver, store
+from . import charter, gate, harness, hooks, ledger, meter, models, resolver, store
 from . import state as statefile
+from agentik_runner import launch
 
 # §3.1's allowlist; a refused flag is named, and adding one is a one-line change.
 ALLOWED = frozenset({

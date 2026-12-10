@@ -2385,7 +2385,7 @@ def _cache_line(payload: dict) -> str | None:
 def _cache_line_drop(payload: dict, env) -> None:
     """Row ux14-cache-edges R1, R2: the session's CACHE_LINE removed, so its next prompt says
     the cache line again: at a compaction (SessionStart, `source` compact) and on a prompt
-    with pacing off. Never raises."""
+    with pacing off, or with posture off (wish-list n596). Never raises."""
     try:
         own = _session_dir(payload.get("session_id"), env, fallback=False)
         if own is not None:
@@ -2500,6 +2500,7 @@ def user_prompt_submit(payload: dict) -> dict:
     unconfirmed = _unconfirmed_line(payload, os.environ)  # rc1 R2: every posture, never raises
     cfg, zone = state(sid)
     if cfg.posture == "off":
+        _cache_line_drop(payload, os.environ)          # n596: posture back on says it again
         return _gate_ups(payload, {} if not unconfirmed else {"hookSpecificOutput": {
             "hookEventName": "UserPromptSubmit", "additionalContext": unconfirmed}})
 

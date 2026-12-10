@@ -1,6 +1,7 @@
 import pytest
 
-from claude_session import chain, cli, launch
+from agentik_runner import launch
+from claude_session import chain, cli
 from claude_session.sessionconfig import SessionConfig
 
 
