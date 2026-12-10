@@ -518,7 +518,8 @@ def _meter_words(m: dict, burst=None) -> str:
     """R2: plain words, whole percentages rounded down, nothing else; sw1 W4: `burst`, the
     burst's line as a share where its CHECKPOINT can fire (`_burst_named`), named after the
     80% one; sw1 W2: `window: guessed` where the meter's window is, and then (F3) the
-    checkpoint is said to be held, never to have come."""
+    checkpoint is said to be held, never to have come; sw11a n640: at or past 100%, where
+    `_signal` says it, that it came at 100%."""
     def pct(v) -> int:
         try:
             return max(0, int(math.floor(float(v))))
@@ -530,6 +531,8 @@ def _meter_words(m: dict, burst=None) -> str:
             if _num(burst) and 0 < float(burst) <= 1 else "")
     words = (f"session meter: {pct(m.get('pct_context'))}% of context, "
              f"{pct(m.get('pct_turns'))}% of turns; ")
+    if m.get("window_guessed") is True and used >= 100:  # sw11a n640: `_signal` says it at 100%
+        return words + "the checkpoint came at 100%; window: guessed"
     if m.get("window_guessed") is True:                 # sw1 F3: held, it never came
         return (words + f"the checkpoint at {round(100 * k)}%{also}{',' if also else ''} "
                 "is held; window: guessed")
