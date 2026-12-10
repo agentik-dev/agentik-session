@@ -23,7 +23,7 @@ agentik-session = "claude_session.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["plugin/lib"]
-include = ["claude_session*", "agentik_runner*"]
+include = ["claude_session*", "agentik_runner*", "agentik_term*"]
 
 # The one pin is plugin.json (design/04 §6); the package reads it.
 [tool.setuptools.dynamic]
