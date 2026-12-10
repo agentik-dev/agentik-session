@@ -69,8 +69,7 @@ VERSION = re.compile(r"[A-Za-z0-9.+-]{1,64}\Z")     # a version printed as it is
 OWN = ("user", "managed", None)
 MAKEFILES = ("GNUmakefile", "makefile", "Makefile")     # make's own order
 PS_WALL = 10
-DROP = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
-        "MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS", "MAKEFILES", "MAKELEVEL")    # land.main's
+DROP = land.DROPPED     # the eight names land.main drops (F5)
 
 
 class Red(Exception):
