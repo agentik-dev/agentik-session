@@ -656,10 +656,12 @@ def _close_call(payload: dict, env) -> None:
 
 def _helper_charter(payload: dict) -> bool:
     """Packet n33 R6: a helper's (agent_id) Bash whose command names this tool's `charter`
-    with any word but a read-only verb right after it (HELPER_CHARTER)."""
+    with any word but a read-only verb right after it (HELPER_CHARTER). n506: a `tool_input`
+    that is no dict is False, so the rules after it still run."""
     if not payload.get("agent_id") or payload.get("tool_name") != "Bash":
         return False
-    cmd = (payload.get("tool_input") or {}).get("command")
+    ti = payload.get("tool_input")
+    cmd = ti.get("command") if isinstance(ti, dict) else None
     return isinstance(cmd, str) and HELPER_CHARTER.denies(cmd)
 
 
@@ -710,7 +712,11 @@ _TOOL_WORDS = frozenset({"agentik-session", "claude-session", "claude_session"})
 _LOOP_WORDS = frozenset({"while", "until", "for"})
 _RUN_WAIT = frozenset({"--wai", "--wait"})    # `gate run`'s `--wait` and its one abbreviation
 _WORD = re.compile(r"[^ \t\r\n;&|<>()`]+")
-_DURATION = re.compile(r"(\d+(?:\.\d*)?|\.\d+)([smhd]?)\Z")
+_DURATION = re.compile(r"((?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"      # n429: as strtod reads
+                       r"|0[xX](?:[0-9a-fA-F]+(?:\.[0-9a-fA-F]*)?|\.[0-9a-fA-F]+)"
+                       r"(?:[pP][+-]?\d+)?)([smhd]?)\Z")
+INNER_DEPTH = 3                         # n429: an `eval`'s or nested shell's script, read so deep
+_UNREAD = re.compile(r"\b(?:sleep|while|until|for)\b")     # sw5 fix 1, F2: in a script unread
 _UNIT = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
 
 
@@ -1026,6 +1032,7 @@ _PAREN_OPEN = ("(", shellreader._MASK["("])     # a paren as written, and as the
 _PAREN_SHUT = (")", shellreader._MASK[")"])
 _TICKS = ("`", shellreader._MASK["`"])
 _BREAKS = " \t\n;&|<>" + "".join(_PAREN_OPEN + _PAREN_SHUT + _TICKS)    # a word starts after one
+_KEYWORD = re.compile("(?:[a-z]+|!|\\{)(?=[" + re.escape(_BREAKS) + "]|\\Z)")   # n428: as _KEY
 
 
 def _masked(text: str) -> str:
@@ -1033,18 +1040,28 @@ def _masked(text: str) -> str:
     return shellreader._mask(shellreader._here_scan(text)[0])
 
 
-def _unquoted(text: str) -> str:
+def _unquoted(text: str, frames: list | None = None) -> str:
     """The reader's masked text with each quoted span and each backslashed character turned
     into one `_`, so no word in quotes is read. Build 2, R1: the text of a `$(...)` or of
     backticks inside double quotes is kept and read afresh, its own quotes blanked in turn.
     Build 3, S1: in that text a comment, a `#` at a word's start, is dropped up to its newline,
-    in backticks up to a backtick, as the mask drops one outside quotes."""
+    in backticks up to a backtick, as the mask drops one outside quotes.
+    n428: in a substitution's text a `$(` opens a `$(` frame and, in a `$(` frame, a backtick
+    opens a backtick frame; a `$(` frame counts its `case`s at a command's start, as the mask
+    does, so a pattern's `)` closes nothing; a substitution's closing mark is no break, so a
+    `#` glued to it starts no comment. sw5 fix 1, F1: the cases are counted per paren depth,
+    so a pattern's `)` in a group is read against the group's cases before it closes one;
+    the text of each `$(` frame that counted a `case` is added to `frames`, where the reader's
+    own read of such a frame in quotes can end it early."""
     masked = _masked(text)
-    out, i, n, start = [], 0, len(masked), False
-    stack = []      # the open frames: a quote, or inside double quotes "`" or [depth] for `$(`
-    while i < n:
+    starts = {}     # id of an open `$(` frame: [where its text starts, whether it held a case]
+    out, i, n, start, cmd = [], 0, len(masked), False, False
+    stack = []      # the open frames: a quote, or inside double quotes "`" or, for `$(`, the
+    while i < n:    # cases open at each paren depth; `cmd`: at a command's start, where `case`
+                    # and `esac` count
         c = masked[i]
         top = stack[-1] if stack else None
+        sub = top == "`" or isinstance(top, list)
         if top == "'":
             if c == "'":
                 stack.pop()
@@ -1058,22 +1075,38 @@ def _unquoted(text: str) -> str:
                 stack.pop()
             elif c == "$" and masked[i + 1:i + 2] in _PAREN_OPEN:
                 stack.append([0])
+                starts[id(stack[-1])] = [i + 2, False]
                 out.append(" ")
-                i, start = i + 1, True
+                i, start, cmd = i + 1, True, True
             elif c in _TICKS:
                 stack.append("`")
                 out.append(" ")
-                start = True
+                start = cmd = True
             i += 1
             continue
         if c == "\\":                   # a line's own text, or a substitution's in quotes
             out.append("_")
-            i, start = i + 2, False
+            i, cmd, start = i + 2, cmd and not start, False
             continue
-        if c == "#" and start and (top == "`" or isinstance(top, list)):
+        if c == "#" and start and sub:
             while i < n and masked[i] != "\n" and not (top == "`" and masked[i] in _TICKS):
                 i += 1
             continue
+        if sub and c == "$" and masked[i + 1:i + 2] in _PAREN_OPEN:     # n428: in any frame
+            stack.append([0])
+            starts[id(stack[-1])] = [i + 2, False]
+            out.append("  ")
+            i, start, cmd = i + 2, True, True
+            continue
+        if start and c not in _BREAKS:              # a word starts
+            m = _KEYWORD.match(masked, i) if cmd else None
+            w = m.group() if m else ""
+            if isinstance(top, list):
+                top[-1] += (w == "case") - (w == "esac" and top[-1] > 0)
+                starts[id(top)][1] = starts[id(top)][1] or w == "case"
+            cmd = w in shellreader._LEAD
+        elif c in ";&|\n" or c in _PAREN_OPEN:
+            cmd = True
         start = c in _BREAKS
         if c in "'\"":
             stack.append(c)
@@ -1081,11 +1114,24 @@ def _unquoted(text: str) -> str:
         elif top == "`" and c in _TICKS:
             stack.pop()
             out.append(" ")
+            start = cmd = False                     # n428: a closing mark is no break
+        elif isinstance(top, list) and c in _TICKS:     # n428: a backtick in a `$(` frame
+            stack.append("`")
+            out.append(" ")
+            cmd = True
         elif isinstance(top, list) and (c in _PAREN_OPEN or c in _PAREN_SHUT):
-            if c in _PAREN_SHUT and not top[0]:
-                stack.pop()
+            if c in _PAREN_OPEN:
+                top.append(0)                       # sw5 fix 1, F1: a depth's own cases
+            elif top[-1]:                           # n428: a `case` pattern's `)`
+                cmd = True
+            elif len(top) > 1:
+                top.pop()
             else:
-                top[0] += 1 if c in _PAREN_OPEN else -1
+                at, cased = starts.pop(id(top))
+                if cased and frames is not None:
+                    frames.append(masked[at:i].translate(shellreader._UNMASK))
+                stack.pop()
+                start = cmd = False                 # n428: a closing mark is no break
             out.append(" ")
         else:
             out.append(c)
@@ -1118,10 +1164,10 @@ def _heavy_forms(c, index: dict) -> set:
     return forms
 
 
-def _loops(command: str, cmds) -> bool:
+def _loops(command: str, cmds, inner=()) -> bool:
     """hw2 H1, L10: `while`, `until` or `for` as a word of the line's masked text, or of a
-    first-level shell's `-c` script the reader yields."""
-    texts = [command]
+    first-level shell's `-c` script the reader yields; n429: or of a script in `inner`."""
+    texts = [command, *inner]
     for c in cmds:
         if c.level == 0 and c.name in shellreader._SHELLS5:
             kind, k = shellreader._script(c.args)
@@ -1131,16 +1177,74 @@ def _loops(command: str, cmds) -> bool:
 
 
 def _sleep_seconds(args: list) -> float | None:
-    """GNU sleep's sum of its arguments, None where one is not read as a duration."""
+    """GNU sleep's sum of its arguments, None where one is not read as a duration. n429: a
+    number is read as strtod reads it, an exponent and a hex number included."""
     total = 0.0
     for a in args or [None]:
-        if a in ("inf", "infinity"):
+        if isinstance(a, str) and a[:1] == "+":         # sw5 fix 1: strtod takes a sign
+            a = a[1:]
+        if isinstance(a, str) and a.lower() in ("inf", "infinity"):     # and is case-blind
             return math.inf
         m = _DURATION.match(a) if isinstance(a, str) else None
         if m is None:
             return None
-        total += float(m.group(1)) * _UNIT[m.group(2)]
+        num = m.group(1)
+        try:
+            v = float.fromhex(num) if num[:2] in ("0x", "0X") else float(num)
+        except OverflowError:
+            v = math.inf
+        total += v * _UNIT[m.group(2)]
     return total
+
+
+def _sleep_args(c) -> list | None:
+    """The arguments of a `sleep` the command runs, None where it runs none. n429: a wrapper
+    the reader kept as the command, since it was named by a path (`/usr/bin/env sleep 90`),
+    is read past as the reader reads a bare one."""
+    words, name = [c.name, *c.args], c.name     # the reader's name is a base name already
+    for _ in range(INNER_DEPTH + 1):
+        if name == "sleep":
+            return words[1:]
+        if name not in shellreader._WRAPPERS:
+            return None
+        i, _, split = shellreader._head([name, *words[1:]], set())
+        if split is not None or i >= len(words):
+            return None
+        words = words[i:]
+        name = os.path.basename(words[0])
+    return None
+
+
+def _inner(cmds, here, env) -> tuple:
+    """n429: (the commands, the scripts, whether a script went unread) of each `eval`'s words
+    joined and each nested shell's `-c` script (one the reader yields past level 0, whose
+    script it does not read), read again by the reader down to INNER_DEPTH. sw5 fix 1, F2: the
+    `-c` script of a shell a fresh read yields at its level 0 joins the scripts, for the loop
+    words; a script past INNER_DEPTH that holds a sleep or a loop word goes unread."""
+    found, texts, todo, deep = [], [], [(c, 0) for c in cmds], False
+    while todo:
+        c, depth = todo.pop(0)
+        text = None
+        if c.name == "eval" and c.args:
+            text = " ".join(c.args)
+        elif c.name in shellreader._SHELLS5 and c.level > 0:     # level 0's: the reader's
+            kind, k = shellreader._script(c.args)
+            text = c.args[k] if kind == "c" and k is not None else None
+        if text is None:
+            continue
+        if depth >= INNER_DEPTH:
+            deep = deep or _UNREAD.search(text) is not None
+            continue
+        got, _ = shellreader.commands(text, here, env)
+        texts.append(text)
+        for g in got:
+            if g.level == 0 and g.name in shellreader._SHELLS5:     # F2: the reader's own
+                kind, k = shellreader._script(g.args)
+                if kind == "c" and k is not None:
+                    texts.append(g.args[k])
+        found += got
+        todo += [(g, depth + 1) for g in got]
+    return found, texts, deep
 
 
 def _seconds_word(n: float) -> str:
@@ -1239,9 +1343,10 @@ def _helper_wait(payload: dict, env) -> dict | None:
                 if m:
                     heavy = True                             # hw2 H4: told
                     hit |= m
-            if c.name == "sleep":
+            sa = _sleep_args(c)
+            if sa is not None:
                 sleeps = True
-                n = _sleep_seconds(c.args)
+                n = _sleep_seconds(sa)
                 slept += n or 0.0
                 if clause is None and n is not None and n >= LONG_SLEEP:
                     clause = f"a sleep of {_seconds_word(n)} s"
@@ -1260,11 +1365,25 @@ def _helper_wait(payload: dict, env) -> dict | None:
                 continue
             seen.add((aid, j))
             new.append([aid, j])
+        inner, scripts, deep = _inner(cmds, here, env)
+        frames = []                                          # sw5 fix 1, F1: read again
+        _unquoted(command, frames)
+        again = [c for f in frames for c in shellreader.commands(f, here, env)[0]]
+        for k, c in enumerate(inner + again):                # n429: a sleep's judgement alone
+            sa = _sleep_args(c)
+            if sa is not None:
+                sleeps = True
+                n = _sleep_seconds(sa)
+                slept += (n or 0.0) if k < len(inner) else 0.0      # F1: the reader's, once
+                if clause is None and n is not None and n >= LONG_SLEEP:
+                    clause = f"a sleep of {_seconds_word(n)} s"
         clause = (clause or (ti.get("run_in_background") is True and "a background shell")
                   or (run_wait and "gate run --wait")
                   or (unbounded and f"a wait with no bound of {WAIT_BOUND} s or less")
                   or (slept >= LONG_SLEEP and f"sleeps of {_seconds_word(slept)} s")
-                  or (sleeps and _loops(command, cmds) and "a sleep in a loop") or None)
+                  or (sleeps and _loops(command, cmds, scripts) and "a sleep in a loop")
+                  or (deep and "a sleep or loop nested past the reader's reach")
+                  or None)
         if clause and value == "refuse":
             return _deny(f"agentik-session: an agent is never the wait ({clause}). "
                          + HELPER_WAIT_RULE, HELPER_WAIT_DENY)
