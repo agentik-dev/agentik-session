@@ -3989,13 +3989,53 @@ def _burst_stop(payload: dict, env, start=None) -> dict:
     counts (`_spawned`, F1); an `at` not finite is not counted and one later than now is read
     as now, while the stamp is at least the newest `at` (F2); the cheap tests come before the
     ledger's (F6). So no state of the session's folder holds two Stops in a row with no
-    helper's end between them, and a stamp not written holds nothing."""
+    helper's end between them, and a stamp not written holds nothing. sw11a n630: a job's
+    notice delivered inside a turn reaches no prompt hook, so first, while a `jobs/` record
+    that is no watcher's is open, the transcript's last 8 MiB (the payload's, else meter.json's)
+    is read: each notice block in an entry that is not the assistant's goes to `_jobs_notice`.
+    Where that removes such a record, an ALL IN was said (`burst.json`) and none is out, the
+    Stop says ALL IN with the CHECKPOINT the record held; with no CHECKPOINT it goes on as
+    before. An unreadable transcript is read as one with no notice."""
     from . import room
     try:
         if payload.get("stop_hook_active") is not False:
             return {}
         sid = payload.get("session_id")
         sdir = _session_dir(sid, env, fallback=False)
+        held = ([p for p, r in _jobs_open(sdir) if r.get("watcher") is not True]
+                if sdir is not None else [])
+        tp = held and (payload.get("transcript_path")
+                       or ((meter.load(sdir) or {}).get("transcript") or {}).get("path"))
+        if isinstance(tp, str) and tp:
+            def texts(o):
+                if isinstance(o, str):
+                    yield o
+                elif isinstance(o, (dict, list)):
+                    for v in (o.values() if isinstance(o, dict) else o):
+                        yield from texts(v)
+            try:
+                with open(tp, "rb") as f:
+                    f.seek(max(0, f.seek(0, os.SEEK_END) - (8 << 20)))
+                    tail = f.read()
+            except OSError:
+                tail = b""
+            got = []
+            for raw in tail.split(b"\n"):
+                if NOTICE_OPEN.encode() in raw:
+                    try:
+                        o = json.loads(raw)
+                    except ValueError:
+                        continue
+                    if isinstance(o, dict) and o.get("type") != "assistant":
+                        got.extend(t for t in texts(o) if NOTICE_OPEN in t)
+            if got:
+                _jobs_notice({"session_id": sid, "prompt": "\n".join(got)}, env)
+            if (any(not p.exists() for p in held) and _stamp_at(_state_json(sdir / BURST).get("at"))
+                    and state(sid, env)[0].posture != "off" and room.burst_out(sid, env) == []):
+                said = _burst_checkpoint(payload, env, sdir)
+                if said:
+                    return {"decision": "block",
+                            "reason": _all_in(sdir, _ended_ats(sdir).values()) + said}
         ended = _ended_ats(sdir) if sdir is not None else {}
         if not ended:
             return {}
