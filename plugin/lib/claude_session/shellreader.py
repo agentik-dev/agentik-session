@@ -31,7 +31,8 @@ def _tilde(word: str, env) -> str | None:
     return None if word.startswith("~") else word
 
 
-_HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|\\?([A-Za-z0-9_.-]+))")
+_HEREDOC = re.compile(r"(?<!<)<<(-?)[ \t]*(?:'([^'\n]*)'|\"([^\"\n]*)\"|"
+                      r"\\?([A-Za-z0-9_.-][A-Za-z0-9_.#-]*))")    # n174: `<<EOF#c`, one word
 _PH = "__g3_heredoc_%d__"
 _PH_RE = re.compile(r"__g3_heredoc_(\d+)__\Z")
 _PUNCT = ";&|<>()\n"
@@ -155,7 +156,8 @@ def _mask(text: str, bash3: bool = False, ticks: bool = True) -> str:
             elif opened[-1:] == ["${"] and (c == ")" or (c == "(" and prev[:1] != "$")):
                 c = _MASK[c]              # r2 F1, F4: a bare paren in `${` is a word's
             elif c == "(" or (c == "{" and prev == "$" and not (bash3 and "$(" in opened)):
-                opened.append("$" + c if prev[:1] == "$" else c)
+                opened.append("$" + c if prev[:1] == "$" else "w(" if c == "(" and prev in (
+                    "<", ">", "=") else c)    # n174: `<(`, `>(`, `a=(`: a word's, as `$(`
                 cases.append(0)
             elif c == "}" and opened[-1:] == ["${"]:
                 opened.pop()
@@ -168,7 +170,7 @@ def _mask(text: str, bash3: bool = False, ticks: bool = True) -> str:
                         out[-1] = _MASK[c]     # R8: one that closes nothing in a `${`'s tick
                 else:
                     cases.pop()
-                    start = opened.pop() != "$("
+                    start = opened.pop() not in ("$(", "w(")
                 cmd = start
             else:
                 if c == "`":                   # a command starts inside backticks
@@ -629,10 +631,24 @@ def _here_scan(text: str):
             out.append("$(")
             i, word = i + 2, True
             continue
+        elif c == "(" and word and text.startswith("((", i) and \
+                _arith_close(text, i + 2) is not None:    # n174 (n132): `((`, arithmetic
+            stack.append("m")
+            out.append("((")
+            i, word = i + 2, False
+            continue
+        elif text.startswith("$[", i) and "]" in text[i:]:    # n174 (n132): `$[`, arithmetic
+            j = text.index("]", i) + 1
+            out.append(text[i:j])
+            i, word = j, False
+            continue
         elif c == "(":
-            stack.append("p")
+            stack.append("w" if out and out[-1][-1:] in ("<", ">", "=") else "p")
         elif c == ")" and len(stack) > 1:
-            stack.pop()
+            if stack.pop() in "uw":       # n174: a `$(`'s, `<(`'s or `a=(`'s `)` ends no word
+                out.append(c)
+                i, word = i + 1, False
+                continue
         elif c == "<":
             m = _HEREDOC.match(text, i)
             if m:
