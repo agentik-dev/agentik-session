@@ -31,3 +31,5 @@ version = { attr = "claude_session.__version__" }
 
 [tool.setuptools.package-data]
 claude_session = ["profiles.yaml"]
+agentik_term = ["messages.md"]
+agentik_runner = ["PIN"]
