@@ -95,6 +95,7 @@ def _window_tables(path: Path) -> list:
     out = []
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", SyntaxWarning)     # another file's escapes are its own
+        warnings.simplefilter("ignore", DeprecationWarning)   # the same under 3.9
         tree = ast.parse(path.read_text())
     for node in ast.walk(tree):
         if not isinstance(node, ast.Dict) or not node.keys or None in node.keys:
