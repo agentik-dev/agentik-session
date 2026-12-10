@@ -1050,7 +1050,7 @@ R3_LEAD2 = ["echo x > \"a CLAUDE.md\"; cp a CLAUDE.md \\",          # review 1's
 def test_r3_f2_a_word_split_at_its_blank_leaves_no_credit(box, command):
     (box.repo / "sub").mkdir()
     out = instructionguard.check(_bash(command, box.repo), box.env)
-    reason = LOOSE_REASON if command in R3_LEAD2 else REASON
+    reason = LOOSE_REASON if command == R3_LEAD2[0] else REASON    # sw2a n174: `<(...)#c`, read
     assert _decision(out) == ("deny", reason.format(box.repo / "CLAUDE.md")), command
 
 

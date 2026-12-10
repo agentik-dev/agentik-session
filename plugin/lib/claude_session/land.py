@@ -32,7 +32,9 @@ the head is no merge; a merge with no conflict, or whose every conflict hunk is 
 made in the worktree; anything else is `red behind exit 1`, nothing written, a note naming each
 path. The derived lines (R3): plugin/.claude-plugin/plugin.json's one `"version"` line, a line
 opening `Status: version ` in README.md or design/readme/source.md, and any line of
-design/readme/rendered.sha256, each taking main's side, the stamp rewriting them; and the rows of
+design/readme/rendered.sha256, each taking main's side, the stamp rewriting them (where the
+version line conflicts and the branch's version is above main's, `make stamp` is given
+`STAMP_VERSION=<the branch's>`, so the landing keeps it: row n610); and the rows of
 NICE_TO_HAVE.md's and history/NICE-overflow.md's tables, merged by id (R4): main's rows stand, a
 row only the branch added is kept, a row one side removed and the other left is removed, a row
 both changed is red behind, a repeated id on any side of a hunk is red behind, and a row the
@@ -152,6 +154,7 @@ land --fresh` (`CLAUDE_SESSION_LAND_FRESH=1` in the job's env) always runs; `--d
 
 import glob
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -182,6 +185,9 @@ SIDECAR = "design/readme/rendered.sha256"
 NICE_FILES = ("NICE_TO_HAVE.md", "history/NICE-overflow.md")
 DERIVED = (MANIFEST,) + STATUS_FILES + (SIDECAR,) + NICE_FILES   # land4 R3's files
 REGULAR = ("100644", "100755")    # the modes the job writes (review 1, F1 to F3)
+_ID = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+SEMVER = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
+                    r"(?:-(%s(?:\.%s)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?" % (_ID, _ID))
 
 
 class Red(Exception):
@@ -1183,25 +1189,56 @@ def stamp_diff_off(tree, changed):
     return bad
 
 
+def version_of(lines):
+    """The version a `"version"` line among `lines` holds, or ""."""
+    for line in lines:
+        if is_version(line):
+            return line.split(":", 1)[1].strip().rstrip(",").strip().strip('"')
+    return ""
+
+
 def version_in(tree):
     """plugin.json's version as its `"version"` line holds it, or ""."""
     try:
         with open(os.path.join(tree, MANIFEST), encoding="utf-8", errors="replace") as fh:
-            for line in fh:
-                if is_version(line):
-                    return line.split(":", 1)[1].strip().rstrip(",").strip().strip('"')
+            return version_of(fh)
     except OSError:
-        pass
-    return ""
+        return ""
 
 
-def do_stamp(tree, branch, given, base):
-    """R5: `make stamp` against main's commit as read; its lines as one commit, or none."""
+def precedence(version):
+    """A sort key by semver precedence (scripts/stamp's), or None for a value not semver-shaped."""
+    m = SEMVER.fullmatch(version) if isinstance(version, str) else None
+    if m is None:
+        return None
+    core = tuple(int(n) for n in m.group(1, 2, 3))
+    if m.group(4) is None:
+        return core, 1, ()
+    return core, 0, tuple((0, int(i), "") if i.isdigit() else (1, 0, i)
+                          for i in m.group(4).split("."))
+
+
+def branch_floor(cwd, head, ours, plan):
+    """Row n610: the branch's version where the merge's plan took main's side of plugin.json's
+    version line and the branch's is above main's (semver precedence), the version the stamp is
+    then given; else "", the stamp's own next above main's."""
+    if not plan or MANIFEST not in plan["files"]:
+        return ""
+    mine, theirs = (version_of(lines_of(blob_at(cwd, rev, MANIFEST))) for rev in (head, ours))
+    a, b = precedence(mine), precedence(theirs)
+    return mine if a is not None and b is not None and a > b else ""
+
+
+def do_stamp(tree, branch, given, base, floor=""):
+    """R5: `make stamp` against main's commit as read; its lines as one commit, or none. With
+    `floor` (row n610, branch_floor's) the stamp is given that version as STAMP_VERSION."""
     at("stamp")
-    note("stamp: make stamp in " + tree)
+    note("stamp: make stamp in " + tree + (", the branch's version %s kept" % floor
+                                           if floor else ""))
     before = read(tree, "rev-parse", "-q", "--verify", "HEAD")[1]
     try:
-        code = run(tree, "make", "stamp", "STAMP_BASE=" + base)
+        code = run(tree, "make", "stamp", "STAMP_BASE=" + base,
+                   *(["STAMP_VERSION=" + floor] if floor else []))
         after = read(tree, "rev-parse", "-q", "--verify", "HEAD")[1]
         if after != before:
             # R5, R6: the stamp's lines are the job's to commit (review 1, F6).
@@ -1304,15 +1341,17 @@ def rerun(repo, tree, branch, full, steps):
         venv = os.path.join(tree, ".venv")
         if os.path.islink(venv):
             os.symlink(os.path.realpath(venv), os.path.join(place, ".venv"))
+        floor = ""
         for commit, second in steps:
             cur = read(place, "rev-parse", "HEAD")[1]
             if second:
                 plan = plan_merge(place, cur, second)
                 if plan is None:
                     return False
+                floor = branch_floor(place, cur, second, plan)
                 do_merge(place, branch, full, second, plan)
             else:
-                do_stamp(place, branch, full, read(place, "merge-base", cur, MAIN)[1])
+                do_stamp(place, branch, full, read(place, "merge-base", cur, MAIN)[1], floor)
             if read(place, "rev-parse", "HEAD^{tree}")[1] != \
                     read(repo, "rev-parse", commit + "^{tree}")[1]:
                 note("run again from %s, the job's step does not give %s's tree" % (full, commit))
@@ -1363,7 +1402,7 @@ def ready(repo, tree, branch, full, head, dry=False):
         if plan is not None:
             note("ready: merge main %s into %s in %s" % (ours, branch, tree))
             READIED = do_merge(tree, branch, full, ours, plan)
-        if do_stamp(tree, branch, full, ours):
+        if do_stamp(tree, branch, full, ours, branch_floor(tree, head, ours, plan)):
             READIED = read(tree, "rev-parse", "HEAD")[1]
     except BaseException:
         # R10: a red after the job wrote names the head read from the worktree, a cut just

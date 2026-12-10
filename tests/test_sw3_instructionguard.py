@@ -3,8 +3,8 @@
 A strict word cancels a loose target only where both name one file the same way: a relative
 word in the folder the strict reading read it in, and a run of pieces (a word with a blank)
 only in the strict word's folder. Each line below writes a gated file in bash; the strict
-reading misses that write (`<(echo a)#c` reads to it as a comment), so the loose reading is
-the one that has to see it."""
+reading missed that write before sw2a's n174 fix (`<(echo a)#c` read to it as a comment), so
+the loose reading was the one that had to see it; since that fix the strict reading reads it."""
 from __future__ import annotations
 
 import os
@@ -59,10 +59,11 @@ def test_n189_a_word_read_in_another_folder_does_not_cancel(box, here):  # noqa:
 
 
 # ---- review 2, F1: n190's root through five redirection spellings --------------------------
-# The strict reading misses the `tee` (`<(echo a)#c`), so the bare piece `CLAUDE.md` is the
-# loose reading's to see in the checkout; bash writes `<repo>/CLAUDE.md` for each line. Each
-# passes the guard at main and here: `_spent` keys a run by its path alone, which is n190's
-# open root, left to its own row. Strict, so n190's fix turns this red until the mark goes.
+# bash writes `<repo>/CLAUDE.md` for each line. Before sw2a's n174 fix the strict reading
+# missed the `tee` (`<(echo a)#c` read as a comment) and each line passed, since `_spent` keys
+# a run by its path alone (n190, its own row). With n174 fixed the strict reading reads the
+# `tee` whole, so each line is denied; `_spent`'s keying stays open for a strict miss of
+# another shape.
 
 F1_HEADS = ["cd notes; echo x >| \"{x}\"",
             "cd notes; echo x > \"{repo}/notes/a\"\" CLAUDE.md\"",
@@ -72,7 +73,6 @@ F1_HEADS = ["cd notes; echo x >| \"{x}\"",
             "cd notes; bash -c \"echo x > \\\"{x}\\\"\""]
 
 
-@pytest.mark.xfail(strict=True, reason="n190: a run of pieces is spent in any folder")
 @pytest.mark.parametrize("head", F1_HEADS)
 def test_review_2_f1_a_redirection_spelling_with_a_hidden_tee_is_denied(box, here, head):  # noqa: F811
     x = f"{box.repo}/notes/a CLAUDE.md"

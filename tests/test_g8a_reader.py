@@ -530,8 +530,8 @@ def _pin_reader():
 def _loose_reading(r, line):
     out = []
     for f in (r._loose, r.loose_targets, r._heredocs):
-        try:
-            out.append(f(line))
+        try:                              # sw2a n176: the `cd`-joined targets are new
+            out.append([t for t in f(line) if t[3:] != (-1,)] if f is r._loose else f(line))
         except Exception as e:            # noqa: BLE001 - an error is an answer too
             out.append(("raise", type(e).__name__))
     return out
@@ -540,6 +540,7 @@ def _loose_reading(r, line):
 def test_13_the_loose_reading_is_the_pins(monkeypatch):
     import random
     pin = _pin_reader()
+    monkeypatch.setattr(shellreader, "_HEREDOC", pin._HEREDOC)    # sw2a n174: `<<EOF#c`
     rnd = random.Random(20261113)
     lines = ["".join(rnd.choice(PIECES) for _ in range(rnd.randint(2, 10))) for _ in range(6000)]
     lines += [s.format(G=G) for s in T1 + T2 + T3] + [s for s, _ in T4] + RUNNERS + BODIES
