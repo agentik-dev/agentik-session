@@ -523,6 +523,45 @@ def test_x2_no_descriptor_is_left_open(box):
         assert after == before, path
 
 
+def test_n515_a_terminal_with_a_title_in_it_arms_nothing(box):
+    """n515 F1: only a regular file is read, not "anything but a pipe". A link to a terminal's
+    side holding a title line arms nothing; a `_title_in` that refused pipes alone reads it."""
+    import pty
+    master, slave = pty.openpty()
+    try:
+        link = box.b / "CLAUDE.md"
+        link.symlink_to(os.ttyname(slave))
+        os.write(master, b"7. **Commits.** Made up.\n")
+        assert stat.S_ISCHR(os.stat(link).st_mode)
+        assert lineguard._title_in(str(link), "Commits") is None
+    finally:
+        os.close(slave)
+        os.close(master)
+
+
+@pytest.mark.parametrize("swap", ["folder", "pipe"])
+def test_n515_the_kind_is_the_opened_files_not_the_paths(box, monkeypatch, swap):
+    """n515 F2: the kind test reads the descriptor it opened. The path is swapped for a folder or
+    a pipe right after the open; the opened file's title is still read, where a kind test that
+    read the path again would see the swapped one and give None."""
+    path = box.b / "CLAUDE.md"
+    path.write_text("# B\n\n36. **Commits.** Made up.\n")
+    real_open, swapped = os.open, []
+
+    def open_then_swap(p, *a, **kw):
+        fd = real_open(p, *a, **kw)
+        if str(p) == str(path) and not swapped:
+            path.unlink()
+            path.mkdir() if swap == "folder" else os.mkfifo(path)
+            swapped.append(p)
+        return fd
+
+    monkeypatch.setattr(os, "open", open_then_swap)
+    got = lineguard._title_in(str(path), "Commits")
+    assert swapped and not path.is_file()
+    assert got == ("36", 3)
+
+
 def test_g9_7_it_takes_no_operand(box, capsys):
     with pytest.raises(SystemExit) as e:
         cli.main(["guard", "x"])
