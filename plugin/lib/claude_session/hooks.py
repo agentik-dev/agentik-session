@@ -1052,7 +1052,9 @@ def _unquoted(text: str, frames: list | None = None) -> str:
     `#` glued to it starts no comment. sw5 fix 1, F1: the cases are counted per paren depth,
     so a pattern's `)` in a group is read against the group's cases before it closes one;
     the text of each `$(` frame that counted a `case` is added to `frames`, where the reader's
-    own read of such a frame in quotes can end it early."""
+    own read of such a frame in quotes can end it early. sw12b, n428: a `case` marks every
+    `$(` frame open around it, so an enclosing frame is read again too; `frames` holds each
+    frame as (where its text starts, where it ends, its text)."""
     masked = _masked(text)
     starts = {}     # id of an open `$(` frame: [where its text starts, whether it held a case]
     out, i, n, start, cmd = [], 0, len(masked), False, False
@@ -1103,7 +1105,10 @@ def _unquoted(text: str, frames: list | None = None) -> str:
             w = m.group() if m else ""
             if isinstance(top, list):
                 top[-1] += (w == "case") - (w == "esac" and top[-1] > 0)
-                starts[id(top)][1] = starts[id(top)][1] or w == "case"
+            if w == "case":                         # sw12b, n428: each open frame is cased
+                for f in stack:
+                    if isinstance(f, list):
+                        starts[id(f)][1] = True
             cmd = w in shellreader._LEAD
         elif c in ";&|\n" or c in _PAREN_OPEN:
             cmd = True
@@ -1129,7 +1134,7 @@ def _unquoted(text: str, frames: list | None = None) -> str:
             else:
                 at, cased = starts.pop(id(top))
                 if cased and frames is not None:
-                    frames.append(masked[at:i].translate(shellreader._UNMASK))
+                    frames.append((at, i, masked[at:i].translate(shellreader._UNMASK)))
                 stack.pop()
                 start = cmd = False                 # n428: a closing mark is no break
             out.append(" ")
@@ -1164,16 +1169,38 @@ def _heavy_forms(c, index: dict) -> set:
     return forms
 
 
-def _loops(command: str, cmds, inner=()) -> bool:
-    """hw2 H1, L10: `while`, `until` or `for` as a word of the line's masked text, or of a
-    first-level shell's `-c` script the reader yields; n429: or of a script in `inner`."""
-    texts = [command, *inner]
+def _shell_scripts(cmds) -> list:
+    """The `-c` script of each first-level shell the reader yields."""
+    texts = []
     for c in cmds:
         if c.level == 0 and c.name in shellreader._SHELLS5:
             kind, k = shellreader._script(c.args)
             if kind == "c" and k is not None:
                 texts.append(c.args[k])
+    return texts
+
+
+def _loops(command: str, cmds, inner=()) -> bool:
+    """hw2 H1, L10: `while`, `until` or `for` as a word of the line's masked text, or of a
+    first-level shell's `-c` script the reader yields; n429: or of a script in `inner`."""
+    texts = [command, *inner, *_shell_scripts(cmds)]
     return any(w in _LOOP_WORDS for t in texts for w in _WORD.findall(_unquoted(t)))
+
+
+def _frames_again(texts: list, here, env) -> tuple:
+    """sw5 fix 1, F1: the commands of each cased `$(` frame in quotes in `texts`, read again,
+    and for each whether its frame is outermost there, so its sleeps reach the line's sum once.
+    sw12b, n428 (sw5 review 2 F2): an `eval`'s and a shell's script is searched too."""
+    again, outer = [], []
+    for t in texts:
+        frames = []
+        _unquoted(t, frames)
+        for f in frames:
+            top = not any(g is not f and g[0] <= f[0] and f[1] <= g[1] for g in frames)
+            got = shellreader.commands(f[2], here, env)[0]
+            again += got
+            outer += [top] * len(got)
+    return again, outer
 
 
 def _sleep_seconds(args: list) -> float | None:
@@ -1366,15 +1393,23 @@ def _helper_wait(payload: dict, env) -> dict | None:
             seen.add((aid, j))
             new.append([aid, j])
         inner, scripts, deep = _inner(cmds, here, env)
-        frames = []                                          # sw5 fix 1, F1: read again
-        _unquoted(command, frames)
-        again = [c for f in frames for c in shellreader.commands(f, here, env)[0]]
+        again, outer = _frames_again([command, *_shell_scripts(cmds), *scripts], here, env)
+        own = {}                                             # sw12b, n428 (sw5 r2 F3)
+        for c in [*cmds, *inner]:
+            sa = _sleep_args(c)
+            if sa is not None:
+                own[tuple(sa)] = own.get(tuple(sa), 0) + 1
         for k, c in enumerate(inner + again):                # n429: a sleep's judgement alone
             sa = _sleep_args(c)
             if sa is not None:
                 sleeps = True
                 n = _sleep_seconds(sa)
-                slept += (n or 0.0) if k < len(inner) else 0.0      # F1: the reader's, once
+                if k < len(inner):
+                    slept += n or 0.0
+                elif outer[k - len(inner)] and own.get(tuple(sa), 0) > 0:
+                    own[tuple(sa)] -= 1                      # F1: the reader's, once
+                elif outer[k - len(inner)]:
+                    slept += n or 0.0                        # sw12b: one the reader missed
                 if clause is None and n is not None and n >= LONG_SLEEP:
                     clause = f"a sleep of {_seconds_word(n)} s"
         clause = (clause or (ti.get("run_in_background") is True and "a background shell")
