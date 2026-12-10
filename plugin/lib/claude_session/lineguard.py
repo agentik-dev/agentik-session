@@ -45,7 +45,8 @@ def looks(command: str, helper: bool = False) -> bool:
     if not helper:
         return False
     t = t.replace("'", "").replace('"', "").replace("\\", "")
-    return "git" in t or "rm" in t or "gate" in t or _product_words(t)
+    return ("git" in t or "rm" in t or "gate" in t or _product_words(t)
+            or ("gh" in t and ("merge" in t or "sync" in t)))         # n294: gh's merges
 
 
 def _product_words(t: str) -> bool:
@@ -1095,7 +1096,7 @@ _LAND_TAKES = ("--session", "--wall", "--timeout")            # land's options w
 _HOME = re.compile(r"\$(?:HOME(?![A-Za-z0-9_])|\{HOME\})")
 _BRACE_LIST = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
 # review 1 fix 1: a command word another command may run, by its base name (a python name too)
-_STARTS = frozenset({"git", "agentik", *_TOOLS, *_SHELL_NAMES})
+_STARTS = frozenset({"git", "gh", "agentik", *_TOOLS, *_SHELL_NAMES})
 # the commands whose words are data, never a command they run; any other command's are read
 _PRINTERS = frozenset({"echo", "printf", "print", "grep", "egrep", "fgrep", "rg", "ag", "ack",
                        "sed", "awk", "cat", "head", "tail", "less", "more", "wc", "sort", "uniq",
@@ -1308,6 +1309,36 @@ def _saw(seen, veil: bool, kind: str, w: str) -> None:
         seen.append((kind, w.replace(shellreader._SUB_OUT, "$(...)")))
 
 
+# n294: gh's verbs that write a remote's branch, and a `gh api` path that merges or moves a ref
+_GH_WRITES = (["pr", "merge"], ["repo", "sync"])
+_GH_API_PATH = re.compile(r"(?:\A|/)(?:merges|merge|merge-upstream|git/refs(?:/.*)?)/?\Z")
+_GH_FIELDS = ("-f", "-F", "--field", "--raw-field", "--input")
+
+
+def _gh_push(c) -> bool:
+    """n294: whether a command is gh writing a remote's branch: `gh pr merge`, `gh repo sync`,
+    or `gh api` on a merge or ref path with a method other than GET, named (`-X`, `--method`)
+    or implied by a field (`-f`, `--input`). Its folder is where it runs, as a push's."""
+    if os.path.basename(c.name).lower() != "gh":
+        return False
+    a = c.args
+    if a[:2] in _GH_WRITES:
+        return True
+    if a[:1] != ["api"] or not any(_GH_API_PATH.search(w) for w in a[1:] if w[:1] != "-"):
+        return False
+    method = None
+    for i, w in enumerate(a[1:], 1):
+        if w in ("-X", "--method"):
+            method = a[i + 1] if i + 1 < len(a) else ""
+        elif w.startswith("--method="):
+            method = w[9:]
+        elif w.startswith("-X"):
+            method = w[2:]
+    if method is not None:
+        return method.upper() != "GET"
+    return any(w in _GH_FIELDS or w.startswith(_GH_FIELDS) for w in a[1:])
+
+
 def _pathlike(w: str) -> bool:
     return "/" in w or w in (".", "..") or w.startswith("~")
 
@@ -1501,6 +1532,8 @@ def _pushes(c, k, ctx, cell, veil: bool = True, extra=()):
                 ctx.unread = seen[0]
             return got
         return None
+    if _gh_push(c):
+        return _pushed(c, k, ctx, cell, [], extra)
     words = _tool_words(c, veil)
     ops = _pushing_verb(words, veil, lambda: c.level > 0 or _line_splits(ctx), seen) \
         if words is not None else None      # review 3 F1: a shell's `-c` text reads as bare
@@ -1639,6 +1672,7 @@ _LOOSE_TOOL = re.compile(_W + r"(?i:agentik(?:-|\s+)session|claude[-_]session(?:
 _LOOSE_PUBLISH = re.compile(r"(?<![\w-])gate\s+(?:-\S*\s+)*publish(?![\w-])")
 # sq2b R3; mh1c R1: batch-merge is train
 _LOOSE_LAND = re.compile(r"(?<![\w-])gate\s+(?:-\S*\s+)*(?:land|train|batch-merge)\s")
+_LOOSE_GH = re.compile(_W + r"gh\s+(?:pr\s+merge|repo\s+sync)(?![\w-])")      # n294
 _LOOSE_FLAG = re.compile(r"(?<=\s)--p(?:u(?:sh?)?)?(?=[\s'\"]|\Z)")
 _SEP = re.compile(r"[;&|\n]")
 
@@ -1653,7 +1687,7 @@ def _loose_push(text: str) -> bool:
     """g10 R4: whether unread text may hold a push, linear in the text (review 1 fix 7)."""
     for seg in _SEP.split(text):
         m = _LOOSE_GIT.search(seg)
-        if m and _LOOSE_GIT_PUSH.search(seg, m.end()):
+        if (m and _LOOSE_GIT_PUSH.search(seg, m.end())) or _LOOSE_GH.search(seg):
             return True
         m = _LOOSE_TOOL.search(seg)
         if m is None:
