@@ -1067,7 +1067,7 @@ _TOOLS = frozenset({"agentik-session", "claude-session"})
 _SHELL_NAMES = frozenset({"sh", "bash", "zsh", "dash"})
 _PY_NAME = re.compile(r"python[0-9.]*\Z")
 _LAND_PUSH = frozenset({"--p", "--pu", "--pus", "--push"})    # what argparse takes, measured
-_LAND_TAKES = ("--session", "--wall")                         # land's options with an operand
+_LAND_TAKES = ("--session", "--wall", "--timeout")            # land's options with an operand
 _HOME = re.compile(r"\$(?:HOME(?![A-Za-z0-9_])|\{HOME\})")
 _BRACE_LIST = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
 # review 1 fix 1: a command word another command may run, by its base name (a python name too)
@@ -1248,6 +1248,7 @@ def _pushing_verb(words: list, veil: bool = True, split=None, seen=None):
             return None
         i += 1
     verb, rest = words[i - 1], words[i:]
+    verb = "train" if verb == "batch-merge" else verb      # mh1c R1: the same verb
     if verb not in ("publish", "land", "train"):
         return None
     ops, push, done, j, hid, read = [], False, False, 0, False, False
@@ -1418,7 +1419,12 @@ def _push(c, k, ctx, cell):
     return None
 
 
-_RUN_TAKES = ("--session", "--lock", "--wall", "--label")     # gate run's options with an operand
+# gate run's options with an operand, and those with none (mh1c fix 1 F1: all of them, as
+# cli's parser has them, which a test holds; a missing one read its operand as the repo)
+_RUN_TAKES = ("--session", "--lock", "--wall", "--timeout", "--label", "--within", "--cpu",
+              "--mem")
+_RUN_FLAGS = ("--help", "--wait", "--fresh", "--check", "--in-job", "--priority", "--light",
+              "--jvm")
 
 
 def _run_repo(words: list):
@@ -1435,7 +1441,7 @@ def _run_repo(words: list):
         w = words[i]
         if not w.startswith("-") or w == "-":
             return w
-        named = [o for o in (*_RUN_TAKES, "--wait", "--help") if o.startswith(w)]
+        named = [o for o in (*_RUN_TAKES, *_RUN_FLAGS) if o.startswith(w)]
         if "=" not in w and len(w) > 2 and named and all(o in _RUN_TAKES for o in named):
             i += 1
         i += 1
@@ -1591,7 +1597,8 @@ _LOOSE_GIT = re.compile(_W + r"(?i:git)\s")
 _LOOSE_GIT_PUSH = re.compile(r"(?<![\w-])(?i:push|send-pack|http-push)(?![\w-])")
 _LOOSE_TOOL = re.compile(_W + r"(?i:agentik(?:-|\s+)session|claude[-_]session(?:\.\w+)*)\s")
 _LOOSE_PUBLISH = re.compile(r"(?<![\w-])gate\s+(?:-\S*\s+)*publish(?![\w-])")
-_LOOSE_LAND = re.compile(r"(?<![\w-])gate\s+(?:-\S*\s+)*(?:land|train)\s")   # sq2b R3
+# sq2b R3; mh1c R1: batch-merge is train
+_LOOSE_LAND = re.compile(r"(?<![\w-])gate\s+(?:-\S*\s+)*(?:land|train|batch-merge)\s")
 _LOOSE_FLAG = re.compile(r"(?<=\s)--p(?:u(?:sh?)?)?(?=[\s'\"]|\Z)")
 _SEP = re.compile(r"[;&|\n]")
 
@@ -1616,7 +1623,7 @@ def _loose_push(text: str) -> bool:
         land = _LOOSE_LAND.search(seg, m.end())
         if land and _LOOSE_FLAG.search(seg, land.end() - 1):
             return True
-        if land and land.group(0).rstrip().endswith("train") and (
+        if land and land.group(0).rstrip().endswith(("train", "batch-merge")) and (
                 _EXPANDS.search(seg, land.end()) or _BRACE_LIST.search(seg, land.end())):
             return True             # review 3 F1: a train's veil in unread text reads as bare
     return False

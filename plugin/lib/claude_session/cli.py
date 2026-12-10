@@ -2738,7 +2738,8 @@ def cmd_gate(args) -> int:
         if args.check or args.in_job:
             _die("gate run: --light is for a short job; a check is never light", 2)
         if args.wall is not None and args.wall > gate.LIGHT_WALL:
-            _die(f"gate run: --light runs at most {gate.LIGHT_WALL} s, not --wall {args.wall}", 2)
+            _die(f"gate run: --light runs at most {gate.LIGHT_WALL} s, not "
+                 f"{getattr(args.wall, 'flag', '--wall')} {args.wall}", 2)
         if gate.land_branch(command) is not None:
             _die("gate run: --light is for a short job; a landing is never light", 2)
     if args.jvm and args.mem is None:                     # hw6 B1
@@ -3329,6 +3330,28 @@ class _PublishParser(_Parser):
 HIDDEN_VERBS = ("mod", "admission", "measure", "describe", "heavy", "hook")
 
 
+class _Seconds(int):
+    """mh1c fix 1 F2: a --wall or --timeout value, equal to its int, that keeps the spelling
+    the caller gave (`flag`) for a refusal to name."""
+    flag = "--wall"
+
+
+class _SpelledSeconds(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        got = _Seconds(values)
+        got.flag = option_string or got.flag
+        setattr(namespace, self.dest, got)
+
+
+def _wall_or_timeout(parser, text: str) -> None:
+    """mh1c R2 (design/48 1.1): --timeout is --wall, the same dest and type; both given exit 2."""
+    one = parser.add_mutually_exclusive_group()
+    one.add_argument("--wall", dest="wall", type=_positive_int, metavar="SECONDS", help=text,
+                     action=_SpelledSeconds)
+    one.add_argument("--timeout", dest="wall", type=_positive_int, metavar="SECONDS",
+                     help="the same as --wall", action=_SpelledSeconds)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = _Parser(
         prog="agentik session",
@@ -3441,8 +3464,12 @@ def build_parser() -> argparse.ArgumentParser:
     cp.add_argument("--respawn", action="store_true",
                     help="mark a RESPAWN close, the sitting's last act: the charter's "
                          "Next act must open on RESPAWN (needs --charter)")
-    cp.add_argument("--charter", metavar="FILE",
-                    help="the sitting's charter, read for --respawn")
+    one = cp.add_mutually_exclusive_group()     # mh1c R3 (design/48 1.1): --handoff is --charter
+    one.add_argument("--charter", dest="charter", metavar="FILE",
+                     help="the sitting's charter, read for --respawn")
+    one.add_argument("--handoff", dest="charter", metavar="FILE",
+                     help="the same as --charter: the handoff note, read for --respawn")
+    cp.add_argument("--h", action="help", help=argparse.SUPPRESS)  # fix 1 F3: help, as at main
     cp.add_argument("--state", metavar="FILE",
                     help="with --respawn, optional: the sitting's state for its successor "
                          "(a title line, then ## Helpers, ## Gates, ## Last acts and ## Read "
@@ -3585,15 +3612,15 @@ def build_parser() -> argparse.ArgumentParser:
                                       "ceiling, its result to the caller; publish, and land "
                                       "--push, push main's head a gate result proves green")
     gsub = gt.add_subparsers(dest="gate_verb", required=True,
-                             metavar="run|drop|show|wait|status|land|train|publish")
+                             metavar="run|drop|show|wait|status|land|train|batch-merge|"
+                                     "publish")
     gr = gsub.add_parser("run", help="queue a gate command in a repo and print its id")
     gr.add_argument("repo", help="the repo the command runs in")
     gr.add_argument("--session", metavar="SID",
                     help="the session told of the result (default: $CLAUDE_CODE_SESSION_ID)")
     gr.add_argument("--lock", action="append", metavar="PATH",
                     help="wait while PATH exists (repeatable)")
-    gr.add_argument("--wall", type=_positive_int, metavar="SECONDS",
-                    help="cut the command after SECONDS (default: gate.wall, 5400)")
+    _wall_or_timeout(gr, "cut the command after SECONDS (default: gate.wall, 5400)")
     gr.add_argument("--label", metavar="TEXT", help="a label for status")
     gr.add_argument("--wait", action="store_true", help="then wait for the result")
     gr.add_argument("--within", metavar="SECONDS",
@@ -3647,8 +3674,7 @@ def build_parser() -> argparse.ArgumentParser:
                          "a folder below), the branch, its head's sha, the merge message's file")
     gl.add_argument("--session", metavar="SID",
                     help="the session told of the result (default: $CLAUDE_CODE_SESSION_ID)")
-    gl.add_argument("--wall", type=_positive_int, metavar="SECONDS",
-                    help="cut the landing after SECONDS (default: gate.wall, 5400)")
+    _wall_or_timeout(gl, "cut the landing after SECONDS (default: gate.wall, 5400)")
     gl.add_argument("--dry-run", action="store_true",
                     help="queue nothing and write nothing: make the reads up to the merge of "
                          "main, print what the ready step would do, and exit 0 (a read that "
@@ -3663,17 +3689,18 @@ def build_parser() -> argparse.ArgumentParser:
                     help="run the landing's own make check even where a kept check of the "
                          "same tree would prove it")
     gl.add_argument("--in-job", action="store_true", help=argparse.SUPPRESS)
-    gn = gsub.add_parser("train", help="land two or more ready branches of one repo as one "
-                                        "gate job: each readied and merged in a scratch "
-                                        "worktree at main's head, one make check of the last "
-                                        "merge's tree, then main fast-forwarded to it")
+    gn = gsub.add_parser("train", aliases=["batch-merge"],        # mh1c R1: design/48 1.1
+                         help="train, or batch-merge, the same verb: land two or more ready "
+                              "branches of one repo as one gate job: each readied and merged "
+                              "in a scratch worktree at main's head, one make check of the "
+                              "last merge's tree, then main fast-forwarded to it")
+    gn.set_defaults(gate_verb="train")      # mh1c R1: batch-merge dispatches as train
     gn.add_argument("args", nargs="*", metavar="repo branch sha merge-file",
                     help="the repo, then a branch, its head's sha and its merge message's file "
                          "for each car, in order; one car is `gate land` of it")
     gn.add_argument("--session", metavar="SID",
                     help="the session told of the result (default: $CLAUDE_CODE_SESSION_ID)")
-    gn.add_argument("--wall", type=_positive_int, metavar="SECONDS",
-                    help="cut the train after SECONDS (default: gate.wall, 5400)")
+    _wall_or_timeout(gn, "cut the train after SECONDS (default: gate.wall, 5400)")
     gn.add_argument("--push", action="store_true",
                     help="after an ok train line, push main's head as gate publish does; a "
                          "main sitting alone")
