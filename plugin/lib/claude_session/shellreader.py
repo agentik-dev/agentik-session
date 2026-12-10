@@ -1262,19 +1262,51 @@ def _run(text: str, i: int) -> int:
     return i - k
 
 
-def _loose_seps(text: str):
-    """The separators the loose reading splits at: none after an odd run of backslashes (n186:
-    an even run escapes nothing); r1 R5: no split in `>&`; r2 R3: but where a backslash stands
-    before the `>`, since `&` then runs a command where the `>` is escaped. After an even run
-    the `>&` is a redirect read unquoted and an escape read in double quotes, which this reading
-    cannot tell apart: it splits there and `_loose` reads the redirect's word too."""
+_UNQUOTED = re.compile(r"(?:[^\\'\"#$]|\\[\s\S]|\$'(?:[^'\\]|\\[\s\S])*'?|'[^']*'?"
+                       r"|(?<![^\s;&|()<>])#[^\n]*|[#$])*")   # sw2b fix 1: up to a `"`
+_DQ_BODY = re.compile(r"(?:[^\"\\]|\\[\s\S])*")
+
+
+def _dq_spans(text: str) -> list:
+    r"""[(start, end)]: the double-quoted spans of the line's own layer (sw2b fix 1). A `\\`
+    escapes in and out of them; a single-quoted span, a `$'...'` and a comment hold no `"`;
+    a `$(` or a backtick inside one does not nest, so a span may be misread, and `_loose`
+    reads the text unsplit too wherever it splits after a run."""
+    spans, i = [], 0
+    while True:
+        i = _UNQUOTED.match(text, i).end()
+        if i >= len(text) or text[i] != '"':
+            return spans
+        e = _DQ_BODY.match(text, i + 1).end()
+        spans.append((i + 1, e))
+        i = e + 1
+
+
+def _loose_seps(text: str) -> list:
+    r"""The separators the loose reading splits at: none after an odd run of backslashes (n186:
+    an even run escapes nothing), the run counted as the shell this text is passed to sees it
+    (sw2b fix 1: in double quotes `\\` is one backslash, so `"\\;"` is `\;` to an `eval` or a
+    `-c` shell, and a `\\|` in a quoted `grep` pattern is no pipe); r1 R5: no split in `>&`;
+    r2 R3: but where a backslash stands before the `>`, since `&` then runs a command where the
+    `>` is escaped. After an even run the `>&` is a redirect read unquoted and an escape read
+    in double quotes: it splits there and `_loose` reads the redirect's word too."""
+    out, spans, k = [], None, 0
     for m in _LOOSE_SEP.finditer(text):
         i = m.start()
-        if _run(text, i) % 2:
+        n = _run(text, i)
+        if n > 1:                         # one backslash stays one in double quotes
+            if spans is None:
+                spans = _dq_spans(text)
+            while k < len(spans) and spans[k][1] <= i:
+                k += 1
+            if k < len(spans) and spans[k][0] <= i:
+                n = n // 2 + n % 2
+        if n % 2:
             continue
         if m.group() == "&" and i and text[i - 1] in "<>" and not _run(text, i - 1):
             continue
-        yield m
+        out.append(m)
+    return out
 _LOOSE_W = re.compile(r"(?<![-=])(?:&>>|&>|>>|>\||>&(?=[ \t]*[^\s\d-])|>)[ \t]*"
                       r"([^\s;&|<>(){}`]+)")         # r1 R5: `>&` before a word
 _LOOSE_AFTER = re.compile(r"[ \t]*(?![\d-])([^\s;&|<>(){}`]+)")    # the word after `>&`
@@ -1296,12 +1328,15 @@ def _loose(text: str) -> list:
     its command's number)]: `loose_targets` with the folder moves a plain line makes (g6 R2).
     n176: a target where the text is not plain follows, number -1, joined to each `cd` word
     seen before it and to their chain, so a folder the strict reading missed is tried; at most
-    `_JOIN_BOUND` of them, past which the guard's own bound denies the line."""
+    `_JOIN_BOUND` of them, past which the guard's own bound denies the line. sw2b fix 1: where
+    it splits after a run of backslashes, the text is read unsplit there too, as before n186,
+    and a target only that reading finds follows with no `cd` words, so a misread quote loses
+    no word the reading found before."""
     text = text.replace("\\\n", "")
     hard = _LOOSE_HARD.search(text)
     plain_to = hard.start() if hard else len(text)
     found, cds, start, segs, tried, dirs, chain = [], [], 0, [], {}, {}, ""
-    for n, sep in enumerate([*_loose_seps(text), None]):
+    for n, sep in enumerate([*seps, None]):
         segs += [n] * (len(found) - len(segs))
         end = sep.start() if sep else len(text)
         seg, plain = text[start:end], start <= plain_to
@@ -1309,6 +1344,20 @@ def _loose(text: str) -> list:
         moves = tuple(cds) if plain else None
         had, seen = len(found), len(dirs)
         for m in _LOOSE_W.finditer(seg):
+    seps = _loose_seps(text)
+    out = _loose_read(text, seps)
+    whole = [m for m in seps if text[m.start() - 1:m.start()] != "\\"]
+    if len(whole) < len(seps):
+        have, top = {(k, w) for k, w, _, _ in out}, 1 + max([n for *_, n in out] or [0])
+        for k, w, _, n in _loose_read(text, whole):
+            if (k, w) not in have:
+                have.add((k, w))
+                out.append((k, w, None, -1 if n == -1 else n + top))
+    return out
+
+
+def _loose_read(text: str, seps: list) -> list:
+    r"""`_loose` of a text split at `seps`."""
             w = _clean(m.group(1))
             if w:
                 found.append(("write", w, moves))

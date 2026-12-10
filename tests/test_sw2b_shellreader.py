@@ -210,3 +210,35 @@ def test_n424_the_readings_it_keeps():
     assert ("cd", ["sub"]) in _names("echo $(case y in b) :;; function) echo { case;; esac); cd sub")
     assert ("cd", ["sub"]) in _names("echo $(echo \\>& case x in a) :;; esac); cd sub")
     assert _names("echo $(function) ok")[0][1] == ["$(function)", "ok"]
+
+
+# ---- fix 1 (review 1): the run is counted after the quoting layer the line passes through ----
+
+R1_F1 = [r'eval "tee \\| CLAUDE.md"', r'eval "tee x \\; CLAUDE.md"', r'eval "tee x \\& CLAUDE.md"',
+         r'eval "tee x \\( CLAUDE.md"', r'eval "tee x \\) CLAUDE.md"', r'eval "tee x \\` CLAUDE.md"',
+         r'eval "tee x \\{ CLAUDE.md"', r'bash -c "tee x \\; CLAUDE.md"',
+         r'sh -c "tee x \\| CLAUDE.md"']
+R1_F2 = [r'grep "foo\\|tee" CLAUDE.md', r'grep -E "a\\|tee" CLAUDE.md',
+         r'git log --grep="fix\\|tee" -- CLAUDE.md', r'git grep -n "foo\\|tee" -- CLAUDE.md',
+         r'grep "a\\|ln" CLAUDE.md', r'echo "x\\;tee" CLAUDE.md']
+
+
+@pytest.mark.parametrize("line", R1_F1, ids=[str(i) for i in range(len(R1_F1))])
+def test_fix1_f1_a_double_quoted_even_run_is_odd_for_the_inner_shell(line, gate):
+    assert "CLAUDE.md" in _loose(line)
+    assert (gate(line, "/sw2b/r", {C}) or (None,))[0] == C
+
+
+@pytest.mark.parametrize("line", R1_F2, ids=[str(i) for i in range(len(R1_F2))])
+def test_fix1_f2_a_quoted_alternation_is_no_pipe(line, gate):
+    assert gate(line, "/sw2b/r", {C}) is None
+
+
+def test_fix1_the_row_holds_through_the_quoting_layer(gate):
+    for line in (r'bash -c "echo \\\\; cp a CLAUDE.md"',     # inner `\\;`: a separator
+                 r'eval "echo \\\; cp a CLAUDE.md"',         # inner `\\;` from three
+                 r'eval "echo \\>& cp a CLAUDE.md"',         # inner `\>&`: `&` runs cp
+                 r"eval 'echo \\; cp a CLAUDE.md'", r"echo \\; cp a CLAUDE.md"):
+        assert (gate(line, "/sw2b/r", {C}) or (None,))[0] == C, line
+    assert gate(r'eval "echo \\; tee CLAUDE.md"', "/sw2b/r", {C}) is None    # review 1 note 3
+

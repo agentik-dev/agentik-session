@@ -9,7 +9,6 @@ a shell's `-c` text behind a runner and a heredoc's body are texts not read, a s
 glued to the command word is read as empty, and the walk returns early on a plain line.
 """
 import os
-import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -512,7 +511,6 @@ PIECES = ["git add -A", "rm x", "make x", "cp a CLAUDE.md", "echo a", "cd /p8/x"
           "git --namespace n rm y", "git --super-prefix p rm y", "git --config-env a=B rm y",
           "git --attr-source t rm y"]
 NEW_OPTS = ("--namespace", "--super-prefix", "--config-env", "--attr-source")
-_EVEN_RUN = re.compile(r"(?<!\\)(?:\\\\)+[;|\n(){}`&]")    # sw2b n186: a separator after `\\`
 
 
 def _pin_reader():
@@ -527,6 +525,24 @@ def _pin_reader():
     mod = types.ModuleType("g8a_pin_shellreader")
     exec(compile(src.stdout, "pin/shellreader.py", "exec"), mod.__dict__)
     return mod
+
+
+R1_DQ = [r'eval "tee \\| CLAUDE.md"', r'eval "tee x \\; CLAUDE.md"', r'eval "tee x \\& CLAUDE.md"',
+         r'eval "tee x \\( CLAUDE.md"', r'eval "tee x \\) CLAUDE.md"', r'eval "tee x \\` CLAUDE.md"',
+         r'eval "tee x \\{ CLAUDE.md"', r'bash -c "tee x \\; CLAUDE.md"',
+         r'sh -c "tee x \\| CLAUDE.md"', r'grep "foo\\|tee" CLAUDE.md',
+         r'git log --grep="fix\\|tee" -- CLAUDE.md', r'grep "a\\|ln" CLAUDE.md']   # sw2b review 1
+
+
+def _splits_after_a_run(line):
+    """sw2b n186: the reading splits after an even run of backslashes, as the pin did not."""
+    text = line.replace("\\\n", "")
+    return any(text[m.start() - 1:m.start()] == "\\" for m in shellreader._loose_seps(text))
+
+
+def _words(r, line):
+    """sw2b fix 1: where it splits after a run, the reading keeps every target the pin found."""
+    return {t[:2] for t in r._loose(line) if t[3:] != (-1,)}
 
 
 def _loose_reading(r, line):
@@ -546,12 +562,16 @@ def test_13_the_loose_reading_is_the_pins(monkeypatch):
     rnd = random.Random(20261113)
     lines = ["".join(rnd.choice(PIECES) for _ in range(rnd.randint(2, 10))) for _ in range(6000)]
     lines += [s.format(G=G) for s in T1 + T2 + T3] + [s for s, _ in T4] + RUNNERS + BODIES
+    lines += R1_DQ
     differ = [ln for ln in lines if _loose_reading(pin, ln) != _loose_reading(shellreader, ln)]
-    assert differ and all(any(o in ln for o in NEW_OPTS) or _EVEN_RUN.search(ln)
-                          for ln in differ), differ[:3]
+    soft = {ln for ln in differ if _splits_after_a_run(ln)}
+    assert differ and all(any(o in ln for o in NEW_OPTS) or ln in soft for ln in differ), \
+        [ln for ln in differ if ln not in soft][:3]
+    assert not soft.intersection(R1_DQ)           # sw2b fix 1: in double quotes, `\\` is odd
     monkeypatch.setattr(shellreader, "_git_paths", pin._git_paths)
     assert [ln for ln in lines if _loose_reading(pin, ln) != _loose_reading(shellreader, ln)
-            and not _EVEN_RUN.search(ln)] == []
+            and ln not in soft] == []
+    assert [ln for ln in soft if not _words(pin, ln) <= _words(shellreader, ln)] == []
 
 
 # ---- 14: fix of review 2 (R2-F1, R2-F2): the make rule's brace reading, linear and capped first --
