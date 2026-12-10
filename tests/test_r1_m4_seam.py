@@ -11,6 +11,7 @@ import signal
 
 import pytest
 
+from agentik_runner import land as runner_land, train as runner_train
 from claude_session import land, train
 from test_land4_ready import BRANCH, Crate
 from test_sq2a_train import Train, plain_cars
@@ -47,9 +48,9 @@ class Recording:
 def held(monkeypatch):
     """The landing's and the train's module globals, put back after the test."""
     for name in LAND_GLOBALS:
-        monkeypatch.setattr(land, name, getattr(land, name))
+        monkeypatch.setattr(runner_land, name, getattr(runner_land, name))
     for name in TRAIN_GLOBALS:
-        monkeypatch.setattr(train, name, getattr(train, name))
+        monkeypatch.setattr(runner_train, name, getattr(runner_train, name))
     return monkeypatch
 
 
@@ -97,13 +98,13 @@ def test_the_default_is_session_checks(monkeypatch):
             made.append(self)
 
     monkeypatch.setattr(land, "SessionChecks", Spy)
-    monkeypatch.setattr(land, "worktrees", lambda repo: (_ for _ in ()).throw(land.Red("repo")))
+    monkeypatch.setattr(runner_land, "worktrees", lambda repo: (_ for _ in ()).throw(land.Red("repo")))
     with pytest.raises(land.Red):
         land.land("/nowhere", "b", "s", "/nowhere/msg")
-    monkeypatch.setattr(train, "reads", lambda repo, cars: (_ for _ in ()).throw(land.Red("x")))
+    monkeypatch.setattr(runner_train, "reads", lambda repo, cars: (_ for _ in ()).throw(land.Red("x")))
     with pytest.raises(land.Red):
         train.train("/nowhere", [], "crate")
-    monkeypatch.setattr(land, "run", lambda *a, **k: 1)
+    monkeypatch.setattr(runner_land, "run", lambda *a, **k: 1)
     with pytest.raises(land.Red):
         train.scratch_add("/nowhere", "/nowhere/s", "m0", [])
     assert len(made) == 3
@@ -162,7 +163,7 @@ def test_land_kept_check_runs_none(tmp_path, held, road, capfd):
     rec = Recording(kept=("20261210-000000-8", ""))
     land.land(str(t.repo), BRANCH, sha, str(t.msg), log, False, root, GID, False, **road(rec))
     assert rec.calls == [("kept", root, str(t.repo), tree, BRANCH, sha, sha, ours)]
-    assert land.KEPT == "20261210-000000-8"
+    assert runner_land.KEPT == "20261210-000000-8"
     assert check_notes(capfd.readouterr().err) == [
         "land-step: check: kept 20261210-000000-8, make check exit 0 on this tree in %s with "
         "main at %s" % (tree, ours)]
@@ -210,7 +211,7 @@ def test_land_main_passes_its_checks_down(tmp_path, held):
     t, sha, tree, root, log = landing(tmp_path, held)
     seen = []
     held.setattr(signal, "signal", lambda *a: None)
-    held.setattr(land, "land", lambda *a, **k: seen.append((a, k)) or True)
+    held.setattr(runner_land, "land", lambda *a, **k: seen.append((a, k)) or True)
     rec = Recording()
     assert land.main([str(t.repo), BRANCH, sha, str(t.msg)], log, True, root, GID, False,
                      checks=rec) == 0
@@ -229,13 +230,13 @@ def test_train_links_then_one_run(tmp_path, held, road, capfd):
     cars = [train.Car(b, t.shas[b], str(t.msgs[b])) for b in ("b1", "b2")]
     rec = Recording(links=["venv-like", "absent"])
     seen = []
-    real_add = train.scratch_add
+    real_add = runner_train.scratch_add
 
     def add(repo, path, m0, linked, checks=None):
         real_add(repo, path, m0, linked, **({} if checks is None else {"checks": checks}))
         seen.append((sorted(os.listdir(path)), list(linked)))
 
-    held.setattr(train, "scratch_add", add)
+    held.setattr(runner_train, "scratch_add", add)
     assert train.train(str(t.repo), cars, "crate", log, root, t.gid, **road(rec)) == 0
     scratch = os.path.join(str(t.repo), ".claude", "worktrees", "train-" + t.gid)
     assert rec.calls == [("links",), ("run", scratch, root, t.gid, log)]
@@ -265,7 +266,7 @@ def test_train_main_passes_its_checks_down(tmp_path, held):
     plain_cars(t)
     seen = []
     held.setattr(signal, "signal", lambda *a: None)
-    held.setattr(train, "train", lambda *a, **k: seen.append((a, k)) or 0)
+    held.setattr(runner_train, "train", lambda *a, **k: seen.append((a, k)) or 0)
     rec = Recording()
     assert train.main(t.words(), None, "root", t.gid, checks=rec) == 0
     assert len(seen) == 1 and seen[0][1] == {"checks": rec}
@@ -282,8 +283,8 @@ def test_land_main_drops_the_eight_names(tmp_path, held):
     assert land.DROPPED == eight
     left = []
     held.setattr(signal, "signal", lambda *a: None)
-    held.setattr(land, "resolve_repo", lambda arg: arg)
-    held.setattr(land, "land", lambda *a, **k: left.extend(n for n in eight
+    held.setattr(runner_land, "resolve_repo", lambda arg: arg)
+    held.setattr(runner_land, "land", lambda *a, **k: left.extend(n for n in eight
                                                             if n in os.environ) or True)
     for name in eight:
         held.setenv(name, "x")
