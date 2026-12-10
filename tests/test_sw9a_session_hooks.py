@@ -63,3 +63,27 @@ def test_n597_a_compaction_meeting_an_unremovable_state_never_raises(monkeypatch
     hooks.session_start({"session_id": SID, "source": "compact"})
     hooks._cache_line_drop({"session_id": SID}, os.environ)
     assert st.is_dir()
+
+
+# ---- n593 ---------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("line", ["house_rules: null", "house_rules: ~", "house_rules:"])
+def test_n593_a_null_user_line_leaves_the_shipped_default_the_source(tmp_path, line):
+    from test_ux_hr_source import _is_default, _row, _user_file
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    _user_file(f"defaults:\n  {line}\n")
+    row = _row(cwd, dict(os.environ))
+    assert row["value"] == "on"
+    _is_default(row["source"])
+    assert [v["layer"] for v in row["values"]] == ["default"], row["values"]
+
+
+def test_n593_a_user_off_is_still_the_source(tmp_path):
+    from test_ux_hr_source import _row, _user_file
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    _user_file('defaults:\n  house_rules: "off"\n')
+    row = _row(cwd, dict(os.environ))
+    assert row["value"] == "off"
+    assert row["source"]["layer"] == "user-defaults" and row["source"]["line"] == 2
