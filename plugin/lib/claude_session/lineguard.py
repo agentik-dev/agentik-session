@@ -1795,6 +1795,12 @@ _LOOSE_LAND = re.compile(r"(?<![\w-])gate\s+(?:-\S*\s+)*(?:land|train|batch-merg
 _GH_FLAG = r"(?:-\S*\s+(?:[^-\s]\S*\s+)?)*"         # fix 1 F1: gh's flags, a value each
 _LOOSE_GH = re.compile(_W + r"gh\s+" + _GH_FLAG + r"(?:pr\s+" + _GH_FLAG + r"merge|repo\s+"
                        + _GH_FLAG + r"sync)(?![\w-])")                            # n294
+# n615: `gh api` in unread text: a write (a method other than GET, or a field) on a merge, ref,
+# rename, contents or GraphQL path, each part found once after the tool's word
+_LOOSE_GH_API = re.compile(_W + r"gh\s+" + _GH_FLAG + r"api\s")
+_LOOSE_API_WRITE = re.compile(r"(?<![\w-])(?:(?:-X|--method)(?:\s+|=)?['\"]?(?!(?i:get)(?!\w))\w"
+                              r"|-[fF]|--(?:raw-)?field|--input)")
+_LOOSE_API_PATH = re.compile(r"merge|refs|rename|contents|graphql")
 _LOOSE_FLAG = re.compile(r"(?<=\s)--p(?:u(?:sh?)?)?(?=[\s'\"]|\Z)")
 _SEP = re.compile(r"[;&|\n]")
 
@@ -1811,6 +1817,9 @@ def _loose_push(text: str) -> bool:
         m = _LOOSE_GIT.search(seg)
         if (m and _LOOSE_GIT_PUSH.search(seg, m.end())) or _LOOSE_GH.search(seg):
             return True
+        m = _LOOSE_GH_API.search(seg)
+        if m and _LOOSE_API_WRITE.search(seg, m.end()) and _LOOSE_API_PATH.search(seg, m.end()):
+            return True                     # n615
         m = _LOOSE_TOOL.search(seg)
         if m is None:
             continue

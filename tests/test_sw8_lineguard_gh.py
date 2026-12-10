@@ -137,3 +137,26 @@ def test_n614_a_merge_path_with_a_fragment_is_a_push(box, line):
 
 def test_n614_a_read_with_a_fragment_passes(box):
     assert _run(box, "gh api 'repos/o/r/pulls/3/merge#x'")[0] is None
+
+
+# ---- n615: unread text with a `gh api` merge write ------------------------------------------
+
+N615_PUSHES = ["eval 'gh api -X PUT repos/o/r/pulls/3/merge'",
+               "eval 'gh api -XPUT repos/o/r/pulls/3/merge'",
+               "eval 'gh api --method=PATCH repos/o/r/git/refs/heads/main -f sha=1'",
+               "eval 'gh api repos/o/r/merges -f base=main -f head=x'",
+               "eval 'gh api graphql --input m.json'",
+               "eval 'gh -R o/r api -X POST repos/o/r/branches/main/rename'"]
+N615_PASSES = ["eval 'gh api repos/o/r/pulls/3/merge'", "eval 'gh api -X GET repos/o/r/git/refs'",
+               "eval 'gh api -X POST repos/o/r/issues/3/comments -f body=x'",
+               "eval 'gh pr view 3'"]
+
+
+@pytest.mark.parametrize("line", N615_PUSHES)
+def test_n615_eval_of_a_gh_api_merge_write_is_refused(box, line):
+    _refused(box, line)
+
+
+@pytest.mark.parametrize("line", N615_PASSES)
+def test_n615_eval_of_a_gh_api_read_or_other_write_passes(box, line):
+    assert _run(box, line)[0] is None, line
