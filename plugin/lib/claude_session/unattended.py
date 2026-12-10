@@ -801,6 +801,34 @@ def _make_in(text: str, depth: int) -> str | None:
     return None
 
 
+# n239: the tools whose own option runs its text, each as its words up to the verb and the
+# option; a word is matched by basename. `agentik session commit --check "make check"` runs a
+# make the walk reads as one quoted argument.
+_RUNS_TEXT = (
+    (("agentik", "session", "commit"), "--check"),
+    (("agentik-session", "commit"), "--check"),
+    (("claude-session", "commit"), "--check"),
+)
+
+
+def _option_texts(words: list) -> list:
+    """n239: the texts of `_RUNS_TEXT`'s options in a command's words, a runner before the tool
+    included (`xargs`, `timeout 9`): `--check T` and `--check=T`."""
+    out = []
+    for i, w in enumerate(words):
+        for verb, opt in _RUNS_TEXT:
+            n = len(verb)
+            if os.path.basename(w) != verb[0] or tuple(words[i + 1:i + n]) != verb[1:]:
+                continue
+            rest = words[i + n:]
+            for k, a in enumerate(rest):
+                if a == opt and k + 1 < len(rest):
+                    out.append(rest[k + 1])
+                elif a.startswith(opt + "="):
+                    out.append(a[len(opt) + 1:])
+    return out
+
+
 def unbounded(shell: str) -> str:
     """Why the line may not run, "" when it may: read through the reader's one walk
     (`shellreader.commands`, packet g8a R9), it is refused when the reader cannot split it (or
@@ -820,6 +848,10 @@ def unbounded(shell: str) -> str:
             found = _make_word(c.pre + [c.name] + c.args)
             if found:
                 return f"it runs `{found}`; {WHY_MAKE}"
+            for text in _option_texts(c.pre + [c.name] + c.args):
+                found = _make_in(text, 1)
+                if found:
+                    return f"it runs `{found}` in a tool's option that runs its text; {WHY_MAKE}"
         sink = None
         for u in unread:
             found = _make_in(u.text, 1)
