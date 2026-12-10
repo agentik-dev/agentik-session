@@ -112,7 +112,7 @@ House rules: by default the plugin denies `Workflow` and a helper above its sess
 
 - After each tool PostToolUse reads the transcript's new lines, writes `meter.json` (each ceiling's used share), re-picks the window (engine's first) and records `window_source` and `limits_source`.
 - Zones, by the larger share: clear from 0%, notice 80%, wind-down 90%, reserve 92%, exhausted 100%.
-- `CHECKPOINT: ...` at the profile's `checkpoint_at` (80%), then every tenth tool: bring the charter current, commit, run `agentik session checkpoint`. Under `agentik session run`, a burst's `ALL IN` past `burst.line` (50% of context) brings it too.
+- `CHECKPOINT: ...` at the profile's `checkpoint_at` (80%), then every tenth tool: bring the charter current, commit, run `agentik session checkpoint`. Under `agentik session run`, `ALL IN` past `burst.line` (50%) brings it too, with no background call of its own out.
 - `EXIT: ...`, at 100%: land the act in flight, exit.
 - A RESPAWN close is the sitting's last act, by Bash: `agentik-session checkpoint --respawn --charter <file>` reads only its `## Next act`, which must open on `RESPAWN` (else exit 2, no write), checkpoints and writes `sessions/<session_id>/respawn.json`; then end the turn; `--state <s>` hands the successor a checked state file. PostToolUse confirms the mark only for the main thread's own Bash.
 - `respawn` (`cap: 40`, `floor: 600`, `settle: 60`) holds a chain's guards and layers like any session key.
@@ -194,7 +194,7 @@ Gates queue: one per repo under a load ceiling (RUNBOOK §5), cut at `gate.wall`
 
 ## Status
 
-Status: version `v2.0.0-alpha.313`, rendered `2026-12-04`, `10107` tests in the suite.
+Status: version `v2.0.0-alpha.312`, rendered `2026-12-04`, `10089` tests in the suite.
 
 ## Credit
 

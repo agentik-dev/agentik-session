@@ -518,7 +518,8 @@ def _meter_words(m: dict, burst=None) -> str:
     """R2: plain words, whole percentages rounded down, nothing else; sw1 W4: `burst`, the
     burst's line as a share where its CHECKPOINT can fire (`_burst_named`), named after the
     80% one; sw1 W2: `window: guessed` where the meter's window is, and then (F3) the
-    checkpoint is said to be held, never to have come."""
+    checkpoint is said to be held, never to have come; sw11a n640: at or past 100%, where
+    `_signal` says it, that it came at 100%."""
     def pct(v) -> int:
         try:
             return max(0, int(math.floor(float(v))))
@@ -530,6 +531,8 @@ def _meter_words(m: dict, burst=None) -> str:
             if _num(burst) and 0 < float(burst) <= 1 else "")
     words = (f"session meter: {pct(m.get('pct_context'))}% of context, "
              f"{pct(m.get('pct_turns'))}% of turns; ")
+    if m.get("window_guessed") is True and used >= 100:  # sw11a n640: `_signal` says it at 100%
+        return words + "the checkpoint came at 100%; window: guessed"
     if m.get("window_guessed") is True:                 # sw1 F3: held, it never came
         return (words + f"the checkpoint at {round(100 * k)}%{also}{',' if also else ''} "
                 "is held; window: guessed")
@@ -3989,13 +3992,63 @@ def _burst_stop(payload: dict, env, start=None) -> dict:
     counts (`_spawned`, F1); an `at` not finite is not counted and one later than now is read
     as now, while the stamp is at least the newest `at` (F2); the cheap tests come before the
     ledger's (F6). So no state of the session's folder holds two Stops in a row with no
-    helper's end between them, and a stamp not written holds nothing."""
+    helper's end between them, and a stamp not written holds nothing. sw11a n630: a job's
+    notice delivered inside a turn reaches no prompt hook, so first, while a `jobs/` record
+    that is no watcher's is open, the transcript's last 8 MiB (the payload's, else meter.json's)
+    is read: each notice the harness wrote goes to `_jobs_notice` (fix 1 F1: only a string that
+    starts with the notice's tag at `queue-operation.content`, at `attachment.prompt` of a
+    `queued_command`, or as a `user` entry's string `message.content`; a tool's result or the
+    assistant's words copied in `api-request-blob` that quote a notice clear nothing).
+    Where that removes such a record, an ALL IN was said (`burst.json`) and none is out, the
+    Stop says ALL IN with the CHECKPOINT the record held; with no CHECKPOINT it goes on as
+    before. An unreadable transcript is read as one with no notice."""
     from . import room
     try:
         if payload.get("stop_hook_active") is not False:
             return {}
         sid = payload.get("session_id")
         sdir = _session_dir(sid, env, fallback=False)
+        held = ([p for p, r in _jobs_open(sdir) if r.get("watcher") is not True]
+                if sdir is not None else [])
+        tp = held and (payload.get("transcript_path")
+                       or ((meter.load(sdir) or {}).get("transcript") or {}).get("path"))
+        if isinstance(tp, str) and tp:
+            def notice(o):
+                kind, s = o.get("type"), None
+                if kind == "queue-operation":
+                    s = o.get("content")
+                elif kind == "attachment":
+                    a = o.get("attachment")
+                    if isinstance(a, dict) and a.get("type") == "queued_command":
+                        s = a.get("prompt")
+                elif kind == "user":
+                    m = o.get("message")
+                    s = m.get("content") if isinstance(m, dict) else None
+                return s if isinstance(s, str) and s.startswith(NOTICE_OPEN) else None
+            try:
+                with open(tp, "rb") as f:
+                    f.seek(max(0, f.seek(0, os.SEEK_END) - (8 << 20)))
+                    tail = f.read()
+            except OSError:
+                tail = b""
+            got = []
+            for raw in tail.split(b"\n"):
+                if NOTICE_OPEN.encode() in raw:
+                    try:
+                        o = json.loads(raw)
+                    except ValueError:
+                        continue
+                    t = notice(o) if isinstance(o, dict) else None
+                    if t is not None:
+                        got.append(t)
+            if got:
+                _jobs_notice({"session_id": sid, "prompt": "\n".join(got)}, env)
+            if (any(not p.exists() for p in held) and _stamp_at(_state_json(sdir / BURST).get("at"))
+                    and state(sid, env)[0].posture != "off" and room.burst_out(sid, env) == []):
+                said = _burst_checkpoint(payload, env, sdir)
+                if said:
+                    return {"decision": "block",
+                            "reason": _all_in(sdir, _ended_ats(sdir).values()) + said}
         ended = _ended_ats(sdir) if sdir is not None else {}
         if not ended:
             return {}
