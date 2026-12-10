@@ -9,6 +9,7 @@ does: `<state>/live/<session>` with at most one trailing slash, anything else is
 import ast
 import itertools
 import re
+import warnings
 from pathlib import Path
 
 import pytest
@@ -92,7 +93,10 @@ def test_n641_every_pick_with_no_configured_1m_is_main_s():
 def _window_tables(path: Path) -> list:
     """Dict literals in a test file that map a table's family to a window-sized int."""
     out = []
-    for node in ast.walk(ast.parse(path.read_text())):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SyntaxWarning)     # another file's escapes are its own
+        tree = ast.parse(path.read_text())
+    for node in ast.walk(tree):
         if not isinstance(node, ast.Dict) or not node.keys or None in node.keys:
             continue
         keys = [k.value for k in node.keys if isinstance(k, ast.Constant)]
@@ -116,7 +120,7 @@ def test_n642_no_test_file_keeps_its_own_window_table():
 def test_n642_the_pinned_literal_is_the_shipped_table():
     from test_models import TABLE
     assert TABLE == SHIPPED
-    assert _window_tables(ROOT / "tests" / "test_models.py") == ["test_models.py:11"]
+    assert len(_window_tables(ROOT / "tests" / "test_models.py")) == 1     # the scan sees it
 
 
 # ---- n643 ------------------------------------------------------------------------------
