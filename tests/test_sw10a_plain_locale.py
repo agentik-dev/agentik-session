@@ -86,6 +86,53 @@ def test_utf8_keeps(tmp_path):
     assert _utf8(_run(tmp_path, top, UTF8, "charter", "show")) == "skipped (no charter): 日\n"
 
 
+def _gated(repo):
+    """sw10a review 1 B1: the checkout's CLAUDE.md is gated, and an ungated draft beside it."""
+    (repo / ".claude").mkdir(exist_ok=True)
+    (repo / ".claude" / "edit-gates").write_text("CLAUDE.md\n", encoding="utf-8")
+    draft = repo / "draft.md"
+    draft.write_text((repo / "CLAUDE.md").read_text(encoding="utf-8") + "\nmore\n",
+                     encoding="utf-8")
+    return draft
+
+
+def _hash(out):
+    return out.stdout.split(b"--expect ")[-1].split()[0].decode()
+
+
+def test_gates_write_preview_latin1(tmp_path):
+    _, repo = _tree(tmp_path)
+    _gated(repo)
+    before = (repo / "CLAUDE.md").read_bytes()
+    text = _latin(_run(tmp_path, repo, LATIN, "gates", "write", "CLAUDE.md", "--from",
+                       "draft.md"))
+    assert "+more\n" in text and "bytes: " in text and "hash: " in text, text
+    assert "--from " in text and "--expect " in text, text
+    assert (repo / "CLAUDE.md").read_bytes() == before
+
+
+def test_gates_write_expect_latin1(tmp_path):
+    _, repo = _tree(tmp_path)
+    draft = _gated(repo)
+    h = _hash(_run(tmp_path, repo, UTF8, "gates", "write", "CLAUDE.md", "--from", "draft.md"))
+    text = _latin(_run(tmp_path, repo, LATIN, "gates", "write", "CLAUDE.md", "--from",
+                       "draft.md", "--expect", h))
+    assert text.startswith("gates: wrote ") and "CLAUDE.md: " in text, text
+    assert (repo / "CLAUDE.md").read_bytes() == draft.read_bytes()
+
+
+def test_gates_write_utf8_keeps(tmp_path):
+    _, repo = _tree(tmp_path)
+    draft = _gated(repo)
+    pre = _run(tmp_path, repo, UTF8, "gates", "write", "CLAUDE.md", "--from", "draft.md")
+    text = _utf8(pre)
+    assert text.endswith(f"--expect {_hash(pre)}\n"), text
+    text = _utf8(_run(tmp_path, repo, UTF8, "gates", "write", "CLAUDE.md", "--from",
+                      "draft.md", "--expect", _hash(pre)))
+    assert text.startswith(f"gates: wrote {repo / 'CLAUDE.md'}: "), text
+    assert (repo / "CLAUDE.md").read_bytes() == draft.read_bytes()
+
+
 class _Out(io.StringIO):
     def __init__(self, encoding):
         super().__init__()
@@ -106,3 +153,11 @@ def test_plain_escapes_only_what_stdout_cannot_hold(monkeypatch):
     assert plug.plain(text) is text
     monkeypatch.setattr(sys, "stdout", _Out("no-such-codec"))
     assert plug.plain(text) == "caf\\xe9 \\u65e5 \x1b[0m end\n"
+
+
+def test_plain_out_reads_its_own_stream(monkeypatch):
+    monkeypatch.setattr(sys, "stdout", _Out("utf-8"))
+    latin, utf8 = _Out("iso8859-1"), _Out("utf-8")
+    plug.PlainOut(latin).writelines(["日 é\n", "end\n"])
+    plug.PlainOut(utf8).write("日 é\n")
+    assert latin.getvalue() == "\\u65e5 é\nend\n" and utf8.getvalue() == "日 é\n"

@@ -466,7 +466,7 @@ def cmd_gates(args) -> int:
     """g2b: what the edit gates guard here; `gates write`, the lane's write of a gated file."""
     if getattr(args, "gates_verb", None) == "write":
         return instructionguard.gates_write(args.file, args.draft, args.expect, os.environ,
-                                            os.getcwd(), sys.stdout, sys.stderr)
+                                            os.getcwd(), plug.PlainOut(sys.stdout), sys.stderr)
     for line in instructionguard.listing(os.environ, os.getcwd()):
         print(plug.plain(line))          # n512: a path stdout cannot hold is escaped
     return 0
