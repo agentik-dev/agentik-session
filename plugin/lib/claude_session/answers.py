@@ -17,7 +17,8 @@ line goes where it went before; a path `lstat` cannot read is a fault, no missin
 The map is no session setting: it changes no session's posture, only the box a pointer is
 written in (`lines._route`). Packet lr6-live-takes: it applies only while the repo has no live
 session (`standing.live`); a live session in a mapped repo takes its own lines, and at its take
-moves into its own box those waiting for it in its answerer's (`lines._carry`). The profiles
+moves into its own box those waiting for it in its answerer's (`lines._carry`), waiting ones
+only: one the answerer's session has taken, opened or not, stays there (n590). The profiles
 file and the resolver never read it. Each path is compared by its real path, folded as a line
 box's key (`answerer` also by the map's own spelling of a `for`, sw11b n644); nothing here
 writes.

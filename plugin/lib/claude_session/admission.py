@@ -2091,18 +2091,26 @@ SUBS_MAX = 64                       # sessions band.json's `subs` names, by id
 def subs(rows, now: datetime, seeds: dict) -> dict:
     """{session: n}, each session's helpers in flight by `running`'s own rule (`_in_flight`:
     no done, not aged out) over every line, a run matched to its session by its spawn line's
-    `agentId` or `tool_use_id`; a session with none is left out, at most SUBS_MAX by id. Pure."""
+    `agentId` or `tool_use_id`; a session with none is left out, at most SUBS_MAX by id. Pure.
+    sw12a, n552: a resume's run is matched first to its resume line's own `session`, so one
+    whose spawn left the ledger, or whose `to` is not the spawn's agentId, is counted too."""
     of: dict = {}
+    sent: dict = {}
     for r in rows:
-        sid = r.get("session") if r.get("kind") == "spawn" else None
-        if isinstance(sid, str) and sid:
+        k, sid = r.get("kind"), r.get("session")
+        if not (isinstance(sid, str) and sid):
+            continue
+        if k == "spawn":
             for key in (_str(r.get("agentId")), _str(r.get("tool_use_id"))):
                 if key:
                     of.setdefault(key, sid)
+        elif k == "resume" and (t := _when(r.get("ts"))) is not None and _str(r.get("to")):
+            sent.setdefault((t, _str(r.get("to"))), sid)     # `runs`' start and agentId
     rs = runs(rows)
     n: dict = {}
     for r, _, _ in _in_flight(rs, lives(rs), now, seeds):
-        sid = of.get(r["agentId"] or "") or of.get(r["tool_use_id"] or "")
+        sid = (sent.get((r["start"], r["agentId"])) if r["tool_use_id"] is None else None) \
+            or of.get(r["agentId"] or "") or of.get(r["tool_use_id"] or "")
         if sid:
             n[sid] = n.get(sid, 0) + 1
     return {k: n[k] for k in sorted(n)[:SUBS_MAX]}

@@ -1231,11 +1231,15 @@ def _reclaim_due(root, fx, cfg: dict, holds: dict, now) -> dict | None:
     return e
 
 
-def open_entry(root, repo, command, tree, alive=_alive) -> tuple[dict, str] | None:
+def open_entry(root, repo, command, tree, alive=_alive, to=None,
+               locks=()) -> tuple[dict, str] | None:
     """hw1 W4: (the oldest open entry of this folder, its state) whose head's tree at its queue
     is `tree` and whose command is `command`, a check job's matched by its worktree alone, since
     the runner's own argv may differ between installs; None for no tree (a dirty folder) or no
-    such entry. The state is `running` or `queued position <n>`."""
+    such entry. The state is `running` or `queued position <n>`. sw12a, n426: with `to`, the
+    caller's chain or else its session, only an entry whose result line goes there (its chain,
+    else its caller), and only one that holds each of `locks` (`lock_path`'s spelling); a label
+    and a wall are the entry's own."""
     if not _clean_head(tree):
         return None
     real = repo_path(repo)
@@ -1245,6 +1249,11 @@ def open_entry(root, repo, command, tree, alive=_alive) -> tuple[dict, str] | No
         if e.get("tree") != tree or repo_path(e.get("repo")) != real \
                 or result_path(root, e["id"]).exists():
             continue
+        if to is not None and (e.get("chain") or e.get("caller")) != to:
+            continue                        # n426: its line would reach no inbox of this caller
+        held = e.get("locks") if isinstance(e.get("locks"), list) else []
+        if any(lk not in held for lk in locks):
+            continue                        # n426: a lock the caller asked for is not held
         same = repo_path(check_worktree(e.get("command"))) == repo_path(where) \
             if where is not None else e.get("command") == list(command)
         if same:

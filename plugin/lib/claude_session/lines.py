@@ -44,7 +44,9 @@ Packet lr6-live-takes: the map applies only while T has no live session record
 (`standing.live`, the sender's own session left out); where T has one, every writer writes in
 T's own box with no `for`. A session in a mapped repo's top takes its own box's lines
 (`taker`), and its take first moves into its own box the pointers waiting in its answerer's box
-whose `for` is that repo (`_carry`), by a link that never overwrites. A moved pointer keeps its
+whose `for` is that repo (`_carry`), by a link that never overwrites. It takes waiting ones
+only: one the answerer's session has taken (its hook printed it), opened or not, stays in the
+answerer's box and is closed there (sw12a, n590). A moved pointer keeps its
 bytes: a box's own pointer is one whose `to` is its checkout, or whose `for` is, where the map
 read now names `to` as `for`'s answerer (`_own`; `for` alone widens no check, review 1's F3),
 and its close sends the line back to its sender as any close does.
@@ -827,7 +829,8 @@ def _carry(root, t: str, sid=None) -> int:
     never rewritten: `to` stays the answerer's, and `_own` reads it as `t`'s. Only the answerer's
     waiting folder is read: one taken or closed by the answerer stays its own, and so does one
     the taking session `sid` sent (review 1, F2); one the answerer opened but has not taken
-    moves, its `opened` marker with it (review 1, note 2). Never raises: a pointer whose move fails in any way is
+    moves, its `opened` marker with it (review 1, note 2), and one it has taken stays, opened or not
+    (n590). Never raises: a pointer whose move fails in any way is
     skipped alone, as `_oldest` skips an entry it cannot stat, so the take of `t`'s own box goes
     on (review 1, F1)."""
     try:
