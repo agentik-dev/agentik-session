@@ -1,8 +1,9 @@
 """Row sw11d-session-window: wish-list rows n641, n642 and n643 of agentik-session.
 
-n641 `models.pick`: a configured model with the 1M marker of the session's family goes before
-an unmarked session model, as a declared one does (sw1 W1); every pick with no configured
-marked model stays as it was. n642: no test file keeps its own copy of the window table; the
+n641 `models.pick`: the effective configured model (the first), when it has the 1M marker and
+names the session's family, goes before an unmarked session model, as a declared one does
+(sw1 W1); a marked one further down moves nothing, and every pick with no configured marked
+model stays as it was. n642: no test file keeps its own copy of the window table; the
 shipped one is read. n643 `admission.api_spend` takes the state folder as the Mod's `apiSpend`
 does: `<state>/live/<session>` with at most one trailing slash, anything else is None.
 """
@@ -54,9 +55,29 @@ def test_n641_a_configured_1m_goes_before_an_unmarked_session_model(observed):
     assert models.guessed(got[1], SHIPPED) is False
 
 
-def test_n641_the_first_configured_1m_of_the_family_is_the_one():
-    got = models.pick(SHIPPED, None, "claude-sonnet-4-6", None, ["haiku[1m]", "opus", "sonnet[1m]"])
+def test_n641_only_the_effective_configured_model_moves():
+    """A configured model ahead of the marked one overrides it (`ANTHROPIC_MODEL` before the
+    local, shared and user settings), so only `configured[0]` goes before the session."""
+    got = models.pick(SHIPPED, None, "claude-sonnet-4-6", None, ["sonnet[1m]", "haiku", "opus"])
     assert got == (ONE_M, "configured:sonnet[1m]")
+
+
+@pytest.mark.parametrize("session,configured", [
+    # review 1 F1: ANTHROPIC_MODEL=claude-opus-5-5 over a user settings `opus[1m]`
+    ("claude-opus-5-5", ["claude-opus-5-5", "opus[1m]"]),
+    # settings.local.json `opus` over a user `opus[1m]`
+    ("claude-opus-5-5", ["opus", "opus[1m]"]),
+    # ANTHROPIC_MODEL=sonnet before `opus[1m]`
+    ("claude-opus-5-5", ["sonnet", "opus[1m]"]),
+    ("claude-sonnet-4-6", ["haiku[1m]", "opus", "sonnet[1m]"]),
+])
+def test_n641_a_marked_model_further_down_moves_nothing(session, configured):
+    """With no model read yet, and with the session's own unmarked model read: 200k, held."""
+    for observed in (None, session):
+        args = (SHIPPED, observed, session, None, configured)
+        got = models.pick(*args)
+        assert got == _main_pick(*args), args
+        assert got[0] == K200, args
 
 
 @pytest.mark.parametrize("session,declared,want", [
