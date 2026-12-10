@@ -670,12 +670,22 @@ def _git(c):
 
 def _elsewhere(c, globs, here=None) -> bool:
     """Whether git is aimed away from where the shell stands. With `here` (lg-rewrite-edges'
-    review 1 N3, for `git init`), a `-C` whose word names the shell's folder (`_here_word`) is
-    no elsewhere: `git -C . init` is a bare `git init` there."""
-    return (any(o.split("=", 1)[0] in _ELSEWHERE
-                and not (here and o == "-C" and v is not None and _here_word(v, here))
-                for o, v in globs)
-            or any(p.startswith(_ENV_ELSEWHERE) for p in c.pre))
+    review 1 N3, for `git init`), `-C` words that lead back to the shell's folder are no
+    elsewhere: `git -C . init` is a bare `git init` there; n599: each `-C` read from the folder
+    the one before it names (`git -C sub -C .. init`), lexically, as `_here_word` reads one."""
+    if any(p.startswith(_ENV_ELSEWHERE) for p in c.pre):
+        return True
+    h = posixpath.normpath(here) if here else None
+    at = h
+    for o, v in globs:
+        if o.split("=", 1)[0] not in _ELSEWHERE:
+            continue
+        if not (h and o == "-C" and v is not None):
+            return True
+        at = _named_path(v, at, h)
+        if at is None:
+            return True
+    return at != h
 
 
 def _last_move(c, k: int, ctx):
@@ -706,18 +716,29 @@ def _norm(w: str):
 _HERE_HEAD = re.compile(r"(?:~\+|\$PWD|\$\{PWD(?::\?[^}]*)?\})(?=/|\Z)")
 
 
+def _named_path(w: str, base: str, here: str):
+    """n599: the folder a word names, read from `base` lexically, no filesystem: `~+`, `$PWD`,
+    `${PWD}` or `${PWD:?...}` at its head stand for `here`, the shell's folder; None for a word
+    with any other expansion or tilde."""
+    m = _HERE_HEAD.match(w)
+    if m:
+        return posixpath.normpath(here + "/" + w[m.end():])
+    if _EXPANDS.search(w) or w.startswith("~"):
+        return None
+    return posixpath.normpath(posixpath.join(base, w))
+
+
+_NOWHERE = "/" + _NEVER                 # n599: the shell's folder where the call names none
+
+
 def _here_word(w: str, here=None) -> bool:
     """lg-rewrite-edges R2 (n578): whether a cd word names the folder the shell stands in, read
     lexically, no filesystem: no expansion, and its path normalises to `.` (`.`, `./`, `./.`).
-    Review 1 F1: or it is `~+`, `$PWD`, `${PWD}` or `${PWD:?...}` then only `.` segments, or an
-    absolute literal that normalises to `here`, the shell's folder."""
-    m = _HERE_HEAD.match(w)
-    if m:
-        return all(p in ("", ".") for p in w[m.end():].split("/"))
-    if _EXPANDS.search(w) or w.startswith("~"):
-        return False
-    n = posixpath.normpath(w)
-    return n == "." or (bool(here) and w.startswith("/") and n == posixpath.normpath(here))
+    Review 1 F1: or it is `~+`, `$PWD`, `${PWD}` or `${PWD:?...}` then a rest that normalises
+    to it, or an absolute literal that normalises to `here`, the shell's folder. n599: or a
+    relative literal that leads back to `here` through `..` (`../a` in `.../a`, `~+/sub/..`)."""
+    h = posixpath.normpath(here) if here else _NOWHERE
+    return _named_path(w, h, h) == h
 
 
 _INIT_TAKES = frozenset({"-b", "--initial-branch", "--template", "--separate-git-dir",
