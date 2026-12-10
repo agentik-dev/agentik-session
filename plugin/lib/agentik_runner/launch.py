@@ -57,7 +57,10 @@ def plugin_search() -> list[Path]:
     """The folders resolve_plugin searches, in order."""
     if PLUGIN_SEARCH is not None:
         return list(PLUGIN_SEARCH)
-    home = Path.home()
+    try:
+        home = Path.home()
+    except RuntimeError:  # no home to read (HOME='~' on 3.12): no default folder
+        return []
     if not home.is_absolute():
         # a relative HOME would search under the current folder: no default folder then
         return []
@@ -126,6 +129,23 @@ class Launch:
 
 
 def resolve_plugin(name: str) -> Path | None:
+    """The plugin's folder, None when none is found; a LaunchError names the plugin."""
+    try:
+        p = _find_plugin(name)
+        if p is not None:
+            # a search folder, or a folder that holds one (`~`), is no plugin
+            real = Path(os.path.realpath(p))
+            for base in plugin_search():
+                b = Path(os.path.realpath(base))
+                if real == b or real in b.parents:
+                    raise LaunchError(f"plugin {name!r}: {p} is a plugin search folder "
+                                      "or holds one; name the plugin's own folder")
+        return p
+    except OSError as e:  # a search folder that cannot be read, say
+        raise LaunchError(f"plugin {name!r}: {e}") from None
+
+
+def _find_plugin(name: str) -> Path | None:
     # Names first (the plain name, the agentik-* name, then the old), each searched in every
     # folder, so an old checkout never beats a new one in a later folder (ruling 8).
     # No name, `.` or `..` (alone or as the last part) names a plugin: each would give a
@@ -158,6 +178,9 @@ def resolve_plugin(name: str) -> Path | None:
         p = Path(name).expanduser()
     except RuntimeError as e:  # `~user` for a user with no home
         raise LaunchError(f"plugin {name!r}: {e}") from None
+    if name.startswith("~") and not p.is_absolute():
+        # a relative or empty HOME would put `~` under the current folder
+        return None
     return p if p.is_dir() else None
 
 
