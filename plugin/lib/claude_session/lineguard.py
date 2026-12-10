@@ -1371,7 +1371,7 @@ _GQL_VAR = re.compile(r"\$([A-Za-z_]\w*)")
 # sw8 fix round B1: an operation's variable list, a declaration in it; what the shell fills
 _GQL_OP = re.compile(r"(?:query|mutation|subscription)(?:\s+[A-Za-z_]\w*)?\s*\(")
 _GQL_DECL = re.compile(r"\$([A-Za-z_]\w*)\s*:")
-_SH_FILLS = re.compile(r"[A-Za-z_0-9{(@*#?$!'\"-]")
+_SH_KEEPS = re.compile(r"\s|\Z")        # hardening F1: any other `$` may be zsh's (`$=Q`, `$^Q`)
 
 
 def _gh_help(a: list, verb: list) -> bool:
@@ -1482,8 +1482,9 @@ def _gh_raw(c, ctx):
 
 def _sh_fills(raw: str) -> bool:
     """sw8 fix round B1: whether a word as the line spells it holds a `$` or a backtick the shell
-    fills (bare or in double quotes, unescaped), or a `$'...'` or `$"..."` it reads; a `$` before
-    a blank, a `}` or the word's end stays a `$`."""
+    fills (bare or in double quotes, unescaped), or a `$'...'` or `$"..."` it reads. Hardening F1:
+    fails closed on zsh's forms (`$=Q`, `$~Q`, `$^Q`, `$+Q`, `$[...]`): only a `$` before a blank,
+    the word's end or, in double quotes, a quote stays a `$`."""
     i, dq, n = 0, False, len(raw)
     while i < n:
         ch = raw[i]
@@ -1498,7 +1499,7 @@ def _sh_fills(raw: str) -> bool:
             continue
         if ch == '"':
             dq = not dq
-        elif ch == "`" or (ch == "$" and _SH_FILLS.match(raw, i + 1)
+        elif ch == "`" or (ch == "$" and not _SH_KEEPS.match(raw, i + 1)
                            and not (dq and raw[i + 1] in "'\"")):
             return True
         i += 1

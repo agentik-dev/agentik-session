@@ -214,3 +214,21 @@ def test_n615_eval_with_a_filled_method_is_refused(box, line):
 
 def test_n615_eval_with_a_filled_method_elsewhere_passes(box):
     assert _run(box, "eval 'gh api -X $m repos/o/r/issues/3'")[0] is None
+
+
+# ---- hardening round F1 (n613): zsh's `$=Q`, `$~Q`, `$^Q`, `$+Q` are the shell's too ------
+
+N613_ZSH = ['gh api graphql -f query="mutation { $%s }"' % f
+            for f in ("=Q", "~Q", "^Q", "+Q", "{=Q}", "[1]", "%Q")] + [
+    'gh api graphql -f query=mutation{$=Q}', 'gh api graphql -f "query=mutation { $=Q }"']
+
+
+@pytest.mark.parametrize("line", N613_ZSH)
+def test_n613_a_query_zsh_fills_is_refused(box, line):
+    _refused(box, line)
+
+
+def test_n613_a_dollar_before_a_blank_or_the_quote_stays_a_dollar(box):
+    line = 'gh api graphql -f query="query { search(query: \\"cost $ 5\\", type: ISSUE) { a } }$"'
+    assert _run(box, line)[0] is None
+
