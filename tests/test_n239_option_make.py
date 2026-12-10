@@ -35,3 +35,43 @@ def test_option_make_refused():
 def test_option_without_make_passes():
     for line in PASSED:
         assert unbounded(line) == "", line
+
+
+# Fix 1 (review 1 F1): the commit verb's parser takes any unambiguous prefix of `--check`, so
+# the reader takes the value the parser takes, not the literal spelling.
+ABBREVIATED = [
+    'agentik session commit --che "make check" --message-file m x',
+    'agentik session commit --chec="make check" --message-file m x',
+    'agentik-session commit --c "make check" x',
+    'agentik session commit --message-file m --check "true" --ch "make check" x',
+]
+
+# Fix 1 (review 1 F2): this Mac's file system is case-insensitive, so the tool's name in
+# another case runs the same launcher.
+CASED = [
+    'Agentik session commit --check "make check" --message-file m x',
+    'AGENTIK-SESSION commit --check "make check" --message-file m x',
+    'Claude-Session commit --check "make check" --message-file m x',
+    '/opt/x/bin/AGENTIK session commit --chec "make check" x',
+]
+
+
+def test_abbreviated_check_refused():
+    for line in ABBREVIATED:
+        why = unbounded(line)
+        assert why and "make" in why, (line, why)
+
+
+def test_tool_name_case_blind():
+    for line in CASED:
+        why = unbounded(line)
+        assert why and "make" in why, (line, why)
+
+
+def test_mirror_holds_commit_parser():
+    """The reader's copy of commit's options is the CLI parser's own."""
+    from claude_session import cli, unattended
+    act = cli.build_parser()._subparsers._group_actions[0]
+    real = sorted(s for a in act.choices["commit"]._actions for s in a.option_strings
+                  if s not in ("-h", "--help"))
+    assert sorted(unattended._COMMIT_OPTIONS) == real
