@@ -352,11 +352,13 @@ class _Files:
 
     def _house_rows(self, docs) -> list:
         """The shipped default, the user file's defaults, and a profile body (shipped or user)
-        stating keep; no repo, local, launch or overlay line sets it."""
+        stating keep; no repo, local, launch or overlay line sets it. A user line stating
+        nothing (null, `~`, bare) sets nothing, as the resolver reads it (wish-list n593)."""
         out = []
         for layer, doc, path, pre in docs:
             found, v = _get(doc, ("house_rules",))
-            if found and (layer in ("default", "user-defaults") or v == resolver.HOUSE_KEEP):
+            if found and (layer == "default" or v == resolver.HOUSE_KEEP
+                          or (layer == "user-defaults" and v in resolver.HOUSE_RULES)):
                 out.append(self._row(layer, v, path, pre + ("house_rules",)))
         return out
 
