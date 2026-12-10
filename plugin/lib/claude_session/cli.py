@@ -1077,7 +1077,7 @@ def _charter_show(args) -> int:
 
     doc = charter.show(repos, dir_of, held)
     if args.json:
-        print(json.dumps(doc, indent=2, ensure_ascii=False))
+        print(plug.dumps(doc))
     else:
         sys.stdout.write(charter.show_text(doc))
     return 0

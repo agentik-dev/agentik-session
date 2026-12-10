@@ -57,6 +57,7 @@ import json
 import math
 import os
 import re
+import stat
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -205,8 +206,13 @@ class ShippedGone(ResolveError):
 
 
 def _snapshot(path: Path) -> bytes | None:
+    """The file's bytes, or None where it is missing or no regular file (n539: opened without
+    waiting, so a pipe at the shipped profiles does not hold the import)."""
     try:
-        return path.read_bytes()
+        with open(path, "rb", opener=lambda p, n: os.open(p, n | os.O_NONBLOCK)) as fh:
+            if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                return None
+            return fh.read()
     except OSError:
         return None
 

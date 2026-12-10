@@ -10,6 +10,7 @@ the 3.9 floor (hq entry 6); every effect is an `Fx` field, as `gate.py`'s.
 
 from __future__ import annotations
 
+import argparse
 import bisect
 import json
 import os
@@ -801,6 +802,89 @@ def _make_in(text: str, depth: int) -> str | None:
     return None
 
 
+# n239: the tools whose own option runs its text, each as its words up to the verb; the first
+# word is matched by basename and case-blind (fix 1, review 1 F2: this Mac's file system is
+# case-insensitive). `agentik session commit --check "make check"` runs a make the walk reads as
+# one quoted argument.
+_RUNS_TEXT = (
+    ("agentik", "session", "commit"),
+    ("agentik-session", "commit"),
+    ("claude-session", "commit"),
+)
+# Fix 1 (review 1 F1): the commit verb's options as `cli.build_parser` gives them (a test holds
+# the two equal), so the reader takes `--check`'s value as the verb's parser takes it: any
+# unambiguous prefix (`--che`, `--chec=T`), the last one given.
+_COMMIT_VALUES = ("--check", "--message-file", "--session")
+_COMMIT_FLAGS = (("-A", "--all"), ("-u", "--update"))
+_COMMIT_OPTIONS = _COMMIT_VALUES + tuple(s for f in _COMMIT_FLAGS for s in f)
+_RUNS_OPT = "--check"
+
+
+class _Unparsed(Exception):
+    """The commit verb's parser would refuse the words."""
+
+
+class _CommitWords(argparse.ArgumentParser):
+    def error(self, message):                       # never prints, never exits
+        raise _Unparsed(message)
+
+    def _get_values(self, action, arg_strings):
+        # Fix 2 (review 2 F1): `cli._Parser`'s rule. Before 3.11 argparse drops a lone `--`
+        # given as a single value (`--check=--` parsed to `[]`); the verb takes it as `--`.
+        if action.nargs is None and arg_strings == ["--"]:
+            return "--"
+        return super()._get_values(action, arg_strings)
+
+
+def _commit_check(rest: list):
+    """`--check`'s value in the commit verb's words after the verb, as its parser takes it, or
+    None where it holds none or the parser would refuse them. Fix 2 (review 2 F1): any other
+    failure of this reading, and a value that is not a string, is None too, so the line reads
+    as it read before n239 and the reader never raises."""
+    p = _CommitWords(prog="commit", add_help=False)
+    p.add_argument("paths", nargs="*")
+    for opt in _COMMIT_VALUES:
+        p.add_argument(opt)
+    for flags in _COMMIT_FLAGS:
+        p.add_argument(*flags, action="store_true")
+    try:
+        got, _ = p.parse_known_args(list(rest))
+    except (Exception, SystemExit):
+        return None
+    value = getattr(got, "check", None)
+    return value if isinstance(value, str) else None
+
+
+def _spelled(a: str) -> bool:
+    """`a` spells `--check` as argparse takes it among commit's options: a prefix of at least
+    `--c` (no other option of commit starts with it)."""
+    return len(a) >= 3 and _RUNS_OPT.startswith(a)
+
+
+def _option_texts(words: list) -> list:
+    """n239: the texts of the commit verb's `--check` in a command's words, a runner before the
+    tool included (`xargs`, `timeout 9`): the value its parser takes, and each text a spelling of
+    the option holds (`--che T`, `--chec=T`), so a line the parser would refuse is read too."""
+    out = []
+    for i, w in enumerate(words):
+        for verb in _RUNS_TEXT:
+            n = len(verb)
+            if (os.path.basename(w).lower() != verb[0]
+                    or tuple(words[i + 1:i + n]) != verb[1:]):
+                continue
+            rest = words[i + n:]
+            parsed = _commit_check(rest)
+            if parsed is not None:
+                out.append(parsed)
+            for k, a in enumerate(rest):
+                name, eq, val = a.partition("=")
+                if eq and a.startswith("--") and _spelled(name):
+                    out.append(val)
+                elif _spelled(a) and k + 1 < len(rest):
+                    out.append(rest[k + 1])
+    return out
+
+
 def unbounded(shell: str) -> str:
     """Why the line may not run, "" when it may: read through the reader's one walk
     (`shellreader.commands`, packet g8a R9), it is refused when the reader cannot split it (or
@@ -820,6 +904,10 @@ def unbounded(shell: str) -> str:
             found = _make_word(c.pre + [c.name] + c.args)
             if found:
                 return f"it runs `{found}`; {WHY_MAKE}"
+            for text in _option_texts(c.pre + [c.name] + c.args):
+                found = _make_in(text, 1)
+                if found:
+                    return f"it runs `{found}` in a tool's option that runs its text; {WHY_MAKE}"
         sink = None
         for u in unread:
             found = _make_in(u.text, 1)
