@@ -1534,7 +1534,23 @@ _HELP = frozenset({"-h", "--help"})
 def _issue(c, k, ctx, cell):
     """rp7 R1, R2, R9: the door, past its leading flags, or the suite's launcher, then `issue`,
     then `send` as the next word that does not open with `-`; `-h` or `--help` anywhere after
-    `issue` passes. A word the shell expands is no verb's (g10's door, its veil off)."""
+    `issue` passes. A word the shell expands is no verb's (g10's door, its veil off). n308: then,
+    unless the command prints its words, each of its words that may start the door or the
+    launcher, judged with the words after it, as the push rule reads them (`timeout 60 agentik
+    issue send`, `uvx agentik-suite issue send`)."""
+    got = _issue_at(c)
+    if got or c.name.lower() in _PRINTERS:
+        return got
+    for i, w in enumerate(c.args):
+        if _starts(w) or os.path.basename(w).lower() == _SUITE:
+            got = _issue_at(c._replace(name=os.path.basename(w), args=c.args[i + 1:]))
+            if got:
+                return got
+    return None
+
+
+def _issue_at(c):
+    """rp7 R1, R2, R9: the issue rule's reading of one command as it stands."""
     got = _launched(c)
     if got is None:
         return None
@@ -1776,6 +1792,68 @@ def failed(payload: dict, env, exc: BaseException) -> dict:
                      "write the command more simply and report this line.")
 
 
+def _runs_shell(c):
+    """n305, n308, n509: for a first-level command that is no shell and prints no words, (the
+    shell's `-c` text or None, whether it reads its script from its input) of the first shell
+    word among its words (`timeout 9 sh -c '...'`, a `gate run`'s `-- /bin/sh -c '...'`,
+    `timeout 9 bash <<'EOF'`), as the reader finds it; None for any other command."""
+    name = os.path.basename(c.name).lower()
+    if c.level or name in shellreader._SHELLS5 or name in _PRINTERS:
+        return None
+    j = next((j for j, a in enumerate(c.args) if os.path.basename(a).lower()
+              in shellreader._SHELLS5), None)
+    if j is None:
+        return None
+    how, k = shellreader._script(c.args[j + 1:])
+    if how == "c":
+        return (c.args[j + 1 + k] if k is not None else None), False
+    return None, how == "in"
+
+
+def _runs(cmds: list, unread: list, here, env):
+    """n305, n308, n509: (cmds, unread) with the text the reader leaves unread behind a runner
+    read as the commands of the shell that runs it, one level below that command and placed
+    after it, as the reader reads a shell's own `-c` text or heredoc: a shell's `-c` text (the
+    reader's `runner`), and each body (`data`) of a line where a shell behind a runner reads its
+    input. A text of no such command stays unread; a text read once is not read again."""
+    shells = {i: _runs_shell(c) for i, c in enumerate(cmds)}
+    shells = {i: v for i, v in shells.items() if v is not None}
+    if not shells:
+        return cmds, unread
+    fed = next((i for i, v in shells.items() if v[1]), None)
+    below, left = {}, []
+    for u in unread:
+        at = None
+        if u.why == "runner":
+            at = next((i for i, v in shells.items() if v[0] is not None
+                       and _runner_text(cmds[i]) == u.text), None)
+        elif u.why == "data":
+            at = fed
+        if at is None:
+            left.append(u)
+            continue
+        c = cmds[at]
+        text = shells[at][0] if u.why == "runner" else u.text
+        cwd = c.heres[0] if len(c.heres) == 1 else here
+        got, more = shellreader.commands(text, cwd, env)
+        below.setdefault(at, []).extend(d._replace(level=d.level + 1) for d in got)
+        left.extend(m for m in more if m not in left)
+    out = []
+    for i, c in enumerate(cmds):
+        out.append(c)
+        out.extend(below.get(i, ()))
+    return out, left
+
+
+def _runner_text(c) -> str:
+    """The reader's `runner` text of a command: its words after the shell's `-c` cluster."""
+    j = next(j for j, a in enumerate(c.args) if os.path.basename(a).lower()
+             in shellreader._SHELLS5)
+    k = next((k for k in range(j + 1, len(c.args)) if shellreader._C_FLAG.match(c.args[k])),
+             None)
+    return "" if k is None else " ".join(c.args[k + 1:])
+
+
 def _too_long(payload: dict, env, size: int) -> dict:
     """n276: a line R5's look passes, longer than `LINE_BYTES`, refused unread with the mark
     `error`, before the hook's time runs out and the line passes. Never raises."""
@@ -1794,7 +1872,7 @@ def _judge(payload: dict, env, command: str) -> list:
     """[(rule, cell, top, arming, how)] of the rules a line breaks, in the table's order."""
     cwd = payload.get("cwd")
     here = cwd if isinstance(cwd, str) and os.path.isabs(cwd) and "\0" not in cwd else None
-    cmds, unread = shellreader.commands(command, here, env)
+    cmds, unread = _runs(*shellreader.commands(command, here, env), here, env)
     ctx = _Ctx(payload, env, command, here, cmds)
     if here is None and "git" in command.lower():
         ctx.passes.append("no absolute cwd: the git rules judge nothing")
