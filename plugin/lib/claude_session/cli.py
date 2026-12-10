@@ -2218,7 +2218,7 @@ def starter_lines(env) -> list:
             "written plan instead of compacting, run the first line below, or write the "
             "lines after it in the user file:",
             "  agentik session setup"]
-    if resolver.user_profile(env):                 # F1: a second `profile:` is a duplicate key
+    if resolver.user_profile_key(env):     # F1, n598: a second `profile:` is a duplicate key
         return head + [f"  {resolver._user_file(env)}: change the `profile:` line under its "
                        "`defaults:` to:",
                        f"    profile: {resolver.FULL_PROFILE}"]
