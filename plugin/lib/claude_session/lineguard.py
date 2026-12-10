@@ -1911,9 +1911,10 @@ _GH_FLAG = r"(?:-\S*\s+(?:[^-\s]\S*\s+)?)*"         # fix 1 F1: gh's flags, a va
 _LOOSE_GH = re.compile(_W + r"gh\s+" + _GH_FLAG + r"(?:pr\s+" + _GH_FLAG + r"merge|repo\s+"
                        + _GH_FLAG + r"sync)(?![\w-])")                            # n294
 # n615: `gh api` in unread text: a write (a method other than GET, or a field) on a merge, ref,
-# rename, contents or GraphQL path, each part found once after the tool's word
+# rename, contents or GraphQL path, each part found once after the tool's word; sw8 fix round
+# B2: a method the shell fills (`$m`, `${m}`, `"$m"`) is a write, as on the read path
 _LOOSE_GH_API = re.compile(_W + r"gh\s+" + _GH_FLAG + r"api\s")
-_LOOSE_API_WRITE = re.compile(r"(?<![\w-])(?:(?:-X|--method)(?:\s+|=)?['\"]?(?!(?i:get)(?!\w))\w"
+_LOOSE_API_WRITE = re.compile(r"(?<![\w-])(?:(?:-X|--method)(?:\s+|=)?['\"]?(?!(?i:get)(?!\w))[\w$]"
                               r"|-[fF]|--(?:raw-)?field|--input)")
 _LOOSE_API_PATH = re.compile(r"merge|refs|rename|contents|graphql")
 _LOOSE_FLAG = re.compile(r"(?<=\s)--p(?:u(?:sh?)?)?(?=[\s'\"]|\Z)")

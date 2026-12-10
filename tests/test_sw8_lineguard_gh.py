@@ -195,3 +195,22 @@ def test_n613_a_query_the_shell_fills_or_declares_falsely_is_refused(box, line):
 def test_n613_a_read_query_spelled_literally_passes(box, line):
     assert _run(box, line)[0] is None, line
 
+
+# ---- fix round B2 (n615): a method the shell fills counts as a write in unread text --------
+
+N615_FILLED = ["eval 'gh api -X $m repos/o/r/pulls/3/merge'",
+               "eval 'gh api -X ${m} repos/o/r/pulls/3/merge'",
+               'eval "gh api -X $m repos/o/r/pulls/3/merge"',
+               "eval 'gh api -X \"$m\" repos/o/r/pulls/3/merge'",
+               "eval 'gh api --method $m repos/o/r/pulls/3/merge'",
+               "eval 'gh api --method=$m repos/o/r/pulls/3/merge'",
+               "eval 'gh api -X$m repos/o/r/pulls/3/merge'"]
+
+
+@pytest.mark.parametrize("line", N615_FILLED)
+def test_n615_eval_with_a_filled_method_is_refused(box, line):
+    _refused(box, line)
+
+
+def test_n615_eval_with_a_filled_method_elsewhere_passes(box):
+    assert _run(box, "eval 'gh api -X $m repos/o/r/issues/3'")[0] is None
