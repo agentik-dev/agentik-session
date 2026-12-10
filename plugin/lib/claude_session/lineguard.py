@@ -1094,6 +1094,8 @@ _SHELL_NAMES = frozenset({"sh", "bash", "zsh", "dash"})
 _PY_NAME = re.compile(r"python[0-9.]*\Z")
 _LAND_PUSH = frozenset({"--p", "--pu", "--pus", "--push"})    # what argparse takes, measured
 _LAND_TAKES = ("--session", "--wall", "--timeout")            # land's options with an operand
+# n607: land's and train's options with none, which a test holds as the parsers have them
+_LAND_FLAGS = ("--dry-run", "--fresh", "--help", "--in-job", "--install", "--push")
 _HOME = re.compile(r"\$(?:HOME(?![A-Za-z0-9_])|\{HOME\})")
 _BRACE_LIST = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
 # review 1 fix 1: a command word another command may run, by its base name (a python name too)
@@ -1259,7 +1261,10 @@ def _scan(text: str, i: int, stop: str, out: list) -> int:
 
 
 def _takes(w: str) -> bool:
-    return len(w) > 2 and "=" not in w and any(o.startswith(w) for o in _LAND_TAKES)
+    """Whether `w` is land's or train's option with an operand, or an abbreviation of one only
+    (n607: `_run_repo`'s rule; an abbreviation a flag shares is argparse's ambiguity)."""
+    named = [o for o in (*_LAND_TAKES, *_LAND_FLAGS) if o.startswith(w)]
+    return len(w) > 2 and "=" not in w and bool(named) and all(o in _LAND_TAKES for o in named)
 
 
 def _pushing_verb(words: list, veil: bool = True, split=None, seen=None, glob=None):

@@ -543,6 +543,17 @@ def user_profile(env) -> str | None:
     return v if isinstance(v, str) and v else None
 
 
+def user_profile_key(env) -> bool:
+    """n598: whether the user file's `defaults:` holds a `profile:` key, whatever its value
+    (none, empty, not a string); never raises."""
+    try:
+        doc = _read(_user_file(env), [])
+    except (ResolveError, OSError, RecursionError):
+        return False
+    d = doc.get("defaults") if isinstance(doc, dict) else None
+    return isinstance(d, dict) and "profile" in d
+
+
 def known(names, env) -> str:
     """An error's list of profile names (row ss4 R5): the shipped names in full, then how many
     more the user file defines and which file, never their names, which are its text."""
