@@ -2012,14 +2012,23 @@ SPEND_MAX = 4096                    # bytes the file may hold; the writer's is u
 _USD_SHOWN = 1e21                   # past it JavaScript's toFixed prints no digits
 
 
+# The Mod's apiSpend regex (session.ts): an absolute `<state>/live/<session>`, one trailing slash.
+_LIVE_STATE = re.compile(r"(/.*)/live/[^/]+/?")
+
+
 def api_spend(live) -> str | None:
     """spend.json's text from the lane's state folder, the live folder's grandparent
-    (`<state>/live/<session>`): a regular file of at most SPEND_MAX bytes, opened non-blocking
-    and never through a link; None for anything else, never a raise."""
-    if live is None:
+    (`<state>/live/<session>`, at most one trailing slash, as the Mod's `apiSpend` reads it):
+    a regular file of at most SPEND_MAX bytes, opened non-blocking and never through a link;
+    None for anything else, a path not under `live/` among them, never a raise."""
+    try:
+        m = _LIVE_STATE.fullmatch(os.fspath(live))
+    except (TypeError, ValueError):
+        return None
+    if m is None:
         return None
     try:
-        fd = os.open(os.path.join(os.path.dirname(os.path.dirname(os.fspath(live))), SPEND_NAME),
+        fd = os.open(f"{m.group(1)}/{SPEND_NAME}",
                      os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     except (OSError, TypeError, ValueError):
         return None

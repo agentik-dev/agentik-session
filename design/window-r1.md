@@ -103,11 +103,15 @@ The stopgap `~/.claude/agentik/profiles.yaml` (`models: opus: 1000000`) is delet
 
 ## §5 The bounded risk
 
-If the engine's 1M is wrong for a model, the ceiling moves only where the two classes differ. In `profiles.yaml`, only `orchestrator` and `orchestrator-opus` differ (180k, 400k). `frontier`, `balanced`, `local`, `local-only`, `scratch`, `review`, `packets` and `builder` hold 180k on both, and the shipped orchestrators declare Fable and `opus[1m]`, both proven.
+If the engine's 1M is wrong for a model, or the table's 1M before the engine's first reading, the ceiling moves only where the two classes differ. In `profiles.yaml`, `defaults` holds 180k and 400k, so every shipped role differs but `builder`, which holds 180k on both. The shipped roles declare Fable, `opus[1m]`, an unmarked Opus or `local/default`; none declares a Sonnet or Haiku with the marker.
 
 *Narrower than the brief's claim:* a user or project layer that sets `ceilings_1m` makes any role differ, by its own choice, for any session but a helper (R2). This Mac's user layer holds no such key; seven repos' project layers set it to 400k.
 
-The failure, if it happens: an orchestrator on Sonnet or Haiku, with a window really at 200k and a reading of 1M, would hold a 400k ceiling. The sitting never reaches CHECKPOINT before the hard limit, the C1 block keeps it from compacting, and a request fails (mod-r1 §8's stated cost). That needs an orchestrator profile on those models and the engine misreporting its own window. The first has happened: 42 sessions under an orchestrator profile ran on Sonnet or Haiku with no session model, median 2 turns, newest 2026-10-12, probably unmarked `claude -p` children. Nothing shows the second.
+The failure, if it happens: a role whose classes differ, on Sonnet or Haiku, with a window really at 200k and a reading of 1M, would hold a 400k ceiling. The sitting never reaches CHECKPOINT before the hard limit, the C1 block keeps it from compacting, and a request fails (mod-r1 §8's stated cost). That needs a role whose classes differ on those models and the engine misreporting its own window. The first has happened: 42 sessions under an orchestrator profile ran on Sonnet or Haiku with no session model, median 2 turns, newest 2026-10-12, probably unmarked `claude -p` children. Nothing shows the second.
+
+Before the engine's first reading the table decides, and it now reaches the same case without the engine. Since sw1 (F2) the table has `sonnet-1m` and `haiku-1m`, so a declared `sonnet[1m]` or `haiku[1m]`, and since sw11d (n641) a configured one (`ANTHROPIC_MODEL` or the settings `model`) when it is the effective one (the first) and the declared model is not of that family, picks 1M for any id of its family, a pre-1M Sonnet or Haiku among them. On such an id the session holds a 400k ceiling on a 200k window until the engine's first measure, about 1 s after the start (§1), which sets 200k and 180k.
+
+*Trade, logged 2026-12-10 (sw1 review 2 N2, sw11d n639).* The choice: the table's 1M stands for a marked Sonnet or Haiku of any id. The reason: the wrong window lasts only until the first measure, before a turn can fill 200k, the trade sw1's review 1 (O1) made for Opus; telling a pre-1M id apart would need a list of ids that goes stale with each release.
 
 A lead, read only from minified names in the 2.1.314 bundle: `_g` returns 200000 (`_V`) when `Oat` holds, and `Oat` follows a credit latch (`Sje`, `longContext1mCreditsBlocked`), so a live drop to 200000 with no `/model` may exist.
 

@@ -111,14 +111,22 @@ def pick(table: dict, observed=None, session=None, declared=None,
     and the configured models that names the same family; with no model read yet,
     or one the table does not know, the first of those the table knows; else the
     200k default. A declared model with the marker goes before an unmarked session model
-    of its family (sw1 W1): current Claude Code drops the marker from SessionStart's model."""
+    of its family (sw1 W1): current Claude Code drops the marker from SessionStart's model.
+    With no declared model of that family, the effective configured model (the first) goes
+    before it the same way when it has the marker and names that family (n641); one further
+    down the list is overridden by the first, so it moves nothing."""
     if readable_window(engine):
         return engine, f"engine:{engine}"
     first = [("session", session), ("declared", declared)]
+    fam_s = family(session, table)
     if (marked(declared) and not marked(session) and family(declared, table) is not None
-            and family(session, table) == family(declared, table)):
+            and fam_s == family(declared, table)):
         first.reverse()
-    candidates = first + [("configured", c) for c in configured or ()]
+    rest = [("configured", c) for c in configured or ()]
+    if fam_s is not None and not marked(session) and family(declared, table) != fam_s:
+        if rest and marked(rest[0][1]) and family(rest[0][1], table) == fam_s:
+            first.insert(0, rest.pop(0))
+    candidates = first + rest
     fam = family(observed, table)
     if fam is not None:
         if marked(observed) or _one_window(fam, table):
