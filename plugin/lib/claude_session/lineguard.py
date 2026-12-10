@@ -47,7 +47,7 @@ def looks(command: str, helper: bool = False) -> bool:
         return False
     t = t.replace("'", "").replace('"', "").replace("\\", "")
     return ("git" in t or "rm" in t or "gate" in t or _product_words(t)
-            or ("gh" in t and ("merge" in t or "sync" in t)))         # n294: gh's merges
+            or ("gh" in t and ("merge" in t or "sync" in t or "api" in t)))   # n294, fix 1 F2
 
 
 def _product_words(t: str) -> bool:
@@ -1334,8 +1334,15 @@ def _saw(seen, veil: bool, kind: str, w: str) -> None:
 
 # n294: gh's verbs that write a remote's branch, and a `gh api` path that merges or moves a ref
 _GH_WRITES = (["pr", "merge"], ["repo", "sync"])
-_GH_API_PATH = re.compile(r"(?:\A|/)(?:merges|merge|merge-upstream|git/refs(?:/.*)?)/?\Z")
+_GH_API_PATH = re.compile(r"(?:\A|/)(?:merges|merge|merge-upstream|git/refs(?:/.*)?"
+                          r"|branches/.+/rename|contents(?:/.*)?)/?\Z")      # fix 1 F2: rename, contents
 _GH_FIELDS = ("-f", "-F", "--field", "--raw-field", "--input")
+# fix 1 F2: gh api's options with a value; GraphQL mutations that merge or move a branch
+_GH_API_TAKES = ("-X", "--method", "-H", "--header", "-f", "--raw-field", "-F", "--field",
+                 "--input", "-q", "--jq", "-t", "--template", "--hostname", "-p", "--preview",
+                 "--cache")
+_GQL_MOVES = re.compile(r"(?<!\w)(?:mergePullRequest|mergeBranch|updateRefs?|createRef|deleteRef"
+                        r"|createCommitOnBranch|enablePullRequestAutoMerge)(?!\w)")
 
 
 def _gh_verb(a: list) -> list:
@@ -1360,8 +1367,15 @@ def _gh_push(c) -> bool:
     a = c.args
     if _gh_verb(a) in _GH_WRITES:
         return not any(w in _HELP for w in a)   # fix 1 N1: a write verb's help is a read
-    if a[:1] != ["api"] or not any(_GH_API_PATH.search(w) for w in a[1:] if w[:1] != "-"):
+    if a[:1] != ["api"]:
         return False
+    end = next((w for i, w in enumerate(a[1:], 1)
+                if w[:1] != "-" and a[i - 1] not in _GH_API_TAKES), None)
+    if end == "graphql":
+        return _gql_moves(a)
+    paths = [w.split("?", 1)[0] for w in a[1:] if w[:1] != "-"]
+    if not (any(_GH_API_PATH.search(w) for w in paths) or (end and _veiled(end))):
+        return False                        # fix 1 F2: a veiled path is a write's unread target
     method = None
     for i, w in enumerate(a[1:], 1):
         if w in ("-X", "--method"):
@@ -1373,6 +1387,14 @@ def _gh_push(c) -> bool:
     if method is not None:
         return method.lower() != "get"        # lower: no all-caps word (g2b's no-knob test)
     return any(w in _GH_FIELDS or w.startswith(_GH_FIELDS) for w in a[1:])
+
+
+def _gql_moves(a: list) -> bool:
+    """Fix 1 F2: whether `gh api graphql` may merge or move a branch: a mutation that does, or a
+    query the guard cannot read (`--input`, `query=@file`, a value with no `{`); fails closed."""
+    if "--input" in a or any(_GQL_MOVES.search(w) for w in a):
+        return True
+    return any(w.startswith("query=") and (w[6:7] == "@" or "{" not in w) for w in a)
 
 
 def _pathlike(w: str) -> bool:
