@@ -145,6 +145,33 @@ def test_n183_the_8kb_line_is_read_at_once():
     assert found and all(f[1].endswith("/out") for f in found)
 
 
+# ---- fix 1 F2, left: past the cap on folder states (16) a dropped folder goes unjudged ---
+# A sound bound on the 2^k states of k may-run `cd`s denied `cd pK && make > lK && cd ..`
+# repeated 9 times (274 bytes, nothing gated), which the pin passed (F3), so the row is left;
+# these lines pin the bypass until a reading that needs no folder list closes it.
+
+STEPS = "false && cd d1; false && cd d2; false && cd d3; false && cd d4; true && cd d5; "
+CP = "cp a CLAUDE" + ".md"
+
+
+@pytest.mark.xfail(strict=True, reason="sw2a fix 1 F2 left: a folder past the cap is dropped")
+@pytest.mark.parametrize("gated", ["/sw2a/r/d5/", "/sw2a/r/d1/d5/"])
+def test_f2_left_a_dropped_folder_is_not_judged(gate, gated):
+    gated += "CLAUDE.md"
+    assert gate(STEPS + CP, "/sw2a/r", {gated}) == (gated, instructionguard.STRICT)
+
+
+def test_f2_the_kept_folders_are_judged(gate):
+    gated = "/sw2a/r/d2/d4/CLAUDE" + ".md"
+    assert gate(STEPS + CP, "/sw2a/r", {gated}) == (gated, instructionguard.STRICT)
+
+
+def test_f2_many_may_run_cds_deny_no_ordinary_line(gate):
+    for shape in ("cd p%d && make > l%d && cd ..; ", "if test -d p%d; then cd p%d; fi; "):
+        line = "".join(shape % (k, k) for k in range(20)) + "echo y > last"
+        assert gate(line, "/sw2a/r", set()) is None
+
+
 # ---- fix 1 F3: joins never deny a line that names no gated file ------------------------
 
 @pytest.mark.parametrize("shape", ["cd p%d && make 2>&1 | tee log%d; cd ..; ",
