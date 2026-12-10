@@ -1072,7 +1072,10 @@ def close(root, t: str, lid: str, how: str, note=None, now=None, by=None) -> tup
     """R7: (the line back's id, None), or (None, why no line went back). The pointer is read,
     claimed by a rename into `closing/`, then the closed pointer, its record written first,
     is published by a rename into `closed/` (C4). Every byte is checked before the claim
-    (C1). A `from` that is no checkout still closes, with no line back (C3)."""
+    (C1). A `from` that is no checkout still closes, with no line back (C3). sw11b n649: a
+    pointer left in `closing/` by a close cut between its two renames, with no closed copy, is
+    finished: checked as a printed one, then published by a link into `closed/`, which only one
+    of two such closes wins; the line back goes as with any close."""
     verb = "line close"
     if how not in HOWS:
         raise Refused(f"{verb}: --as is one of {', '.join(HOWS)}")
@@ -1087,11 +1090,15 @@ def close(root, t: str, lid: str, how: str, note=None, now=None, by=None) -> tup
         raise Refused(f"{verb}: {_cut(_clean(str(lid)), 64)} is no line id")
     b = box(root, t)
     now = time.time() if now is None else now
-    for f in OPEN:
+    for f in (*OPEN, CLOSING):
         src = (b / f if f else b) / f"{lid}.json"
         if not src.is_file():
             continue
-        ok = valid(_load(src), lid, t, from_checkout=False, waits=True, printed=f in PRINTED)
+        cut = f == CLOSING                                  # n649: claimed by a close cut short
+        if cut and (b / CLOSED / f"{lid}.json").exists():
+            continue
+        ok = valid(_load(src), lid, t, from_checkout=False, waits=True,
+                   printed=cut or f in PRINTED)
         if ok is not None and "closed" not in ok:
             if "closes" in ok and note is not None:         # lr1 N1: a notice asks nothing
                 raise Refused(f"{verb}: {lid} is a close-back, a notice that asks for nothing, "
@@ -1118,7 +1125,7 @@ def close(root, t: str, lid: str, how: str, note=None, now=None, by=None) -> tup
                     asked = TOO_LONG
                 if asked is not None:
                     back, why = None, f"the line back would be set aside ({asked})"
-        got = _move(src, b / CLOSING)
+        got = src if cut else _move(src, b / CLOSING)
         if got is None:
             continue
         if ok is None or "closed" in ok:
@@ -1129,7 +1136,15 @@ def close(root, t: str, lid: str, how: str, note=None, now=None, by=None) -> tup
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
-        os.rename(tmp, b / CLOSED / f"{lid}.json")
+        if cut:
+            try:
+                os.link(tmp, b / CLOSED / f"{lid}.json")
+            except FileExistsError:
+                raise Refused(f"{verb}: {lid} is already closed") from None
+            finally:
+                os.unlink(tmp)
+        else:
+            os.rename(tmp, b / CLOSED / f"{lid}.json")
         os.unlink(got)
         if back is None:
             return None, why
