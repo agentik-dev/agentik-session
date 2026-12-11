@@ -11,7 +11,7 @@ source: the owner's answer to decision 16, the owner's word, given in the coordi
 ## Context
 (2026-11-22; the owner's answer to decision 16, the owner's word, given in the coordinating sitting's ask of 2026-11-22)
 
-A sitting that starts a helper without counting what the helpers already out will cost at their hand-backs passes its checkpoint before it can bring its charter current, so each launch is told its room first. The share counted as used is the larger of the meter's context and turn shares, not the context share alone. Evidence: `told_parts`, `_reading`, `room`, `verdict` and `HELD` in `room.py`; `_told`, `_held` and `pre_tool_use` in `hooks.py`; `launch` under `defaults` in `profiles.yaml`.
+A main session that starts a helper without counting what the helpers already out will cost at their hand-backs passes its checkpoint before it can bring its charter current, so each launch is told its room first. The share counted as used is the larger of the meter's context and turn shares, not the context share alone. Evidence: `told_parts`, `_reading`, `room`, `verdict` and `HELD` in `room.py`; `_told`, `_held` and `pre_tool_use` in `hooks.py`; `launch` under `defaults` in `profiles.yaml`.
 
 ## Decision
 - 16.1 `room.told_parts` MUST give a launch line only for a main thread's `Agent` or `Task` call under the posture `signal`, `ask` or `deny` in a session whose `charter.discipline` is not false.
