@@ -8,97 +8,63 @@ format: 2
 ## In force
 
 ### The gate
-- 13.1 `gate.enqueue` MUST write each entry's `chain` key from `gate.chain_for`, for every verb that queues a gate job.
-- 13.2 `gate.chain_for` MUST return the chain that `CLAUDE_SESSION_CHAIN` names when the caller is that chain's main session or its helper and, where the chain's home holds `sitting.json`, is the session that file names.
-- 13.3 `gate.inbox_write` MUST write the result line of an entry with a `chain` to the chain's inbox, `gate.chain_inbox`, and never to a session's.
-- 13.4 `gate.chain_taker` MUST give a chain's inbox to the session its `sitting.json` names, or with no `sitting.json` to a main-thread session of the chain that is no helper and no `claude -p` or SDK child.
-- 13.5 `gate.inbox_take` MUST leave each chain line in place for the chain's next session, after showing it once, when `gate.sitting_closed` holds for the session.
-- 13.6 `gate.chain_for` MUST return None for a caller outside a chain or under `--session`, so `gate.inbox_write` writes the result line to the caller's own inbox.
-- 13.7 `Chain._ready` MUST NOT wait for any gate job before a respawn starts.
-- 13.8 `Chain._ready` MUST stop holding a restart for a helper once `Chain._past_ceiling` holds, at the first confirmed mark plus the `respawn.hold_max` guard, 1800 seconds in the shipped `profiles.yaml` defaults.
-- 17.1 `check_main` and `SessionChecks.run` MUST each run `make check` through `run_check`, the one function both `gate run --check` and a landing use.
-- 17.2 `run_check` MUST write `check.json` in the gate job's folder at its start, with `exit` null and the tree, head, main and worktree it runs in, and again at its end with the exit code.
-- 17.3 `land` MUST skip its own `make check` where `checks.kept` returns a record's id and `--fresh` is not given.
-- 17.4 `kept_check` MUST take a record only where its `exit` is 0, it is `clean` and not `cut`, and it is of the landing's head or a head that only the job's own trailed commits follow.
-- 17.5 `kept_check` MUST take a record only where it ran in the landing's worktree, with `main` at the commit the landing read, the same links and the same environment digest, within `gate.check_age` of its end.
-- 17.6 `kept_check` MUST refuse a record that `newer_red` finds a red after, of that worktree or naming the branch.
-- 17.7 `train` MUST run `checks.run` once, after the last merge, in a scratch worktree added detached at main's head, and read no kept check.
-- 17.8 `newer_red` MUST NOT count the red of a `train` run against the kept record of one of that run's branches.
+
+#### ADR 13: A gate job's result follows the chain
+
+A job queued by a chain's sitting or by its helper, through any verb, is addressed to the chain. Its line is taken by a sitting of that chain that has not closed, so a result that lands at or after a close reaches the successor. A job queued outside a chain is addressed to the session that queued it. A respawn never waits for a gate job. A helper's own wait on one holds a restart no longer than the ceiling.
+
+#### ADR 17: One check proves a landing
+
+A landing is proved by one green `make check` of the tree that lands, run by the gate's check function in that branch's worktree with main where the landing reads it: the landing's own run, or one kept for the same tree with no commit since but the landing's own. A train's landings are proved together: one green `make check` of the last merge's tree, run by the same function in a scratch worktree at main's head, proves each merge under it, though each was tested only as part of that tree; a red train voids no car's own kept check.
 
 ### The helpers
-- 16.1 `room.told_parts` MUST give a launch line only for a main thread's `Agent` or `Task` call under the posture `signal`, `ask` or `deny` in a session whose `charter.discipline` is not false.
-- 16.2 `room.room` MUST give the room as the checkpoint line, in points of the ceiling, less the meter's used share and less the hand-back cost `back` of each helper out.
-- 16.3 `room.verdict` MUST give `wide` where the room less the new helper's cost is `launch.narrow.points` (10) or more, `none` where it is below 0, and else `fits` or `narrow` by whether the helper ends by the latest end out, or by `launch.narrow.alone` (15) minutes from now where none is out or every one is overdue.
-- 16.4 `_told` MUST put the launch line in both the hook's `additionalContext` and its `systemMessage`.
-- 16.5 `_held` MUST deny a launch whose verdict is in `room.HELD` (`narrow`, `none`) under the posture `deny` alone.
-- 18.1 `profiles.yaml` MUST set `respawn.hold_max` to 1800 seconds under `defaults`.
-- 18.2 `Chain._ready` MUST hold a marked session while `helper_hold` finds a helper's call open or its stamp under `settle`, until `Chain._past_ceiling` holds.
-- 18.3 `Chain._until` MUST give the session's first confirmed mark, as `first_mark` reads it, plus `hold_max`.
-- 18.4 `Chain._past_ceiling` MUST hold once the wall-clock time reaches `Chain._until`.
-- 18.5 `Chain._until` MUST give no ceiling where `hold_max` is 0.
+
+#### ADR 16: A sitting is told its room at each launch
+
+In a session whose profile asks the sitting discipline, before a helper starts, the plugin says how many points of context are left to the checkpoint once every helper out has handed back, and whether the new helper fits. It refuses only under the posture `deny`.
+
+#### ADR 18: A held respawn has a ceiling
+
+The launcher restarts a marked sitting once its helpers are quiet, and thirty minutes after the sitting's first confirmed mark whatever helper is still out (respawn.hold_max, 1800 seconds; 0 means none). A helper still working then loses the item it had not committed, and the successor reads its branch.
 
 ### The lines
-- 24.1 `waiter.wait` MUST return `WAKE` (90), which the shim turns into the engine's exit 2, once a line of its checkout's box that the take would print has waited `WAITED` (60) seconds while the session's turn is not running.
-- 24.2 `waiter._hold` MUST let one waiter at a time hold a box, by an flock on its `waiter.lock`.
-- 24.3 `waiter._wake` MUST NOT wake a session again for a line whose id its `wakes/<session>.json` records.
-- 24.4 `waiter._wake` MUST count as one wake every takable line found at the poll that finds one due.
-- 24.5 `waiter._wake` MUST NOT wake a session that has had `MOST` (4) wakes within `HOUR` (3600 seconds) of now.
-- 24.6 `waiter._wake` MUST NOT wake for a close-back (`closes`), a line marked `tool`, or a line whose `by` is the session itself.
-- 24.7 `waiter.on` MUST read `lines.wake` as it resolves at each poll and treat anything but `on`, a value that cannot be resolved included, as off.
-- 24.8 `resolver.resolve` MUST refuse a `lines.wake` other than `on` or `off`.
-- 24.9 `resolver.resolve` MUST keep a repo file's `lines.wake` above a named launch profile's.
-- 24.10 `profiles.yaml` MUST set `lines.wake` to `on` under `defaults`.
+
+#### ADR 24: Whether a line wakes an idle session
+
+A request or a text line that has waited a minute at a checkout wakes one idle session there, with no one typing: each line wakes a session once, lines that came together are one wake, and a session is woken at most four times in an hour. A close-back, the tool's own report and a line the session sent wake nobody. `lines.wake`, `on` or `off` in a repo's file or the user's, turns it off; the shipped profiles hold `off` until the wake is seen to work installed.
 
 ### The profiles
-- 10.1 `resolver.fallback_profile` MUST return `DEFAULT_PROFILE`, which is `starter`, when no layer names a profile and the environment carries no `CLAUDE_SESSION_CHAIN` mark of a launched chain.
-- 10.2 The shipped `starter` profile in `profiles.yaml` MUST set `charter.required`, `charter.discipline`, `priority.enabled` and `pacing.enabled` to false.
-- 10.3 `agentik session setup` MUST ask `SETUP_QUESTION` at most once, since either answer writes the `setup.json` mark in the state folder and a later call that finds it asks nothing.
-- 10.4 `agentik session setup --yes` MUST write `profile: frontier` under the top-level `defaults:` block of the user's `profiles.yaml`.
-- 10.5 `agentik session run` under `starter` with no prompt of its own MUST print `starter_lines` to stderr, which name `agentik session setup` and the user file's `defaults.profile` line.
-- 23.1 `profiles.yaml` MUST set `model` to `opus[1m]` under `defaults`.
-- 23.2 `profiles.yaml` MUST set `run.model` to `opus[1m]` under `defaults`.
-- 23.3 `run_defaults` MUST put `--model` with the resolved `run.model` ahead of claude's arguments where they name no `--model`.
-- 23.4 `_window_ceilings` MUST take a profile's `ceilings_1m` on a 1M window and its `ceilings` on a 200k window.
-- 23.5 `profiles.yaml` MUST set `ceilings_1m.context` to 400000 under `defaults`, `orchestrator` and `orchestrator-opus`.
-- 23.6 `profiles.yaml` MUST set `ceilings.context` to 180000 under `defaults`.
-- 23.7 `profiles.yaml` MUST set `ceilings_1m.context` to 180000 under `builder`, which keeps `defaults`' 180000 for `ceilings.context`.
-- 23.8 `profiles.yaml` MUST name each model of `defaults.tiers` without the `[1m]` marker.
-- 23.9 `bandLine` MUST show the meter's `ceilings.context` in brackets after the context percent, as `windowLabel` writes it (`400K` for 400000).
+
+#### ADR 10: A machine with no user file runs the starter profile
+
+With no user file the plugin runs the `starter` profile, its shipped default: the meter on, no charter asked, and no priority or pacing text. A first session on a new machine is told nothing of the sitting discipline, which a person takes up by naming the `frontier` profile in the user file. Setup asks once whether to restart from a written plan in place of compacting; a yes writes the frontier profile into the user file, and the launch command says what is missing in place of refusing.
+
+#### ADR 23: A session with no model named runs Opus on its 1M window
+
+A session whose launch names no model runs Opus on its 1M window: opus[1m] is the shipped default model, and the model a bare run adds. A session on a 1M window is metered at a context ceiling of 400,000 tokens by default, as the orchestrators are, and one on a 200k window at 180,000. The builder profile, which the relay starts a row's child on, keeps 180,000 on both. A helper keeps its tier's model on that model's own window. The band shows the ceiling beside the percent, as in ctx 14% (400K).
 
 ### The refusals
-- 11.1 `lineguard.RULES` MUST arm the `rm`, `init`, `identity` and `issue` rules as `PRODUCT`, so the PreToolUse hook applies them in every session with no ledger entry arming them.
-- 11.2 The `rm` rule MUST refuse a recursive `rm` with an argument that holds a variable not guarded by `${NAME:?}`, wherever the shell stands.
-- 11.3 The `init` rule MUST refuse `git init` while the shell stands in a checkout and the line names no other folder.
-- 11.4 The `identity` rule MUST refuse a `git config` that sets `user.name` or `user.email` while the shell stands in a checkout and the line names no other folder.
-- 11.5 The `issue` rule MUST refuse `agentik issue send` in any tool call, with a text that has the agent hand the user the line to run at a terminal.
-- 11.6 The `rm` rule MUST NOT refuse a variable that the line's first command sets to a literal absolute path, as `_r4_value` reads it.
-- 11.7 The `init` rule MUST NOT refuse a line of the form `mkdir [-p] W && cd W && git init` whose folder `W` does not exist when the hook reads it, as `_made` reads it.
-- 11.8 The `rm` rule MUST refuse a variable that the line leaves unset or sets from a command substitution or another variable.
-- 11.9 The `init` rule MUST refuse a `git init` that follows any `cd` other than the one `_made` admits.
-- 11.10 Each refusal text from `_reason` MUST name a safe spelling: `${T:?}` for `rm`, `git -C <folder> init` for `init`, `git -c user.name=<name> -c user.email=<address>` for `identity`, and a line for the user's terminal for `issue`.
-- 15.1 Under `helpers.wait: refuse`, `pre_tool_use` MUST deny a helper's Bash call whose `run_in_background` is true.
-- 15.2 Under `helpers.wait: refuse`, `pre_tool_use` MUST deny a helper's `gate run --wait`.
-- 15.3 Under `helpers.wait: refuse`, `pre_tool_use` MUST deny a helper's `gate wait` that has no `--timeout` or one over `WAIT_BOUND` (100 seconds).
-- 15.4 Under `helpers.wait: refuse`, `pre_tool_use` MUST deny a helper's second `gate wait` on one job, as `helper-waits.json` records its first.
-- 15.5 Under `helpers.wait: refuse`, `pre_tool_use` MUST deny a helper's Bash line whose `sleep` commands add to `LONG_SLEEP` (60 seconds) or more.
-- 15.6 Under `helpers.wait: refuse`, `pre_tool_use` MUST deny a helper's `sleep` on a line that holds a loop (`while`, `until` or `for`).
-- 15.7 The denial of a helper's wait MUST end with `HELPER_WAIT_RULE`, which says to queue the run with `agentik session gate run`, write the job's id in the hand-back and end the turn.
-- 15.8 `profiles.yaml` MUST set `helpers.wait` to `allow` under `defaults`.
-- 15.9 `_helper_wait` MUST return no decision under `helpers.wait: allow`.
-- 15.10 Under `helpers.wait: refuse`, `pre_tool_use` MUST deny a helper's run of a command a `helpers.heavy` pattern matches once `heavy_judged` judges its tree's log, that is with `helpers.heavy_read` of `HEAVY_TELLINGS` (20) or more, that many tellings of the tree among the lines read, and each pattern hit in one of them.
-- 15.11 `HELPER_START`, the helper's standing text, MUST NOT tell a helper to set its brief aside.
-- 15.12 `subagent_start` MUST give no paragraph to a helper whose type is in `READ_ONLY_TYPES` (`Explore`, `Plan`) or whose every agent file lists `tools:` with no `Bash`.
+
+#### ADR 11: Three shell spellings are refused in every session
+
+The plugin's PreToolUse hook refuses four shell spellings in every session, on every install, with no entry of any repo arming them: `rm -r` on a variable that may be empty, anywhere; `git init`, and a git identity being set, where the shell stands in a checkout and the line names no other place; and `agentik issue send` in a tool call, which a person types at a terminal, as the refusal says. A variable the same line set to a fixed value is not one that may be empty, and a `cd` into a folder the same line just made is trusted for `git init`; an unset or computed variable, and any other `cd`, is still refused. Each refusal names the safe spelling, so the hook refuses a spelling and never the act.
+
+#### ADR 15: A helper is never the wait
+
+Under the profile key `helpers.wait: refuse` the plugin refuses a helper's background shell, each wait on a gate job but one of 100 seconds or less, and a helper's `sleep` of a minute or more or inside a loop, and its refusal says to queue the run, record its id and hand back. The shipped default allows all of them. Once a tree's telling log holds twenty tellings that name every entry of its `helpers.heavy` list and its sitting has read them clean (`helpers.heavy_read`), under `refuse` the plugin also refuses a helper's direct run of a listed command. Where the plugin's standing text to a helper and the helper's brief disagree, the brief wins: the standing text tells no helper to set a brief aside, and read-only helper types are not given its queue paragraph; where the brief is silent, the rule that a helper never waits holds.
 
 ### The session's start
-- 12.1 `watcher_share` MUST run `~/.local/bin/agentik-suite` with `WATCH_ARGS`, `status --check`, under a wall of `WATCH_WALL`, 2.0 seconds, and return its first non-blank stdout line, with `WATCH_MORE` naming how many lines follow, only when it exits 1.
-- 12.2 `_with_watcher` MUST put that line first in both the SessionStart hook's `systemMessage`, on the person's screen, and its `additionalContext`, to the session.
-- 12.3 `watcher_share` MUST return nothing when the launcher exits with any code but 1, prints no text, or runs past `WATCH_WALL`.
-- 12.4 `watcher_share` MUST be called by the SessionStart hook's `_start_said` alone, never by the prompt band's code.
+
+#### ADR 12: A declared watcher that is not running is said at session start
+
+Where a watcher the user file declares is not running, a session says so when it starts: one line, printed only while something declared is missing, on the person's screen and to the session itself, which can act on it. When every declared watcher runs, nothing is printed. The prompt band carries no mark for it.
 
 ### The verbs that write
-- 8.1 `agentik session checkpoint --commit <paths...>` MUST commit only the paths named on its line, through `git commit --only -- <paths>`.
-- 8.2 `agentik session checkpoint --commit` with no path MUST exit 2 and print the form `CHECKPOINT_FORM`.
-- 8.3 `agentik session checkpoint` MUST NOT take a flag that commits every tracked file.
-- 9.1 `agentik session set tier.<role> <model> --save` MUST write the tier into the top-level `tiers:` block of the user's `profiles.yaml`, or with `--save repo` of the repo's `.claude/agentik/config.yaml`.
-- 9.2 `agentik session set <key> <value> --save`, for a key of `SETTABLE`, MUST exit 2, write no file, and name the `profiles: <name>:` block of the user's `profiles.yaml` to edit by hand.
-- 9.3 `agentik session set cap <value> --save` MUST exit 2 and write no file.
+
+#### ADR 8: checkpoint --commit takes named paths only
+
+`agentik session checkpoint --commit` commits the paths named on its line and nothing else. With no path it refuses with exit 2 and names the form. No flag brings back the sweep of every tracked file, because several sittings write in one checkout and a sweep commits another's files.
+
+#### ADR 9: set --save for a setting that is not a model tier
+
+A session setting that is not a model tier is kept by a hand edit of the user's profiles file. `agentik session set <key> <value> --save` writes a model tier alone, to the user's file or the repo's. For any other key it refuses with exit 2 and names the file and the block to edit, so no command an agent can run changes posture for later sessions.
