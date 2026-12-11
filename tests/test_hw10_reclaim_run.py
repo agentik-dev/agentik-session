@@ -65,7 +65,7 @@ def test_r1_queue(queued):
     (e,) = gate.entries(_root())
     assert e["id"] == gid and e["light"] is True and e["priority"] is True
     assert e["reclaim"] is True and tuple(e["command"][-3:]) == gate.RECLAIM_WORDS
-    assert e["wall"] <= gate.LIGHT_WALL and len(queued["spawned"]) == 1
+    assert e["wall"] == gate.RECLAIM_WALL and len(queued["spawned"]) == 1
     rc, out, err = run("machine", "reclaim")
     assert rc == 0 and out.splitlines()[-1] == f"open {gid}", err
     assert [x["id"] for x in gate.entries(_root())] == [gid]
