@@ -11,14 +11,14 @@ source: amended 2026-11-26, the owner's answer to decision 19, the owner's answe
 ## Context
 (2026-11-22; amended 2026-11-26, the owner's answer to decision 19, the owner's answer to hq question 83, given in hq sitting 2026-11-25-1's one batch)
 
-A sitting that closes while its check runs would lose the result, so the result goes to the chain and the successor reads it; a respawn that waited for a job would hold the chain for the length of a check. The addressing is the gate's alone: the vendored runner core under `plugin/lib/agentik_runner/` holds none of it, and the function that picks the sitting a result line reaches is `gate.chain_taker`. Evidence: `chain_for`, `sitting_of`, `chain_inbox`, `chain_taker`, `sitting_closed`, `enqueue`, `_finish`, `inbox_write` and `inbox_take` in `plugin/lib/claude_session/gate.py`; `Chain._ready`, `Chain._until`, `Chain._past_ceiling` and `HOLD_MAX` in `plugin/lib/claude_session/chain.py`; `respawn.hold_max` in the shipped `profiles.yaml` defaults.
+A session that closes while its check runs would lose the result, so the result goes to the chain and the chain's next session reads it; a respawn that waited for a job would hold the chain for the length of a check. The addressing is the gate's alone: the vendored runner core under `plugin/lib/agentik_runner/` holds none of it, and the function that picks the session a result line reaches is `gate.chain_taker`. Evidence: `chain_for`, `sitting_of`, `chain_inbox`, `chain_taker`, `sitting_closed`, `enqueue`, `_finish`, `inbox_write` and `inbox_take` in `plugin/lib/claude_session/gate.py`; `Chain._ready`, `Chain._until`, `Chain._past_ceiling` and `HOLD_MAX` in `plugin/lib/claude_session/chain.py`; `respawn.hold_max` in the shipped `profiles.yaml` defaults.
 
 ## Decision
 - 13.1 `gate.enqueue` MUST write each entry's `chain` key from `gate.chain_for`, for every verb that queues a gate job.
-- 13.2 `gate.chain_for` MUST return the chain that `CLAUDE_SESSION_CHAIN` names when the caller is that chain's sitting or its helper and, where the chain's home holds `sitting.json`, the session that file names.
+- 13.2 `gate.chain_for` MUST return the chain that `CLAUDE_SESSION_CHAIN` names when the caller is that chain's main session or its helper and, where the chain's home holds `sitting.json`, is the session that file names.
 - 13.3 `gate.inbox_write` MUST write the result line of an entry with a `chain` to the chain's inbox, `gate.chain_inbox`, and never to a session's.
 - 13.4 `gate.chain_taker` MUST give a chain's inbox to the session its `sitting.json` names, or with no `sitting.json` to a main-thread session of the chain that is no helper and no `claude -p` or SDK child.
-- 13.5 `gate.inbox_take` MUST leave each chain line in place for the successor, after showing it once, when `gate.sitting_closed` holds for the session.
+- 13.5 `gate.inbox_take` MUST leave each chain line in place for the chain's next session, after showing it once, when `gate.sitting_closed` holds for the session.
 - 13.6 `gate.chain_for` MUST return None for a caller outside a chain or under `--session`, so `gate.inbox_write` writes the result line to the caller's own inbox.
 - 13.7 `Chain._ready` MUST NOT wait for any gate job before a respawn starts.
 - 13.8 `Chain._ready` MUST stop holding a restart for a helper once `Chain._past_ceiling` holds, at the first confirmed mark plus the `respawn.hold_max` guard, 1800 seconds in the shipped `profiles.yaml` defaults.

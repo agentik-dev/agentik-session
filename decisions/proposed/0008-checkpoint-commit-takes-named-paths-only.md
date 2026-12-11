@@ -11,7 +11,7 @@ source: the owner's answer to decision 8, the owner's answer to hq's decision 40
 ## Context
 (2026-11-17; the owner's answer to decision 8, the owner's answer to hq's decision 40 on 2026-11-12, moved here by the owner's answer to hq's decision 43)
 
-Several sittings write in one checkout, so a sweep of every tracked file commits another's files. Evidence: `cmd_checkpoint` and `CHECKPOINT_FORM` in `plugin/lib/claude_session/cli.py`, the `checkpoint` parser's `--commit` flag there, and `commit_paths` with `_core` in `plugin/lib/claude_session/commit.py`, which runs `git commit --only -- <paths>`.
+Several sessions write in one checkout, so a sweep of every tracked file commits another's files. Evidence: `cmd_checkpoint` and `CHECKPOINT_FORM` in `plugin/lib/claude_session/cli.py`, the `checkpoint` parser's `--commit` flag there, and `commit_paths` with `_core` in `plugin/lib/claude_session/commit.py`, which runs `git commit --only -- <paths>`.
 
 ## Decision
 - 8.1 `agentik session checkpoint --commit <paths...>` MUST commit only the paths named on its line, through `git commit --only -- <paths>`.
