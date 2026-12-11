@@ -77,6 +77,6 @@ def test_the_runner_cuts_a_reclaim_entry_at_its_own_wall(tmp_path):
                      light=True)
     gate.serve(w.root, fx(w))
     rr, rp = w.result(r["id"]), w.result(p["id"])
-    assert rr["exit"] == 0 and "cut" not in rr
+    assert rr["exit"] == 0 and rr.get("cut") is None
     assert rr["ended"] - rr["started"] > gate.LIGHT_WALL
     assert (rp["exit"], rp["cut"]) == (124, gate.CUT_WALL)

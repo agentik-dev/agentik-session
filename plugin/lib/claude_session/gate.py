@@ -168,6 +168,7 @@ HOLDS = "holds.json"                    # the runner's word on what holds each e
 FLAKE, NOT_RERUN = "load", "load, not rerun"
 RECLAIM_WORDS = ("machine", "reclaim", "--run")     # hw10 R1: the reclaim job's last words
 RECLAIM_EVERY = 3600.0                  # hw10 R6: the gate queues no reclaim within this of one
+RECLAIM_WALL = 900                      # sw13 D1: the reclaim job's wall, above LIGHT_WALL
 RECLAIM_READ = 200                      # the newest results R6 reads for the last reclaim
 # gs1-gate-env: what reads as a secret's name, in whole segments between underscores, any case.
 # DB_PASS's and MYSQL_PWD's are there since both are in use; PWD and OLDPWD name a folder.
@@ -956,7 +957,9 @@ def enqueue(root, repo, command, env, locks, wall, label, caller, now,
         raise GateError("a command is wanted after --: gate run <repo> -- <command...>")
     if not isinstance(wall, int) or isinstance(wall, bool) or wall <= 0:
         raise GateError(f"the wall is a positive number of seconds, not {wall!r}")
-    if light and wall > LIGHT_WALL:
+    if light and reclaim and wall > RECLAIM_WALL:       # sw13 D2: the reclaim job's own cap
+        raise GateError(f"the reclaim job's wall is at most {RECLAIM_WALL} seconds, not {wall}")
+    if light and not reclaim and wall > LIGHT_WALL:
         raise GateError(f"a light job's wall is at most {LIGHT_WALL} seconds, not {wall}")
     if caller is not None and not _SID.match(str(caller)):
         raise GateError(f"the caller is not a session id: {str(caller)[:40]!r}")
@@ -1184,7 +1187,7 @@ def reclaim_enqueue(root, env, now) -> tuple[dict, str]:
         if o is not None:
             found.append(o)
         return o
-    e = enqueue(root, str(root), [*self_argv(), *RECLAIM_WORDS], env, [], LIGHT_WALL,
+    e = enqueue(root, str(root), [*self_argv(), *RECLAIM_WORDS], env, [], RECLAIM_WALL,
                 "reclaim", None, now, priority=True, light=True, reclaim=True, unless=unless)
     return e, "open" if found else "queued"
 
